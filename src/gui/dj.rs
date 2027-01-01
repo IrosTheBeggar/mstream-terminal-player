@@ -31,7 +31,7 @@ use crate::api::types::{MoodFilter, Track};
 use crate::config;
 use crate::dj::{self, EmptyQueueStart, GenreMode};
 use crate::kit::theme::{legacy_conhost, th};
-use crate::kit::{ListView, cursor_ring, dim, width, wrap_whole};
+use crate::kit::{ListView, cursor_ring, dim, warned, width, wrap_whole};
 use crate::tui::app::{Action, Capture, DjEdit, DjGate, SeedList};
 use crate::tui::worker::DjNote;
 
@@ -839,13 +839,14 @@ fn draw_row(frame: &mut Frame, gui: &mut Gui, rect: Rect, row: Row) {
         }
         _ => {
             let room = (rect.width as usize).saturating_sub(label_w + 2 + 2);
-            let words = if view.tone == Tone::Warning { format!("! {}", view.value) } else { view.value.clone() };
+            let words = if view.tone == Tone::Warning { warned(&view.value) } else { view.value.clone() };
             let shown = super::bar::clip(&words, room);
             let style = if held { sel() } else if view.inert { dim() } else { view.tone.style() };
             put(frame, value_end.saturating_sub(width(&shown) as u16), rect.y, &shown, style);
-            // A value that did not fit says itself whole on a dwell.
+            // A value that did not fit says itself whole on a dwell, its words
+            // alone: a tooltip has no mark (the 2026-12-01 ruling).
             if width(&words) > room && !rests {
-                gui.ui.tip(rect, words);
+                gui.ui.tip(rect, view.value.clone());
             }
         }
     }
@@ -1046,7 +1047,8 @@ fn recent_slot(gui: &mut Gui) {
 }
 
 /// The empty queue's Recently played list (clause 16): under its opener,
-/// the panel's width.
+/// the panel's width. Every key is its own, so a field beneath has its caret
+/// no more.
 fn draw_recent_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if gui.dj.recent.is_none() {
         return;
@@ -1067,6 +1069,7 @@ fn draw_recent_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         width: anchor.width.min(area.width.saturating_sub(anchor.x)),
         height: h,
     };
+    gui.ui.modal_over();
     draw_songs(frame, gui, rect, &songs, cursor);
 }
 
@@ -1169,9 +1172,8 @@ fn draw_chooser(frame: &mut Frame, gui: &mut Gui, area: Rect) {
 
 // ── Keys ────────────────────────────────────────────────────────────────────
 
-/// The DJ's keys: its layers outrank everything, the top one first; Esc
-/// leaves the opening-song road; then the room's own. `None` when none of
-/// them is up.
+/// The DJ's keys: its layers outrank everything, the top one first; then
+/// the room's own. `None` when none of them is up.
 pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     if gui.app.dj_chooser.is_some() {
         chooser_key(gui, key);
@@ -1213,16 +1215,25 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         }
         return Some(false);
     }
-    // Not on the MP3 Player tab, whose Esc is the page's (mp3-player-screen
-    // contract, clause 12); entering the tab lets the pick go anyway.
-    if gui.app.capture == Some(Capture::DjSeed)
-        && key.code == KeyCode::Esc
-        && gui.screen != Screen::Device
-    {
-        gui.forward(Action::Cancel);
-        return Some(false);
+    // Nor the room's under a servers' dialog, which has the keys next.
+    if !in_room(gui) || gui.servers.modal_open() {
+        return None;
     }
-    if !in_room(gui) {
+    // The server menu over it closes at any key: Esc is its own, and another
+    // goes on (multi-server clause 12).
+    if gui.servers.drop_open {
+        if key.code == KeyCode::Esc {
+            return None;
+        }
+        gui.servers.drop_open = false;
+    }
+    // The queue panel holds the keys: the room yields them.
+    if gui.queue_open && gui.app.focus == crate::tui::app::Focus::Queue {
+        return None;
+    }
+    // Under an armed pick Esc is the shell's, which lets the pick go: a row
+    // the hand rests on keeps none (sonic-path clause 12).
+    if key.code == KeyCode::Esc && gui.app.capture.is_some() {
         return None;
     }
     room_key(gui, key)
@@ -1395,6 +1406,9 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             let choice = if row == 0 { EmptyQueueStart::Random } else { EmptyQueueStart::Pick };
             let effects = gui.app.answer_dj_start(choice, remember);
             gui.pend(effects);
+            // Choose puts the App on the browser: asked on Now Playing, the
+            // screen follows it there, as after every action handed on.
+            gui.sync_screen();
             gui.save_soon();
         }
         Act::DjRemember => {
@@ -1514,12 +1528,15 @@ pub(crate) fn tips(gui: &Gui) -> Option<String> {
     if gui.dj.first.is_some() || gui.dj.recent.is_some() {
         return Some(t!("gui.tips.dj_list").to_string());
     }
-    match gui.app.capture {
-        Some(Capture::DjSeed) => return Some(t!("gui.tips.dj_pick").to_string()),
-        Some(Capture::Seeds(_)) => return Some(t!("gui.tips.dj_seed_pick").to_string()),
-        _ => {}
+    // The DJ's picks', where Enter answers them. Under a window of another's
+    // the line is that window's.
+    if gui.screen == Screen::Library
+        && let Some(pick @ (Capture::DjSeed | Capture::Seeds(_))) = gui.app.capture
+    {
+        return (!gui.window_here()).then(|| super::pick_keys(pick).into_owned());
     }
-    if !in_room(gui) {
+    // So it is with the room's.
+    if !in_room(gui) || gui.window_here() {
         return None;
     }
     let tip = match gui.dj.cursor {

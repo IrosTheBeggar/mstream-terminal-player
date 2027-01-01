@@ -18,7 +18,7 @@ pub struct RatingWrite {
 }
 
 /// The server's playlist names for the add-to-playlist picker (clause 12):
-/// not asked yet (or out), asked and refused, or listed.
+/// not asked yet (or out), refused or not to be asked for, or listed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum PlaylistNames {
     #[default]
@@ -46,8 +46,9 @@ impl App {
     }
 
     /// Every copy of a track the shells draw — the queue's rows, the panes'
-    /// rows shown or filtered, the playing track, the sheet's block — in one
-    /// walk, so a fact learned about one reaches them all (clause 11).
+    /// rows shown or filtered, Search's hits, the playing track, the sheet's
+    /// block — in one walk, so a fact learned about one reaches them all
+    /// (clause 11).
     fn for_each_copy(&mut self, filepath: &str, mut f: impl FnMut(&mut TrackMetadata)) {
         let mut changed = false;
         for item in &mut self.queue.items {
@@ -63,12 +64,21 @@ impl App {
             // reason to write them all again (performance audit #106).
             self.queue.touch();
         }
-        for pane in [&mut self.files, &mut self.library, &mut self.search, &mut self.discover] {
+        for pane in [&mut self.files, &mut self.library, &mut self.search] {
             pane.for_each_track_mut(|track| {
                 if track.filepath == filepath {
                     f(&mut track.metadata);
                 }
             });
+        }
+        // Search's classes are made of its hits each time one is opened, and
+        // a song may be a hit of three of them.
+        if let Some(hits) = &mut self.search_hits {
+            for hit in hits.title.iter_mut().chain(&mut hits.files).chain(&mut hits.lyrics) {
+                if hit.filepath == filepath {
+                    f(&mut hit.metadata);
+                }
+            }
         }
         if let Some(now) = &mut self.now_playing
             && now.filepath == filepath
@@ -103,7 +113,7 @@ impl App {
         if let Some(item) = self.queue.items.iter().find(|i| i.filepath == filepath) {
             return Some(item.metadata.rating);
         }
-        for pane in [&self.files, &self.library, &self.search, &self.discover] {
+        for pane in [&self.files, &self.library, &self.search] {
             for entry in &pane.entries {
                 if let Entry::Track { track, .. } = entry
                     && track.filepath == filepath
@@ -270,16 +280,25 @@ impl App {
         self.track_info = Some(track);
     }
 
-    /// Ask a track's server for its playlist names (clause 12).
+    /// Ask a track's server for its playlist names (clause 12). Where it
+    /// cannot be asked no answer will come: they could not be listed.
     pub(crate) fn fetch_playlist_names(&mut self, origin: &Origin) -> Vec<Effect> {
         self.playlist_names = PlaylistNames::Unasked;
+        self.playlist_names_seq += 1;
         let reach = match self.row_reach_checked(origin) {
             Ok(reach) => reach,
             Err(why) => {
+                self.playlist_names = PlaylistNames::Failed;
                 self.error(why);
                 return Vec::new();
             }
         };
-        vec![Effect::Api(ApiCmd::PlaylistNames { reach })]
+        vec![Effect::Api(ApiCmd::PlaylistNames { reach, seq: self.playlist_names_seq })]
+    }
+
+    /// What the names asked for last come to, as their server says it.
+    #[cfg(test)]
+    pub(crate) fn names_answer(&self, names: Option<Vec<String>>) -> Event {
+        Event::PlaylistNames { seq: self.playlist_names_seq, names }
     }
 }

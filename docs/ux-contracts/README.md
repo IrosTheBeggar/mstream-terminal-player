@@ -68,6 +68,7 @@ Rules of the road:
 | [peer-recommendations.md](peer-recommendations.md) | Peer Recommendations, the p2p network's leads (the Peer recs room) |
 | [play-reporting.md](play-reporting.md) | Play reporting |
 | [playlists.md](playlists.md) | Playlists |
+| [search-room.md](search-room.md) | The Search room: the box, the class chips, the place line and the hits, its egui face with it |
 | [sonic-path.md](sonic-path.md) | The sonic path |
 | [stats-screen.md](stats-screen.md) | The Stats screen |
 | [track-actions.md](track-actions.md) | Track actions and the queue |

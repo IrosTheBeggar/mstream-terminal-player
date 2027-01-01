@@ -21,7 +21,7 @@ use std::time::Duration;
 use crate::api::types::{
     Album, AlbumCredit, ArtistAlbumRow, CancelAnswer, CollectionDestination, CollectionDestinationView, DirListing,
     DiscoveryPluginsResponse, Genre, GenreList, GenreSource, JobLanding, JobLookup, JobScope, JobStartAnswer, JobStarted,
-    JourneyStop, MoodFilter, MoodSong, Ping, PluginJobList, PluginLink, PlaylistSummary, SearchResults, SimilarArtist,
+    JourneyStop, MoodFilter, MoodSong, Ping, PluginJobList, PluginLink, PlaylistSummary, SearchResults,
     TasteRequest, TasteResponse, Track, various_artists,
 };
 use crate::api::{ApiError, Client, PluginFailure};
@@ -133,6 +133,36 @@ pub enum ReportOutcome {
     Kept(String),
 }
 
+/// A password or a pairing code on its way to the worker. It is printed as
+/// `***`: a command is whole in a test that fails, and wherever else one is
+/// ever printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("***")
+    }
+}
+
+impl From<String> for Secret {
+    fn from(said: String) -> Self {
+        Secret(said)
+    }
+}
+
+impl From<&str> for Secret {
+    fn from(said: &str) -> Self {
+        Secret(said.into())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ApiCmd {
     /// A batch of finished plays for the server `reach` names — a row's
@@ -150,7 +180,8 @@ pub enum ApiCmd {
     /// clause 27).
     /// `identity` is what the session is filed under — the server's URL, or
     /// a tunnel's `mstream+iroh://` id when `server` is that tunnel's
-    /// loopback address — and comes back on [`Event::Connected`] unchanged.
+    /// loopback address — and comes back on [`Event::Connected`]: as it is,
+    /// or, where it is the parent's and `peer` is set, as that peer's.
     /// `local_token` rides every request to a loopback bridge as `__lt=…`,
     /// the shared tunnel client's gate against other local processes.
     Connect {
@@ -165,7 +196,7 @@ pub enum ApiCmd {
         server: String,
         identity: String,
         username: String,
-        password: String,
+        password: Secret,
         self_signed: bool,
         local_token: Option<String>,
         /// A peer's session signing back in: the sign-in itself goes to the
@@ -177,9 +208,10 @@ pub enum ApiCmd {
     /// Dial `credential` — a Quick Connect pairing code or a federation
     /// guest ticket — and keep the tunnel under `id` until it is closed,
     /// whichever session is current (contract clause 38). A no-op while
-    /// `id` is up or dialling; answers [`Event::TunnelUp`] or
+    /// `id` is up or dialling, but where the server refused the code it is up
+    /// with: that dials again with this one. Answers [`Event::TunnelUp`] or
     /// [`Event::TunnelFailed`].
-    TunnelOpen { id: String, credential: String },
+    TunnelOpen { id: String, credential: Secret },
     /// Drop the tunnel under `id`; answers [`Event::TunnelClosed`]. Sent by
     /// the queue's release policy (contract clause 38's grace).
     TunnelClose { id: String },
@@ -187,7 +219,7 @@ pub enum ApiCmd {
     /// same URLs: a refreshed guest ticket, or a new pairing code for the
     /// same server. Silent when it takes; [`Event::TunnelFailed`] when not.
     /// Sent by the guest-ticket refresh (contract clause 27).
-    TunnelCredential { id: String, credential: String },
+    TunnelCredential { id: String, credential: Secret },
     /// Ask `parent` — reached as `reach` says — for direct access to its
     /// peer `id` (contract clause 27): a guest ticket, or its refusal.
     /// `refresh` asks for a re-mint of a token the peer refused.
@@ -196,15 +228,27 @@ pub enum ApiCmd {
     /// going direct once its own tunnel is up, or back to the parent's
     /// proxy when that tunnel goes — after `server` answers. Nothing about
     /// the session but its transport changes; a connect would re-open the
-    /// browser.
+    /// browser. `session` is the name that session's Connected came under:
+    /// with another connected since, the move is refused, or that one's
+    /// pages would be read from the server left.
     Retarget {
         identity: String,
+        session: String,
         server: String,
         token: Option<String>,
         self_signed: bool,
         peer: Option<i64>,
         local_token: Option<String>,
     },
+    /// A pasted code's Connect or sign-in, `ask`: the session is not touched
+    /// by it, and waits for nothing of it. The answer comes back under the
+    /// dial's number ([`Event::Dialled`]), which tells it from the session's
+    /// own at the same server, and from a dial's that was called off.
+    Dial { dial: u64, ask: Box<ApiCmd> },
+    /// The App has taken the [`Event::Connected`] that said this. What it asks
+    /// from here on is asked there, whatever was connected before it was told
+    /// or since. This asks no server, and has no answer.
+    Seat { server: String, identity: String, token: Option<String> },
     /// The peers a saved server lists for browsing (contract clause 20),
     /// asked once its ping says `federationBrowse`.
     FederationPeers { parent: String },
@@ -213,7 +257,10 @@ pub enum ApiCmd {
     /// is skipped when its server answers and held when it does not.
     /// Its own one-shot client: the row's server may not be the session's.
     Probe { server: String, base: String, self_signed: bool, local_token: Option<String> },
-    Browse(String),
+    /// A folder of the session's. `generation` is the session generation the
+    /// ask was made under, echoed on its [`Event::Listing`] as a library
+    /// view's is: two servers' folders go by the same names.
+    Browse { path: String, generation: u64 },
     /// Fetch a library view for `dest` — the Library tab, or the Search tab
     /// drilling into an artist or album it found. The destination travels
     /// with the command and comes back on the event, so a second view of
@@ -232,11 +279,13 @@ pub enum ApiCmd {
     /// `reach` as for [`ApiCmd::AlbumArt`]; `None` asks the session's server.
     DjProbe { identity: String, reach: Option<crate::tui::app::Reach> },
     /// Every genre in the library the DJ's rule is for — the DJ's server
-    /// while armed, reached its own way — for the genre picker.
-    Genres { reach: Option<crate::tui::app::Reach> },
+    /// while armed, reached its own way — for the genre picker. `seq` comes
+    /// back so the App can tell the list from one asked for since.
+    Genres { reach: Option<crate::tui::app::Reach>, seq: u64 },
     /// The same library's genres of one kind (the files' tags, the model's,
     /// or both), with how many of each it has — the Genres sheet's list.
-    DjGenres { reach: Option<crate::tui::app::Reach>, source: GenreSource },
+    /// `seq` as for [`ApiCmd::Genres`].
+    DjGenres { reach: Option<crate::tui::app::Reach>, source: GenreSource, seq: u64 },
     /// The songs the account last played on a server, newest first — what
     /// the opening question and the empty queue offer under Recently
     /// played. `identity` names the server on the answer.
@@ -245,14 +294,15 @@ pub enum ApiCmd {
     Journey { start: String, end: String, length: u32 },
     /// One random library track for a Sonic Path end. The side travels with
     /// the command and comes back on the event, the `Library { dest }`
-    /// pattern.
-    SonicRandom { side: crate::tui::app::SonicSide },
+    /// pattern, and so does the session's `generation`.
+    SonicRandom { side: crate::tui::app::SonicSide, generation: u64 },
     /// Re-read the ping after a discovery route answered 403: the flag says
     /// whether the feature is switched off or merely not yet scanned — the
     /// route itself deliberately answers both the same way.
     DiscoveryProbe,
-    /// Fill a Discover view. `seed` is the track it all hangs off.
-    Discover { node: DiscoverNode, seed: Box<Track>, dest: DiscoverDest },
+    /// The songs that sound like `seed`, for the Now Playing view's panel.
+    /// Stamped like `Library`.
+    Discover { seed: Box<Track>, generation: u64 },
     /// Ask the GUI's Discover room for one part of its answer
     /// (discovery-page contract, clause 30) — a destination on the command,
     /// not a second command (the D7 habit). `seq` and `generation` come
@@ -362,8 +412,9 @@ pub enum ApiCmd {
     /// server 404s, and the arm words that as the server's age.
     RenamePlaylist { from: String, to: String },
     DeletePlaylist { name: String },
-    /// A search, stamped like `Library`.
-    Search { query: String, generation: u64 },
+    /// A search, stamped like `Library`. `seq` numbers the asks: the same
+    /// words may be out twice, and a failure is of one of them.
+    Search { query: String, seq: u64, generation: u64 },
     /// Fetch and decode one cover, named by the art file a track's metadata
     /// carries. The app caches the answer under that name. `reach` names
     /// the row's own server when it is not the session's (contract clause
@@ -380,8 +431,10 @@ pub enum ApiCmd {
     ArtWithdraw { file: String },
     /// Fetch a track's shape for the progress bar. Keyed by filepath rather
     /// than by an art file: a waveform belongs to one recording, not to an
-    /// album. `reach` as for [`ApiCmd::AlbumArt`].
-    Waveform { filepath: String, reach: Option<crate::tui::app::Reach> },
+    /// album. `origin` is the server the song is on, for the App to file the
+    /// answer by: the same path is another recording on another server.
+    /// `reach` as for [`ApiCmd::AlbumArt`].
+    Waveform { filepath: String, origin: crate::tui::app::Origin, reach: Option<crate::tui::app::Reach> },
     /// Rate a track on its own server (track-actions contract, clause 11);
     /// `seq` comes back so the App can tell a stale refusal from the latest
     /// write. `reach` as for [`ApiCmd::AlbumArt`].
@@ -390,14 +443,14 @@ pub enum ApiCmd {
     AddToPlaylist { playlist: String, song: String, reach: Option<crate::tui::app::Reach> },
     /// A track's full block, for the sheet and Song info (clause 8).
     TrackInfo { filepath: String, reach: Option<crate::tui::app::Reach> },
-    /// A server's playlist names, for the picker (clause 12).
-    PlaylistNames { reach: Option<crate::tui::app::Reach> },
+    /// A server's playlist names, for the picker (clause 12). `seq` comes back
+    /// so the App can tell them from those of a picker opened since.
+    PlaylistNames { reach: Option<crate::tui::app::Reach>, seq: u64 },
     /// The Peer recs room's own asks (peer-recs contract §1.4), all of the
     /// session's own server: the room is hidden in a peer session.
     /// `generation` is the session's, and the answer carries it back on
     /// [`Event::PeerRecs`].
     PeerRecs { generation: u64, cmd: crate::api::peer_recs_door::PeerRecsCmd },
-    Shutdown,
 }
 
 impl ApiCmd {
@@ -414,10 +467,10 @@ impl ApiCmd {
             | ApiCmd::RateSong { reach, .. }
             | ApiCmd::AddToPlaylist { reach, .. }
             | ApiCmd::TrackInfo { reach, .. }
-            | ApiCmd::Genres { reach }
+            | ApiCmd::Genres { reach, .. }
             | ApiCmd::DjGenres { reach, .. }
             | ApiCmd::DjRecent { reach, .. }
-            | ApiCmd::PlaylistNames { reach }
+            | ApiCmd::PlaylistNames { reach, .. }
             // A connected server's album asks THAT server, through the proxy.
             | ApiCmd::TasteAlbum { reach, .. } => reach.as_ref(),
             // The plug-in routes are the user's own server's (clause 100):
@@ -450,9 +503,11 @@ impl ApiCmd {
             | ApiCmd::TunnelClose { .. }
             | ApiCmd::TunnelCredential { .. }
             | ApiCmd::Retarget { .. }
+            | ApiCmd::Dial { .. }
+            | ApiCmd::Seat { .. }
             | ApiCmd::FederationPeers { .. }
             | ApiCmd::Probe { .. }
-            | ApiCmd::Browse(_)
+            | ApiCmd::Browse { .. }
             | ApiCmd::Library { .. }
             | ApiCmd::Journey { .. }
             | ApiCmd::SonicRandom { .. }
@@ -468,8 +523,7 @@ impl ApiCmd {
             | ApiCmd::Search { .. }
             // The Peer recs room asks only the session's own server.
             | ApiCmd::PeerRecs { .. }
-            | ApiCmd::ArtWithdraw { .. }
-            | ApiCmd::Shutdown => None,
+            | ApiCmd::ArtWithdraw { .. } => None,
         }
     }
 }
@@ -540,51 +594,6 @@ impl DjServerInfo {
     }
 }
 
-/// A view in the Discover tab. Like [`LibraryNode`], it is both the request
-/// and the identity of what comes back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DiscoverNode {
-    /// What to look around *from*: what is playing, or anything you care to
-    /// point at. Static, needs no request — and being able to ask about a
-    /// track without playing it is why the tab starts here.
-    Root,
-    /// What to look *at*: songs, or artists. Also static.
-    Mode,
-    /// Tracks that sound like the seed.
-    Tracks,
-    /// Artists that sound like the seed's artist.
-    Artists,
-    /// One artist's ways in. Answered from the artists reply already in
-    /// hand, so it costs nothing.
-    Artist(String),
-}
-
-#[derive(Debug)]
-pub enum DiscoverData {
-    /// Neighbours with how close each one is. Both views lead their rows
-    /// with the number: these arrive in order, so a position says nothing a
-    /// rank could not, where the cosine says how much of a neighbour each
-    /// one actually is. It used to be dropped on the way to the browser
-    /// tab, which is why this carries `SimilarTrack` and not `Track`.
-    Tracks(Vec<crate::api::types::SimilarTrack>),
-    Artists(Vec<SimilarArtist>),
-}
-
-/// Which Discover surface asked, echoed back on the reply.
-///
-/// Two of them want the same data about different seeds: the browser tab
-/// drills from a seed it captured when you opened it, and the now-playing
-/// panel follows whatever is on the speakers. Carrying the destination is
-/// what audit #64 asks for — the alternative is a second command whose only
-/// job is to be a different variant name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DiscoverDest {
-    /// The Discover tab in the browser.
-    Browser,
-    /// The Discover tab of the full-screen view.
-    NowPlaying,
-}
-
 /// Which part of the Discover room's answer an ask fills (discovery-page
 /// contract, clauses 30 and 65). The App keeps a seq per slot, so a part
 /// says which slots its reply may fill.
@@ -630,6 +639,9 @@ pub struct KeepFactsAsk {
     /// A folder on the connected server (its path there, its library
     /// first): its recursive listing, asked once (keep-a-copy spec §6.5.4).
     pub folder: Option<String>,
+    /// The user's own server is out of reach: what its library holds stays
+    /// unknown, and is not asked of the session, which is another's.
+    pub own_away: bool,
 }
 
 /// The Keep modal's sizes; `None` where a read was not asked or did not
@@ -842,8 +854,9 @@ pub enum Event {
     DirectAccess { parent: String, id: i64, answer: crate::api::types::DirectAnswer },
     /// The session's client now speaks to `server` under the same identity.
     Retargeted { identity: String, server: String, token: Option<String> },
-    /// `server` did not answer; the session keeps the transport it had.
-    RetargetFailed { identity: String, why: String },
+    /// `server` did not answer, or answered with a 401 to `refused`, the
+    /// token the move carried; the session keeps the transport it had.
+    RetargetFailed { identity: String, why: String, refused: Option<String> },
     /// One source would not play — wrong format, gone from the server, or
     /// something this decoder doesn't speak. The rest of the queue is fine.
     /// Named for the same reason [`Event::TrackEnded`] is, and more urgently:
@@ -862,10 +875,23 @@ pub enum Event {
     },
     /// Servers that answered an mDNS browse.
     ServersDiscovered(Vec<DiscoveredServer>),
-    /// We reached this server but it wants credentials. Distinct from
+    /// We reached this server but it wants credentials: the Connect for `id`,
+    /// which carried `token`, is answered so. Distinct from
     /// [`Event::Unauthorized`], which means an established session went bad.
-    NeedsLogin { server: String },
-    Listing(Box<DirListing>),
+    NeedsLogin { server: String, id: String, token: Option<String> },
+    /// The Connect or the sign-in for `id` came to nothing: its server did
+    /// not answer, or took no such password. It names the server as its
+    /// [`Event::Connected`] would have, and ends the wait for it and all that
+    /// was to follow, where an [`Event::Failed`] ends one ask's.
+    ConnectFailed { id: String, why: String },
+    /// What came of a pasted code's Connect or sign-in, asked under this
+    /// number ([`ApiCmd::Dial`]): one of the three above, or a Connected.
+    Dialled { dial: u64, answer: Box<Event> },
+    /// A folder's rows, for the session of `generation` ([`ApiCmd::Browse`]).
+    /// `asked` is the path they were asked for by: the server can have another
+    /// for the same folder, and chooses the folder itself for a
+    /// [`crate::api::BEST_START`].
+    Listing { asked: String, listing: Box<DirListing>, generation: u64 },
     /// Contents of a library view, tagged with the node they belong to and
     /// the tab they were fetched for — the same data serves the Library tab
     /// and a drill out of the search results, and carrying the destination
@@ -898,40 +924,47 @@ pub enum Event {
         note: Option<DjNote>,
     },
     /// Every genre in the library.
-    Genres(Vec<Genre>),
+    Genres { seq: u64, genres: Vec<Genre> },
     /// The Genres sheet's list: the genres of the kind asked for, and how
     /// many of each kind the server has (`None` from one that predates the
     /// filter, which answered every genre whatever was asked).
-    DjGenres { source: GenreSource, genres: Vec<Genre>, sources: Option<crate::api::types::GenreSources> },
+    DjGenres { seq: u64, source: GenreSource, genres: Vec<Genre>, sources: Option<crate::api::types::GenreSources> },
     /// The songs last played on `identity`, newest first, each once.
     DjRecent { identity: String, tracks: Vec<Track> },
     /// The genres could not be fetched — the picker's empty state.
-    GenresFailed(String),
+    GenresFailed { seq: u64, why: String },
     /// A journey's stops, in order. `note` explains a short or empty arc —
     /// both are answers the server gives deliberately rather than failures.
-    /// `length` names the request this answers, since asking for a longer
-    /// arc while one is still in flight is a race the UI can lose.
-    Journey { stops: Vec<JourneyStop>, note: Option<String>, length: u32, issue: JourneyIssue },
+    /// `start`, `end` and `length` name the request this answers, since
+    /// asking for another path while one is still in flight is a race the UI
+    /// can lose.
+    Journey { start: String, end: String, length: u32, stops: Vec<JourneyStop>, note: Option<String>, issue: JourneyIssue },
     /// The random pick for one Sonic Path end — `None` when the library
     /// answered empty.
-    SonicRandom { side: crate::tui::app::SonicSide, track: Option<Box<Track>> },
+    SonicRandom { side: crate::tui::app::SonicSide, generation: u64, track: Option<Box<Track>> },
     /// The ping's discovery flags, fetched to explain a 403: `available`
     /// is the sonic path's (`discoveryPath`), `taste` the Discover room's
     /// gate (`discovery && discoveryTaste >= 1`, discovery-page clause 82).
     DiscoveryProbe { available: bool, taste: bool },
-    /// A Discover view's contents, tagged with the node they belong to.
-    /// `seed` is the filepath it was asked about. The browser tab tells a
-    /// stale reply by its node; the now-playing panel follows the speakers,
-    /// where the node never changes and the seed is the only thing that does.
+    /// The Now Playing panel's neighbours, with how close each one is:
+    /// these arrive in order, so a position says nothing a rank could not,
+    /// where the cosine says how much of a neighbour each one actually is.
+    /// `seed` is the filepath they were asked about. The panel follows the
+    /// speakers, so the seed is what tells a stale reply — and `generation`,
+    /// the ask's own, one of a server since left, which may have a song
+    /// under the same path.
     Discover {
-        node: DiscoverNode,
-        data: DiscoverData,
+        tracks: Vec<crate::api::types::SimilarTrack>,
         note: Option<String>,
-        dest: DiscoverDest,
         seed: String,
+        generation: u64,
     },
+    /// The look for `seed`'s neighbours came to nothing, and why: by its own
+    /// name, as [`Event::SearchFailed`] is, so another ask's failure does not
+    /// end it. A 401 stays [`Event::Unauthorized`].
+    DiscoverFailed { seed: String, generation: u64, why: String },
     /// One part of the Discover room's answer, or why there is none —
-    /// never an [`Event::Error`], which would clear every other wait: the
+    /// never an [`Event::Failed`], whose reason goes to the bar: the
     /// failed half says so in its own panes and the other stands (clause
     /// 83).
     Taste { seq: u64, generation: u64, part: TastePart, answer: Result<Box<TasteResponse>, TasteFailure> },
@@ -948,7 +981,7 @@ pub enum Event {
     },
     // The Discover room's plug-ins (clauses 100–149): every reply carries
     // its session generation and, where several may be out, its seq, and
-    // never turns into an [`Event::Error`] — the room says each failure in
+    // never turns into an [`Event::Failed`] — the room says each failure in
     // its own place, with the server's words.
     /// The gate's listing and — asked only behind the copy plug-in —
     /// its destination.
@@ -977,8 +1010,10 @@ pub enum Event {
     KeepFolderTags { seq: u64, generation: u64, tracks: Option<Vec<Track>> },
     /// The album page's credit, step 3 ([`ApiCmd::AlbumCredit`]): the
     /// connected server's albums by the first song's artist, `None` when it
-    /// did not answer. `generation` is the session's: the page is.
-    AlbumCredit { seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>> },
+    /// did not answer. `generation` is the session's: the page is. `refused`
+    /// is the token it was asked with, where the answer was a 401: an
+    /// `Unauthorized` would name no ask.
+    AlbumCredit { seq: u64, generation: u64, rows: Option<Vec<ArtistAlbumRow>>, refused: Option<String> },
     /// A user's own server's ping, asked while one of its connected servers
     /// is browsed ([`ApiCmd::OwnPing`]): its flags are what Keep a copy is
     /// gated on there. `None` when it did not answer.
@@ -1000,10 +1035,15 @@ pub enum Event {
     /// A track's full block; `None` when the server would not say.
     TrackInfo { filepath: String, track: Option<Box<Track>> },
     /// A server's playlist names for the picker; `None` when the ask failed.
-    PlaylistNames { names: Option<Vec<String>> },
+    PlaylistNames { seq: u64, names: Option<Vec<String>> },
     /// `query` is the search these results answer — replies can pass each
     /// other now, and the box's contents name the one still wanted.
     SearchResults { query: String, results: Box<SearchResults>, generation: u64 },
+    /// The search for `query` came to nothing, and why: its own
+    /// [`Event::Failed`], for the same words may be out twice, and the App
+    /// waits for the newest ask of them alone. `seq` as the ask carried it. A
+    /// 401 stays [`Event::Unauthorized`].
+    SearchFailed { query: String, seq: u64, generation: u64, why: String },
     /// A cover, decoded and shrunk to terminal scale — or `None` with
     /// `settled` saying which kind of `None` it is: the server's word that
     /// there is no art (remembered), or a failure to ask (forgotten, so
@@ -1021,11 +1061,13 @@ pub enum Event {
     /// is worth keeping — and nobody answering at all. Collapsing the two
     /// meant one dropped connection cached a permanent "this track has no
     /// shape", on the endpoint whose whole design assumes the first call is
-    /// the slow one.
-    Waveform { filepath: String, bars: Option<Vec<u8>>, settled: bool },
-    /// Credentials are missing or expired — the UI drops back to the
-    /// connect screen.
-    Unauthorized,
+    /// the slow one. `origin` echoes the ask's: whose song it is.
+    Waveform { filepath: String, origin: crate::tui::app::Origin, bars: Option<Vec<u8>>, settled: bool },
+    /// Credentials are missing or expired — the UI asks for a sign-in,
+    /// where they are the session's own. `token` is the one
+    /// that was refused: a read may ride another server's, or one the
+    /// session has left since.
+    Unauthorized { token: Option<String> },
     /// The peers `parent` lists for browsing, or `None` when the ask
     /// failed — a failed fetch changes nothing (contract clause 20).
     FederationPeers { parent: String, peers: Option<Vec<crate::api::types::PeerListing>> },
@@ -1040,7 +1082,23 @@ pub enum Event {
     Aside(Option<crate::player::AsideStatus>),
     /// One clip's end: every ticket sent gets exactly one.
     AsideEnded(crate::player::AsideEnded),
+    /// `ask` came to nothing, and why: every read and write whose own answer
+    /// cannot say so ([`named`]). The App ends the wait that was for it, and
+    /// no other.
+    Failed { ask: Box<ApiCmd>, why: String },
+    /// Something went wrong that answers no ask, a seek refused: a note, and
+    /// the end of no wait.
     Error(String),
+}
+
+impl Event {
+    /// The answer itself, where it came under a dial's number.
+    pub(crate) fn undialled(self) -> Event {
+        match self {
+            Event::Dialled { answer, .. } => *answer,
+            event => event,
+        }
+    }
 }
 
 /// What kept a journey from being an ordinary list of stops. Typed rather
@@ -1619,13 +1677,19 @@ pub fn spawn_api(events: Sender<Event>) -> Sender<ApiCmd> {
 #[derive(Default)]
 struct Tunnels {
     slots: std::collections::HashMap<String, TunnelSlot>,
+    /// How many dials have gone out, which is how they are told apart.
+    dials: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 struct TunnelSlot {
     tunnel: Option<iroh_tunnel::Tunnel>,
-    dialling: bool,
+    /// The number of the dial that is out for it.
+    dialling: Option<u64>,
+    /// The dial its tunnel came of, and how many credentials that was given
+    /// since: a status sampled after another of either is news ([`news`]).
+    given: (u64, u64),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1659,8 +1723,6 @@ fn api_loop(rx: &Receiver<ApiCmd>, events: &Sender<Event>) {
         // minute cold, so it runs on its own thread as well and reports
         // back through the events.
         let result = match cmd {
-            ApiCmd::Shutdown => break,
-
             ApiCmd::TunnelOpen { id, credential } => {
                 tracing::info!("tunnel {}: dialling", tunnel_log_name(&id));
                 open_tunnel(&tunnels, id, credential, events.clone());
@@ -1670,7 +1732,11 @@ fn api_loop(rx: &Receiver<ApiCmd>, events: &Sender<Event>) {
                 tracing::info!("tunnel {}: closing — nothing references it", tunnel_log_name(&id));
                 Some(close_tunnel(&tunnels, id))
             }
-            ApiCmd::TunnelCredential { id, credential } => swap_credential(&tunnels, id, &credential),
+            ApiCmd::TunnelCredential { id, credential } => swap_credential(&tunnels, id, credential.reveal()),
+            ApiCmd::Dial { dial, ask } => {
+                spawn_dial(&session, events, dial, *ask);
+                None
+            }
             ApiCmd::ArtWithdraw { file } => {
                 // The session first, then the lanes: the order the change
                 // thread holds them in as it hands a held cover on, so the
@@ -1739,29 +1805,53 @@ pub(crate) fn track_info_event(filepath: String, result: Result<Track, ApiError>
     Event::TrackInfo { filepath, track: result.ok().map(Box::new) }
 }
 
-pub(crate) fn playlist_names_event(result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>) -> Event {
-    Event::PlaylistNames { names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
+/// What `ask` came to, as the App hears it: an error says what failed. Put
+/// over the whole ask, so no way of failing is missed: a server that refused
+/// it or could not be reached, and no session to ask through. A search and
+/// the Now Playing panel's look have a failure of their own.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn named(answered: Event, ask: ApiCmd) -> Event {
+    let why = match answered {
+        Event::Error(why) => why,
+        answered => return answered,
+    };
+    match ask {
+        ApiCmd::Search { query, seq, generation } => Event::SearchFailed { query, seq, generation, why },
+        ApiCmd::Discover { seed, generation } => Event::DiscoverFailed { seed: seed.filepath, generation, why },
+        ask => Event::Failed { ask: Box::new(ask), why },
+    }
+}
+
+pub(crate) fn playlist_names_event(
+    seq: u64,
+    result: Result<Vec<crate::api::types::PlaylistSummary>, ApiError>,
+) -> Event {
+    Event::PlaylistNames { seq, names: result.ok().map(|list| list.into_iter().map(|p| p.name).collect()) }
 }
 
 /// A dead session is the session's business; anything else is the
 /// picker's to say (auto-dj contract, clause 48).
-pub(crate) fn genres_event(result: Result<Vec<crate::api::types::Genre>, ApiError>) -> Result<Event, ApiError> {
+pub(crate) fn genres_event(
+    seq: u64,
+    result: Result<Vec<crate::api::types::Genre>, ApiError>,
+) -> Result<Event, ApiError> {
     match result {
-        Ok(genres) => Ok(Event::Genres(genres)),
+        Ok(genres) => Ok(Event::Genres { seq, genres }),
         Err(ApiError::Unauthorized) => Err(ApiError::Unauthorized),
-        Err(e) => Ok(Event::GenresFailed(e.to_string())),
+        Err(e) => Ok(Event::GenresFailed { seq, why: e.to_string() }),
     }
 }
 
 /// The Genres sheet's answer, shaped like [`genres_event`].
 pub(crate) fn dj_genres_event(
+    seq: u64,
     source: GenreSource,
     result: Result<crate::api::types::GenresResponse, ApiError>,
 ) -> Result<Event, ApiError> {
     match result {
-        Ok(answer) => Ok(Event::DjGenres { source, genres: answer.genres, sources: answer.sources }),
+        Ok(answer) => Ok(Event::DjGenres { seq, source, genres: answer.genres, sources: answer.sources }),
         Err(ApiError::Unauthorized) => Err(ApiError::Unauthorized),
-        Err(e) => Ok(Event::GenresFailed(e.to_string())),
+        Err(e) => Ok(Event::GenresFailed { seq, why: e.to_string() }),
     }
 }
 
@@ -1822,8 +1912,53 @@ pub(crate) fn playlist_verb_event(verb: PlaylistVerb<'_>, result: Result<(), Api
 #[derive(Default)]
 struct SessionSlot {
     client: Option<Arc<Client>>,
+    /// Whose session `client` is: the name its Connected went out under.
+    whose: Option<String>,
+    /// What the Connects and the sign-ins have opened, in the order the App is
+    /// told of it, until it takes one of them or a later one ([`ApiCmd::Seat`]).
+    opened: Vec<Opened>,
     changing: bool,
     held: std::collections::VecDeque<ApiCmd>,
+}
+
+/// A client that a Connect or a sign-in has opened, by what its Connected said.
+#[cfg(not(target_arch = "wasm32"))]
+struct Opened {
+    server: String,
+    identity: String,
+    token: Option<String>,
+    client: Arc<Client>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SessionSlot {
+    /// Tell the App what came of a change, with what it opened kept until the
+    /// App has made up its mind. Both in one hold of the slot, so that it is
+    /// told in the order they are kept in. True where nobody is left to hear.
+    fn tell(&mut self, event: Event, client: Option<&Arc<Client>>, dial: Option<u64>, events: &Sender<Event>) -> bool {
+        if let (Event::Connected { server, id, token, .. }, Some(client)) = (&event, client) {
+            let (server, identity, token) = (server.clone(), id.clone(), token.clone());
+            self.opened.push(Opened { server, identity, token, client: client.clone() });
+        }
+        let event = match dial {
+            Some(dial) => Event::Dialled { dial, answer: Box::new(event) },
+            None => event,
+        };
+        events.send(event).is_err()
+    }
+
+    /// The App has taken what was opened as this: the session's client is that
+    /// one. What it was told of before, it wants no more. With none that was
+    /// opened as this its reads fail, for another's would be another server's.
+    fn seat(&mut self, server: &str, identity: String, token: Option<&str>, lanes: &Lanes, events: &Sender<Event>) {
+        let named = |one: &Opened| one.server == server && one.identity == identity && one.token.as_deref() == token;
+        let at = self.opened.iter().position(named);
+        let client = at.and_then(|at| self.opened.drain(..=at).next_back()).map(|taken| taken.client);
+        if client.is_none() || replaced(self.client.as_ref(), client.as_ref()) {
+            lock_lanes(lanes).session_moved(client.clone(), false, events);
+        }
+        (self.client, self.whose) = (client, Some(identity));
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1844,18 +1979,19 @@ fn lock_lanes(lanes: &Lanes) -> std::sync::MutexGuard<'_, ArtLanes> {
 
 /// The commands that change who the session's client is.
 #[cfg(not(target_arch = "wasm32"))]
-fn is_connection_change(cmd: &ApiCmd) -> bool {
-    matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. } | ApiCmd::Retarget { .. })
+pub(crate) fn is_connection_change(cmd: &ApiCmd) -> bool {
+    matches!(cmd, ApiCmd::Connect { .. } | ApiCmd::Login { .. } | ApiCmd::Retarget { .. } | ApiCmd::Seat { .. })
 }
 
 /// Whether a command waits on a connection change in flight: the changes
 /// themselves, and every read the session's client answers. A read aimed
-/// at a row's own server, the parent's direct-access ask and the failure
-/// walk's probe build their own clients, and the tunnel commands touch
-/// none (those four are handled before this is asked).
+/// at a row's own server, the parent's direct-access ask, the failure
+/// walk's probe and a pasted code's dial build their own clients, and the
+/// tunnel commands touch none (those four and the dial are handled before
+/// this is asked).
 #[cfg(not(target_arch = "wasm32"))]
-fn rides_session(cmd: &ApiCmd) -> bool {
-    is_connection_change(cmd) || (cmd.reach().is_none() && !matches!(cmd, ApiCmd::DirectAccess { .. } | ApiCmd::Probe { .. }))
+pub(crate) fn rides_session(cmd: &ApiCmd) -> bool {
+    is_connection_change(cmd) || (cmd.reach().is_none() && !matches!(cmd, ApiCmd::DirectAccess { .. } | ApiCmd::Probe { .. } | ApiCmd::Dial { .. }))
 }
 
 /// A read on its way: a small cover to its server's lane, anything else to
@@ -1897,16 +2033,31 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
             return;
         };
         let mut client = slot.client.clone();
+        let mut whose = slot.whose.clone();
         if !is_connection_change(&cmd) {
             // Handed on before the session is let go, so a withdrawal
             // meanwhile finds the cover in one place or the other.
             dispatch_read(client, lanes, events, cmd);
             continue;
         }
+        if let ApiCmd::Seat { server, identity, token } = cmd {
+            slot.seat(&server, identity, token.as_deref(), lanes, events);
+            continue;
+        }
         drop(slot);
         let retarget = matches!(cmd, ApiCmd::Retarget { .. });
         let before = client.clone();
-        let event = run_change(&mut client, cmd);
+        let event = match &cmd {
+            // Asked before the App heard of the server connected since.
+            ApiCmd::Retarget { identity, session, .. } if whose.as_ref() != Some(session) => {
+                let why = "another server was connected first".to_string();
+                Some(Event::RetargetFailed { identity: identity.clone(), why, refused: None })
+            }
+            _ => run_change(&mut client, cmd),
+        };
+        if let Some(Event::Connected { id, .. }) = &event {
+            whose = Some(id.clone());
+        }
         // The change's own event first, before anything is asked of the
         // client it made. A retarget's waiting covers move onto that client
         // just below and are asked there at once, on the lane's threads;
@@ -1915,17 +2066,39 @@ fn work_through(session: &Session, lanes: &Lanes, events: &Sender<Event>) {
         // up forgives every cover that failed before it
         // (`App::path_came_up`), so one that had just failed on the new
         // path itself was forgiven with the rest and asked again at once.
-        let gone = event.is_some_and(|event| events.send(event).is_err());
         let mut slot = lock_session(session);
+        let gone = event.is_some_and(|event| slot.tell(event, client.as_ref(), None, events));
         if replaced(before.as_ref(), client.as_ref()) {
             lock_lanes(lanes).session_moved(client.clone(), retarget, events);
         }
         slot.client = client;
+        slot.whose = whose;
         drop(slot);
         if gone {
             return;
         }
     }
+}
+
+/// A pasted code's Connect or sign-in, on a thread of its own beside all that
+/// the session does: a server that hangs holds none of that back.
+#[cfg(not(target_arch = "wasm32"))]
+fn spawn_dial(session: &Session, events: &Sender<Event>, dial: u64, ask: ApiCmd) {
+    let (slot, tell, asked) = (session.clone(), events.clone(), ask.clone());
+    let spawned = thread::Builder::new()
+        .name("mstream-api-dial".into())
+        .spawn(move || dial_through(&slot, &tell, dial, asked));
+    // No thread to be had: the loop does the work itself.
+    if spawned.is_err() {
+        dial_through(session, events, dial, ask);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn dial_through(session: &Session, events: &Sender<Event>, dial: u64, ask: ApiCmd) {
+    let mut client = None;
+    let Some(event) = run_change(&mut client, ask) else { return };
+    lock_session(session).tell(event, client.as_ref(), Some(dial), events);
 }
 
 /// Whether a change left the session on another client than the one it
@@ -1947,9 +2120,9 @@ fn run_change(client: &mut Option<Arc<Client>>, cmd: ApiCmd) -> Option<Event> {
             connect(client, &server, &identity, token, self_signed, peer, local_token)
         }
         ApiCmd::Login { server, identity, username, password, self_signed, local_token, peer } => {
-            login(client, &server, &identity, &username, &password, self_signed, local_token, peer)
+            login(client, &server, &identity, &username, password.reveal(), self_signed, local_token, peer)
         }
-        ApiCmd::Retarget { identity, server, token, self_signed, peer, local_token } => {
+        ApiCmd::Retarget { identity, server, token, self_signed, peer, local_token, .. } => {
             Some(retarget(client, &server, &identity, token, self_signed, peer, local_token))
         }
         _ => None,
@@ -1986,13 +2159,62 @@ fn client_for(reach: &crate::tui::app::Reach) -> Option<Arc<Client>> {
 /// the same as any other answer about somewhere the user no longer is.
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_read(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) {
-    thread::Builder::new()
-        .name("mstream-api-read".into())
-        .spawn(move || {
-            let event = answer(client.as_deref(), cmd);
-            let _ = events.send(event);
-        })
-        .ok();
+    thread::Builder::new().name("mstream-api-read".into()).spawn(read_job(client, events, cmd)).ok();
+}
+
+/// What a read's thread does. The job of a search or a look let go before it
+/// has answered, the thread refused or unwound, answers as failed ([`Owed`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn read_job(client: Option<Arc<Client>>, events: Sender<Event>, cmd: ApiCmd) -> impl FnOnce() + Send + 'static {
+    let lost = match &cmd {
+        ApiCmd::Search { query, seq, generation } => Some(Event::SearchFailed {
+            query: query.clone(),
+            seq: *seq,
+            generation: *generation,
+            why: "the search was lost before it was answered".into(),
+        }),
+        ApiCmd::Discover { seed, generation } => Some(Event::DiscoverFailed {
+            seed: seed.filepath.clone(),
+            generation: *generation,
+            why: "the look was lost before it was answered".into(),
+        }),
+        _ => None,
+    };
+    let owed = lost.map(|lost| Owed { events: events.clone(), lost: Some(lost) });
+    move || {
+        let event = answer(client.as_deref(), cmd);
+        if let Some(owed) = owed {
+            owed.answered();
+        }
+        let _ = events.send(event);
+    }
+}
+
+/// The answer a search is owed, or a look for similar songs. The App waits
+/// for it however long it takes, and while it does, asking for the same words
+/// again asks nothing: a search whose answer was lost would be waited for
+/// until other words were typed, a look until another song plays.
+#[cfg(not(target_arch = "wasm32"))]
+struct Owed {
+    events: Sender<Event>,
+    /// What it answers with if it never answers.
+    lost: Option<Event>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Owed {
+    fn answered(mut self) {
+        self.lost = None;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Owed {
+    fn drop(&mut self) {
+        if let Some(lost) = self.lost.take() {
+            let _ = self.events.send(lost);
+        }
+    }
 }
 
 /// How many small covers one server is asked for at once. The wall claims
@@ -2146,11 +2368,48 @@ fn spawn_art_runner(lane: Lane, events: Sender<Event>) {
     }
 }
 
-/// One read, answered. Failures map onto events here: only 401 means the
+/// One read, answered, and under its own name whichever way it failed
+/// ([`named`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
+    let ask = cmd.clone();
+    named(answer_read(client, cmd), ask)
+}
+
+/// What an ask comes to with no session to put it to, and no server of its
+/// own to reach. One whose answer can say that it failed says so in that, as
+/// where its server fails it. Any other is an error, and [`named`] says of
+/// which ask.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn unasked(cmd: ApiCmd) -> Event {
+    let why = "not connected to a server".to_string();
+    match cmd {
+        // Nobody's word that there is none: it is asked for again.
+        ApiCmd::AlbumArt { file, small, .. } => Event::AlbumArt { file, art: None, settled: false, small },
+        ApiCmd::Waveform { filepath, origin, .. } => Event::Waveform { filepath, origin, bars: None, settled: false },
+        ApiCmd::RateSong { filepath, rating, seq, .. } => rated_event(filepath, rating, seq, Err(ApiError::Config(why))),
+        ApiCmd::AddToPlaylist { playlist, .. } => added_to_playlist_event(playlist, Err(ApiError::Config(why))),
+        ApiCmd::TrackInfo { filepath, .. } => track_info_event(filepath, Err(ApiError::Config(why))),
+        ApiCmd::PlaylistNames { seq, .. } => playlist_names_event(seq, Err(ApiError::Config(why))),
+        ApiCmd::DjRecent { identity, .. } => dj_recent_event(identity, Err(ApiError::Config(why))),
+        ApiCmd::Genres { seq, .. } | ApiCmd::DjGenres { seq, .. } => Event::GenresFailed { seq, why },
+        ApiCmd::DjProbe { identity, .. } => Event::DjProbed { identity, info: None },
+        // The cursor goes back as it came: no pick has moved it.
+        ApiCmd::AutoDj(request) => {
+            pick_event(Picked::failed(request.ask.ignore_list.clone(), DjFailure::Network(why)), &request)
+        }
+        ApiCmd::AutoDjSample { .. } => {
+            Event::AutoDjSample { tracks: Vec::new(), pool: None, note: Some(DjNote::PreviewFailed(DjFailure::Network(why))) }
+        }
+        _ => Event::Error(why),
+    }
+}
+
+/// The read itself. Failures map onto events here: only 401 means the
 /// session is no good; 403 is a permission or feature-flag answer that
 /// shouldn't bounce the user to a login form.
 #[cfg(not(target_arch = "wasm32"))]
-fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
+fn answer_read(client: Option<&Client>, cmd: ApiCmd) -> Event {
     // Direct access is asked of the parent as the App reached it — never
     // through a peer client's rewrite, and not necessarily the session.
     if let ApiCmd::DirectAccess { parent, id, reach, refresh } = cmd {
@@ -2191,11 +2450,11 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
     let c = match (own.as_deref(), client) {
         (Some(own), _) => own,
         (None, Some(session)) => session,
-        (None, None) => return Event::Error("not connected to a server".into()),
+        (None, None) => return unasked(cmd),
     };
     let answered = match cmd {
-        ApiCmd::Browse(path) => {
-            c.file_explorer(&path).map(|l| Event::Listing(Box::new(l)))
+        ApiCmd::Browse { path, generation } => {
+            c.file_explorer(&path).map(|l| Event::Listing { asked: path, listing: Box::new(l), generation })
         }
         ApiCmd::Library { node, dest, generation } => crate::api::wait(load_library(c, &node))
             .map(|data| Event::Library { node, dest, data, generation }),
@@ -2233,18 +2492,20 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
             let result = c.metadata(&filepath);
             Ok(track_info_event(filepath, result))
         }
-        ApiCmd::PlaylistNames { .. } => Ok(playlist_names_event(c.playlists())),
-        ApiCmd::Genres { .. } => genres_event(c.genres()),
-        ApiCmd::DjGenres { source, .. } => dj_genres_event(source, crate::api::wait(c.genre_list_async(source))),
+        ApiCmd::PlaylistNames { seq, .. } => Ok(playlist_names_event(seq, c.playlists())),
+        ApiCmd::Genres { seq, .. } => genres_event(seq, c.genres()),
+        ApiCmd::DjGenres { source, seq, .. } => {
+            dj_genres_event(seq, source, crate::api::wait(c.genre_list_async(source)))
+        }
         ApiCmd::DjRecent { identity, .. } => {
             Ok(dj_recent_event(identity, crate::api::wait(c.recently_played_async(DJ_RECENT_ASK))))
         }
         ApiCmd::Journey { start, end, length } => {
             crate::api::wait(journey(c, &start, &end, length))
         }
-        ApiCmd::SonicRandom { side } => c
+        ApiCmd::SonicRandom { side, generation } => c
             .random_song(&crate::api::types::RandomSongRequest::default())
-            .map(|r| Event::SonicRandom { side, track: r.songs.into_iter().next().map(Box::new) }),
+            .map(|r| Event::SonicRandom { side, generation, track: r.songs.into_iter().next().map(Box::new) }),
         ApiCmd::DiscoveryProbe => c.ping().map(|ping| probe_event(&ping)),
         ApiCmd::Taste { seq, generation, part, body } => {
             crate::api::wait(taste(c, seq, generation, part, &body))
@@ -2288,16 +2549,16 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
             Ok(Event::KeepFolderTags { seq, generation, tracks: crate::api::wait(c.metadata_batch_tracks_async(&filepaths)).ok() })
         }
         ApiCmd::AlbumCredit { seq, generation, artist } => {
-            Ok(Event::AlbumCredit { seq, generation, rows: crate::api::wait(c.artist_album_rows_async(&artist)).ok() })
+            let rows = crate::api::wait(c.artist_album_rows_async(&artist));
+            let refused = if matches!(rows, Err(ApiError::Unauthorized)) { c.token().map(str::to_string) } else { None };
+            Ok(Event::AlbumCredit { seq, generation, rows: rows.ok(), refused })
         }
         ApiCmd::OwnPing { server, .. } => Ok(Event::OwnPing { server, ping: c.ping().ok().map(Box::new) }),
         // A failed ask is `None`: nothing about the saved peers changes.
         ApiCmd::FederationPeers { parent } => {
             Ok(Event::FederationPeers { parent, peers: c.federation_peers().ok() })
         }
-        ApiCmd::Discover { node, seed, dest } => {
-            crate::api::wait(discover(c, &node, &seed, dest))
-        }
+        ApiCmd::Discover { seed, generation } => crate::api::wait(discover(c, &seed, generation)),
         ApiCmd::SavePlaylist { name, files } => {
             let count = files.len();
             c.playlist_save(&name, &files).map(|()| Event::PlaylistSaved { name, count })
@@ -2311,7 +2572,7 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
         ApiCmd::DeletePlaylist { name } => {
             playlist_verb_event(PlaylistVerb::Delete(&name), c.playlist_delete(&name))
         }
-        ApiCmd::Search { query, generation } => {
+        ApiCmd::Search { query, generation, .. } => {
             c.search(&query).map(|r| Event::SearchResults { query, results: Box::new(r), generation })
         }
         ApiCmd::AlbumArt { file, small, .. } => {
@@ -2328,7 +2589,7 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
             let art = answer.ok().and_then(|bytes| art::decode(&bytes));
             Ok(Event::AlbumArt { file, art, settled, small })
         }
-        ApiCmd::Waveform { filepath, .. } => {
+        ApiCmd::Waveform { filepath, origin, .. } => {
             // Same rule as art: a shape nobody could draw is not news. The
             // client already folds the server's four ways of saying "no
             // waveform" into `Ok(None)`; anything left is a real transport
@@ -2336,7 +2597,7 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
             // not an answer, so it must not be remembered as one.
             let answer = c.waveform(&filepath);
             let settled = answer.is_ok();
-            Ok(Event::Waveform { filepath, bars: answer.ok().flatten(), settled })
+            Ok(Event::Waveform { filepath, origin, bars: answer.ok().flatten(), settled })
         }
         // The connection commands never reach here; api_loop keeps them.
         // The probe answered above, before the session client was needed.
@@ -2348,27 +2609,44 @@ fn answer(client: Option<&Client>, cmd: ApiCmd) -> Event {
         | ApiCmd::DirectAccess { .. }
         | ApiCmd::KeepFacts { .. }
         | ApiCmd::Retarget { .. }
+        | ApiCmd::Dial { .. }
+        | ApiCmd::Seat { .. }
         | ApiCmd::Probe { .. }
-        | ApiCmd::ArtWithdraw { .. }
-        | ApiCmd::Shutdown => return Event::Error("connection change routed as a read".into()),
+        | ApiCmd::ArtWithdraw { .. } => {
+            return Event::Error("connection change routed as a read".into());
+        }
     };
     match answered {
         Ok(event) => event,
-        Err(ApiError::Unauthorized) => Event::Unauthorized,
+        Err(ApiError::Unauthorized) => Event::Unauthorized { token: c.token().map(str::to_string) },
         Err(e) => Event::Error(e.to_string()),
     }
 }
 
 /// Dial `credential` for `id` on its own thread and install the tunnel. A
 /// dial already in flight makes this a no-op; a tunnel already up is simply
-/// reported again. The thread answers `TunnelUp` or `TunnelFailed`. A close that lands while the
+/// reported again, and dials anew where the server refused its code. The
+/// thread answers `TunnelUp` or `TunnelFailed`. A close that lands while the
 /// dial is out wins: the tunnel is shut down as soon as it arrives.
 #[cfg(not(target_arch = "wasm32"))]
-fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, events: Sender<Event>) {
-    {
+fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: Secret, events: Sender<Event>) {
+    let dial = {
         let mut table = lock(tunnels);
+        let table = &mut *table;
         let slot = table.slots.entry(id.clone()).or_default();
         if let Some(tunnel) = &slot.tunnel {
+            // Refused, it dials no more: the server's code has changed, and
+            // the one that came now is tried, on the port the tunnel has. One
+            // that runs, or is on its way back, keeps the code it was let in
+            // with.
+            if tunnel.status() == iroh_tunnel::STATUS_REJECTED {
+                let tried = crate::runtime::handle().and_then(|rt| tunnel.set_credential(credential.reveal(), rt).map_err(|e| e.to_string()));
+                if let Err(why) = tried {
+                    let _ = events.send(Event::TunnelFailed { id, rejected: false, why });
+                    return;
+                }
+                slot.given.1 += 1;
+            }
             // Already up: say so again, so an App whose picture of this
             // tunnel lagged never waits on a dial that will not happen.
             let _ = events.send(Event::TunnelUp {
@@ -2378,48 +2656,58 @@ fn open_tunnel(tunnels: &Arc<TunnelTable>, id: String, credential: String, event
             });
             return;
         }
-        if slot.dialling {
+        if slot.dialling.is_some() {
             return; // the dial in flight will report
         }
-        slot.dialling = true;
-    }
+        table.dials += 1;
+        slot.dialling = Some(table.dials);
+        table.dials
+    };
     let tunnels = Arc::clone(tunnels);
     let _ = thread::Builder::new().name("mstream-tunnel-dial".into()).spawn(move || {
-        let dialled = match crate::runtime::block_on(iroh_tunnel::connect_tunnel(&credential, 0)) {
+        let dialled = match crate::runtime::block_on(iroh_tunnel::connect_tunnel(credential.reveal(), 0)) {
             Ok(dialled) => dialled,
             Err(why) => Err(iroh_tunnel::DialError::Local(why)),
         };
-        let event = match dialled {
-            Ok(tunnel) => {
-                let local_url = tunnel.local_url();
-                let local_token = tunnel.local_token();
-                let mut table = lock(&tunnels);
-                match table.slots.get_mut(&id) {
-                    Some(slot) if slot.dialling => {
-                        slot.dialling = false;
-                        slot.tunnel = Some(tunnel);
-                        Event::TunnelUp { id, local_url, local_token }
-                    }
-                    // Closed while the dial was out.
-                    _ => {
-                        drop(table);
-                        if let Ok(rt) = crate::runtime::handle() {
-                            tunnel.begin_shutdown(rt);
-                        }
-                        Event::TunnelClosed { id }
-                    }
-                }
-            }
-            Err(e) => {
-                lock(&tunnels).slots.remove(&id);
-                // A refused credential is the one failure a re-dial with
-                // the same code cannot fix; everything else is a server
-                // that did not answer.
-                Event::TunnelFailed { id, rejected: e.is_rejected(), why: e.to_string() }
-            }
-        };
-        let _ = events.send(event);
+        if let Some(event) = dial_over(&tunnels, id, dial, dialled) {
+            let _ = events.send(event);
+        }
     });
+}
+
+/// What came of a dial, where its tunnel is still waited for. One let go
+/// meanwhile was said to be closed then, and may have been asked for again
+/// since: this dial says nothing of the next one's, and leaves it alone.
+#[cfg(not(target_arch = "wasm32"))]
+fn dial_over(
+    tunnels: &TunnelTable,
+    id: String,
+    dial: u64,
+    dialled: Result<iroh_tunnel::Tunnel, iroh_tunnel::DialError>,
+) -> Option<Event> {
+    let mut table = lock(tunnels);
+    let waited_for = table.slots.get(&id).is_some_and(|slot| slot.dialling == Some(dial));
+    match dialled {
+        Ok(tunnel) if waited_for => {
+            let (local_url, local_token) = (tunnel.local_url(), tunnel.local_token());
+            table.slots.insert(id.clone(), TunnelSlot { tunnel: Some(tunnel), dialling: None, given: (dial, 0) });
+            Some(Event::TunnelUp { id, local_url, local_token })
+        }
+        Ok(tunnel) => {
+            drop(table);
+            if let Ok(rt) = crate::runtime::handle() {
+                tunnel.begin_shutdown(rt);
+            }
+            None
+        }
+        Err(e) => waited_for.then(|| {
+            table.slots.remove(&id);
+            // A refused credential is the one failure a re-dial with the same
+            // code cannot fix; everything else is a server that did not
+            // answer.
+            Event::TunnelFailed { id, rejected: e.is_rejected(), why: e.to_string() }
+        }),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2436,8 +2724,8 @@ fn close_tunnel(tunnels: &Arc<TunnelTable>, id: String) -> Event {
 #[cfg(not(target_arch = "wasm32"))]
 fn swap_credential(tunnels: &Arc<TunnelTable>, id: String, credential: &str) -> Option<Event> {
     let failed = |why: String| Some(Event::TunnelFailed { id: id.clone(), rejected: false, why });
-    let table = lock(tunnels);
-    let Some(tunnel) = table.slots.get(&id).and_then(|slot| slot.tunnel.as_ref()) else {
+    let mut table = lock(tunnels);
+    let Some(TunnelSlot { tunnel: Some(tunnel), given, .. }) = table.slots.get_mut(&id) else {
         return failed("no open tunnel to update".into());
     };
     let rt = match crate::runtime::handle() {
@@ -2445,7 +2733,10 @@ fn swap_credential(tunnels: &Arc<TunnelTable>, id: String, credential: &str) -> 
         Err(e) => return failed(e),
     };
     match tunnel.set_credential(credential, rt) {
-        Ok(()) => None,
+        Ok(()) => {
+            given.1 += 1;
+            None
+        }
         Err(e) => failed(e.to_string()),
     }
 }
@@ -2461,15 +2752,36 @@ fn tunnel_log_name(id: &str) -> String {
     }
 }
 
-/// Watch every open tunnel and tell the UI when one changes state or path.
-/// Holds only a Weak: when the api thread drops the table, the next sample
-/// fails to upgrade and this thread ends. The first sample of a tunnel is
-/// sent unconditionally, so a fresh one shows its state within a beat. The
+/// What the sampler saw of a tunnel: which it was and the credential it had
+/// ([`TunnelSlot::given`]), its status and its path.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, PartialEq)]
+struct Sample {
+    given: (u64, u64),
+    status: u8,
+    path: u8,
+}
+
+/// Which of a tunnel's status and path the UI has not heard: what changed, all
+/// that is seen first of a tunnel, and the status after another credential,
+/// whatever it is. Refused again before the next sample, that looked like the
+/// one before it, and a ticket that nobody took passed for good.
+#[cfg(not(target_arch = "wasm32"))]
+fn news(before: Option<Sample>, now: Sample) -> (bool, bool) {
+    let same = before.filter(|before| before.given.0 == now.given.0);
+    let status = same.is_none_or(|before| before.given != now.given || before.status != now.status);
+    (status, same.is_none_or(|before| before.path != now.path))
+}
+
+/// Watch every open tunnel and tell the UI when one changes state or path
+/// ([`news`]). Holds only a Weak: when the api thread drops the table, the next
+/// sample fails to upgrade and this thread ends. The first sample of a tunnel
+/// is sent unconditionally, so a fresh one shows its state within a beat. The
 /// shared client's own event ring is drained into the log on the way.
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_tunnel_sampler(tunnels: std::sync::Weak<TunnelTable>, events: Sender<Event>) {
     let _ = thread::Builder::new().name("mstream-tunnel-watch".into()).spawn(move || {
-        let mut last: std::collections::HashMap<String, (u8, u8)> = Default::default();
+        let mut last: std::collections::HashMap<String, Sample> = Default::default();
         loop {
             let Some(tunnels) = tunnels.upgrade() else { return };
             let mut seen = Vec::new();
@@ -2483,21 +2795,21 @@ fn spawn_tunnel_sampler(tunnels: std::sync::Weak<TunnelTable>, events: Sender<Ev
                             tracing::info!("tunnel {shown}: {line}");
                         }
                     }
-                    seen.push((id.clone(), tunnel.status(), tunnel.path_kind()));
+                    seen.push((id.clone(), Sample { given: slot.given, status: tunnel.status(), path: tunnel.path_kind() }));
                 }
             }
             drop(tunnels);
-            last.retain(|id, _| seen.iter().any(|(seen_id, _, _)| seen_id == id));
-            for (id, status, path) in seen {
-                let before = last.insert(id.clone(), (status, path));
-                if before.map(|(s, _)| s) != Some(status) {
-                    let status = crate::quickconnect::TunnelStatus::from_code(status);
+            last.retain(|id, _| seen.iter().any(|(seen_id, _)| seen_id == id));
+            for (id, sample) in seen {
+                let (status, path) = news(last.insert(id.clone(), sample), sample);
+                if status {
+                    let status = crate::quickconnect::TunnelStatus::from_code(sample.status);
                     if events.send(Event::TunnelStatus { id: id.clone(), status }).is_err() {
                         return;
                     }
                 }
-                if before.map(|(_, p)| p) != Some(path) {
-                    let path = crate::quickconnect::TunnelPath::from_kind(path);
+                if path {
+                    let path = crate::quickconnect::TunnelPath::from_kind(sample.path);
                     if events.send(Event::TunnelPath { id, path }).is_err() {
                         return;
                     }
@@ -2521,21 +2833,40 @@ fn establish(
     username: Option<String>,
     token: Option<String>,
 ) -> Result<Event, ApiError> {
-    // A peer answers no ping through the proxy; its layered `/api` does.
-    let ping = if c.peer().is_some() { c.ping_via_info()? } else { c.ping()? };
+    // A peer refuses its guest the ping, through the proxy and over its own
+    // tunnel alike; its layered `/api` answers.
+    let ping = if browses_peer(id, c.peer()) { c.ping_via_info()? } else { c.ping()? };
+    let id = browsed_as(id, c.peer());
     let server = c.server();
     *client = Some(Arc::new(c));
-    Ok(Event::Connected { server, id: id.to_string(), username, token, ping: Box::new(ping) })
+    Ok(Event::Connected { server, id, username, token, ping: Box::new(ping) })
+}
+
+/// Whom a Connect or a sign-in is for. One is made at the parent, under the
+/// parent's own identity, and what it opens may be its peer's.
+#[cfg(not(target_arch = "wasm32"))]
+fn browsed_as(identity: &str, peer: Option<i64>) -> String {
+    match peer {
+        Some(row) if crate::config::peer_identity_parts(identity).is_none() => crate::config::peer_identity(identity, row),
+        _ => identity.to_string(),
+    }
+}
+
+/// Whether a session browses a peer: through the parent's proxies, which
+/// `peer` says — a sign-in's `identity` is then the parent's — or over the
+/// peer's own tunnel, whose Connect carries no `peer` and which its
+/// `identity` alone tells.
+#[cfg(not(target_arch = "wasm32"))]
+fn browses_peer(identity: &str, peer: Option<i64>) -> bool {
+    peer.is_some() || crate::config::peer_identity_parts(identity).is_some()
 }
 
 /// The session's client aimed at what `identity` names: through the
-/// parent's proxies for `peer`, and — for a peer session, the one over the
-/// peer's own tunnel included, whose Connect carries no `peer` — asking the
+/// parent's proxies for `peer`, and, for any peer session, asking the
 /// peer's compressed covers, as [`client_for`] does for a peer's row.
 #[cfg(not(target_arch = "wasm32"))]
 fn aim_session(c: Client, identity: &str, peer: Option<i64>) -> Client {
-    let is_peer = peer.is_some() || crate::config::peer_identity_parts(identity).is_some();
-    c.with_peer(peer).with_compressed_art(is_peer)
+    c.with_peer(peer).with_compressed_art(browses_peer(identity, peer))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2548,19 +2879,20 @@ fn connect(
     peer: Option<i64>,
     local_token: Option<String>,
 ) -> Option<Event> {
+    let failed = |why: ApiError| Event::ConnectFailed { id: browsed_as(id, peer), why: why.to_string() };
     let c = match Client::new_with(server, self_signed) {
         Ok(c) => aim_session(c.with_token(token.clone()), id, peer).with_local_token(local_token),
-        Err(e) => return Some(Event::Error(e.to_string())),
+        Err(e) => return Some(failed(e)),
     };
     // Taken before the client moves; it is the address that was reached,
     // which is not always the string that was asked for.
     let reached = c.server();
-    match establish(client, c, id, None, token) {
+    match establish(client, c, id, None, token.clone()) {
         Ok(event) => Some(event),
         // Reaching the server and being asked to sign in is a normal outcome
         // of picking one, not an authorization failure.
-        Err(ApiError::Unauthorized) => Some(Event::NeedsLogin { server: reached }),
-        Err(e) => Some(Event::Error(e.to_string())),
+        Err(ApiError::Unauthorized) => Some(Event::NeedsLogin { server: reached, id: browsed_as(id, peer), token }),
+        Err(e) => Some(failed(e)),
     }
 }
 
@@ -2575,16 +2907,17 @@ fn login(
     local_token: Option<String>,
     peer: Option<i64>,
 ) -> Option<Event> {
+    let failed = |why: String| Event::ConnectFailed { id: browsed_as(id, peer), why };
     let mut c = match Client::new_with(server, self_signed) {
         Ok(c) => c.with_local_token(local_token),
-        Err(e) => return Some(Event::Error(e.to_string())),
+        Err(e) => return Some(failed(e.to_string())),
     };
     let token = match c.login(username, password) {
         Ok(resp) => resp.token,
         Err(ApiError::Unauthorized) => {
-            return Some(Event::Error("login failed — check the username and password".into()));
+            return Some(failed(rust_i18n::t!("gui.srv.bad_login").to_string()));
         }
-        Err(e) => return Some(Event::Error(e.to_string())),
+        Err(e) => return Some(failed(e.to_string())),
     };
     // The sign-in was the parent's own route; the session it opens browses
     // the peer through the parent's proxies, exactly as before the token
@@ -2593,7 +2926,7 @@ fn login(
     let c = aim_session(c, id, peer);
     match establish(client, c, id, Some(username.to_string()), Some(token)) {
         Ok(event) => Some(event),
-        Err(e) => Some(Event::Error(e.to_string())),
+        Err(e) => Some(failed(e.to_string())),
     }
 }
 
@@ -2610,13 +2943,16 @@ fn retarget(
     peer: Option<i64>,
     local_token: Option<String>,
 ) -> Event {
-    let failed = |why: String| Event::RetargetFailed { identity: identity.to_string(), why };
+    let failed = |e: ApiError| {
+        let refused = if matches!(e, ApiError::Unauthorized) { token.clone() } else { None };
+        Event::RetargetFailed { identity: identity.to_string(), why: e.to_string(), refused }
+    };
     let c = match Client::new_with(server, self_signed) {
         Ok(c) => aim_session(c.with_token(token.clone()), identity, peer).with_local_token(local_token),
-        Err(e) => return failed(e.to_string()),
+        Err(e) => return failed(e),
     };
     if let Err(e) = c.ping_via_info() {
-        return failed(e.to_string());
+        return failed(e);
     }
     let server = c.server();
     *client = Some(Arc::new(c));
@@ -2625,8 +2961,9 @@ fn retarget(
 
 /// Sort the parent's access answer (contract clause 27): a grant with every
 /// field is a ticket, `direct: false` is a refusal that holds for the
-/// session, and anything else — the peer unreachable for the mint (a 502),
-/// a 200 missing fields — is transient.
+/// session, a 401 is the parent's to its own sign-in, and anything else —
+/// the peer unreachable for the mint (a 502), a 200 missing fields — is
+/// transient.
 #[cfg(not(target_arch = "wasm32"))]
 fn direct_answer(
     result: Result<crate::api::types::DirectAccessResponse, ApiError>,
@@ -2634,6 +2971,7 @@ fn direct_answer(
     use crate::api::types::{DirectAnswer, DirectTicket};
     let response = match result {
         Ok(response) => response,
+        Err(ApiError::Unauthorized) => return DirectAnswer::SignedOut,
         Err(e) => return DirectAnswer::Failed(e.to_string()),
     };
     if !response.direct {
@@ -3543,7 +3881,9 @@ pub(crate) async fn keep_facts(peer: Option<&Client>, local: &Client, ask: &Keep
         if let Some(peer) = peer.filter(|_| !ask.listed) {
             facts.peer_albums = peer.artist_album_rows_async(artist).await.ok();
         }
-        facts.local_albums = local.artist_album_rows_async(artist).await.ok();
+        if !ask.own_away {
+            facts.local_albums = local.artist_album_rows_async(artist).await.ok();
+        }
     }
     // A folder's files, once (keep-a-copy spec §6.5.4): never on a page
     // view, only with its window.
@@ -3553,100 +3893,33 @@ pub(crate) async fn keep_facts(peer: Option<&Client>, local: &Client, ask: &Keep
     facts
 }
 
-/// How many neighbours a Discover view asks for. Deep enough to browse,
-/// short enough that the tail is still relevant rather than noise.
+/// How many neighbours the panel asks for. Deep enough to browse, short
+/// enough that the tail is still relevant rather than noise.
 const DISCOVER_LIMIT: u32 = 40;
 
-/// Fill a Discover view.
+/// The songs that sound like `seed`.
 ///
-/// Both routes have the same three non-answers — the feature is off, the
-/// seed hasn't been embedded yet, or the ranking was walked as far as the
-/// server was willing to go. None is a failure, so each gets a sentence and
-/// an empty list rather than an error.
-pub(crate) async fn discover(
-    client: &Client,
-    node: &DiscoverNode,
-    seed: &Track,
-    dest: DiscoverDest,
-) -> Result<Event, ApiError> {
-    let disabled = |data| Event::Discover {
-        node: node.clone(),
-        data,
-        note: Some("discovery is switched off on this server".into()),
-        dest,
+/// The route has three non-answers — the feature is off, the seed hasn't
+/// been embedded yet, or nothing is close. None is a failure, so each gets a
+/// sentence and an empty list rather than an error.
+pub(crate) async fn discover(client: &Client, seed: &Track, generation: u64) -> Result<Event, ApiError> {
+    let answer = |tracks, note: Option<&str>| Event::Discover {
+        tracks,
+        note: note.map(str::to_string),
         seed: seed.filepath.clone(),
+        generation,
     };
-
-    match node {
-        // All three are answered without asking the server: the two menus
-        // are static, and an artist's ways in arrived with the artist list.
-        DiscoverNode::Root | DiscoverNode::Mode | DiscoverNode::Artist(_) => Ok(Event::Discover {
-            node: node.clone(),
-            data: DiscoverData::Tracks(Vec::new()),
-            note: None,
-            dest,
-            seed: seed.filepath.clone(),
-        }),
-
-        DiscoverNode::Tracks => {
-            let Some(found) =
-                client.similar_tracks_async(&seed.filepath, DISCOVER_LIMIT).await?
-            else {
-                return Ok(disabled(DiscoverData::Tracks(Vec::new())));
-            };
-            let note = if found.not_analyzed {
-                Some("this track hasn't been analysed yet".to_string())
-            } else if found.results.is_empty() {
-                Some("nothing in your library sounds like this".to_string())
-            } else {
-                None
-            };
-            Ok(Event::Discover {
-                node: node.clone(),
-                data: DiscoverData::Tracks(found.results),
-                note,
-                dest,
-                seed: seed.filepath.clone(),
-            })
-        }
-
-        DiscoverNode::Artists => {
-            let Some(artist) = seed.metadata.artist.as_deref().filter(|a| !a.trim().is_empty())
-            else {
-                return Ok(Event::Discover {
-                    node: node.clone(),
-                    data: DiscoverData::Artists(Vec::new()),
-                    note: Some("this track has no artist tag to compare against".into()),
-                    dest,
-                    seed: seed.filepath.clone(),
-                });
-            };
-            let Some(found) = client.similar_artists_async(artist, DISCOVER_LIMIT).await? else {
-                return Ok(disabled(DiscoverData::Artists(Vec::new())));
-            };
-            let note = if found.not_analyzed {
-                Some(format!("none of {artist}'s tracks have been analysed yet"))
-            } else if found.results.is_empty() {
-                Some(format!("nothing in your library sounds like {artist}"))
-            } else if found.capped {
-                // The server stops walking a long ranking, so a short list
-                // here means "stopped looking", not "there is no more".
-                Some(format!(
-                    "{} artists — the server stopped searching before the list ran out",
-                    found.results.len()
-                ))
-            } else {
-                None
-            };
-            Ok(Event::Discover {
-                node: node.clone(),
-                data: DiscoverData::Artists(found.results),
-                note,
-                dest,
-                seed: seed.filepath.clone(),
-            })
-        }
-    }
+    let Some(found) = client.similar_tracks_async(&seed.filepath, DISCOVER_LIMIT).await? else {
+        return Ok(answer(Vec::new(), Some("discovery is switched off on this server")));
+    };
+    let note = if found.not_analyzed {
+        Some("this track hasn't been analysed yet")
+    } else if found.results.is_empty() {
+        Some("nothing in your library sounds like this")
+    } else {
+        None
+    };
+    Ok(answer(found.results, note))
 }
 
 /// Fetch a journey and translate the ways it can legitimately come up short
@@ -3657,17 +3930,13 @@ pub(crate) async fn journey(
     end: &str,
     length: u32,
 ) -> Result<Event, ApiError> {
+    let answer = |stops, note, issue| Event::Journey { start: start.into(), end: end.into(), length, stops, note, issue };
     let Some(response) = client.journey_async(start, end, length).await? else {
         // Gated on `discoveryPath`, so this only happens if the server was
         // reconfigured since the ping. The 403 deliberately reads the same
         // for "switched off" and "nothing scanned yet"; the app follows up
         // with [`ApiCmd::DiscoveryProbe`] before naming a reason.
-        return Ok(Event::Journey {
-            stops: Vec::new(),
-            note: None,
-            length,
-            issue: JourneyIssue::Disabled,
-        });
+        return Ok(answer(Vec::new(), None, JourneyIssue::Disabled));
     };
 
     let note = journey_note(&response, length);
@@ -3679,7 +3948,7 @@ pub(crate) async fn journey(
         JourneyIssue::None
     };
     let stops = if response.not_analyzed.any() { Vec::new() } else { response.results };
-    Ok(Event::Journey { stops, note, length, issue })
+    Ok(answer(stops, note, issue))
 }
 
 /// What, if anything, needs saying about a journey the server returned.
@@ -3712,6 +3981,79 @@ pub(crate) fn journey_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dial can give up half a minute after its tunnel was let go. Where the
+    /// server had been picked again by then, it took the next dial's tunnel
+    /// down with it: the port answered nothing, and all that was asked of the
+    /// server failed.
+    #[test]
+    fn a_dial_given_up_late_leaves_the_next_ones_tunnel_alone() {
+        let tunnels = TunnelTable::default();
+        let gives_up = |dial| dial_over(&tunnels, "a".into(), dial, Err(iroh_tunnel::DialError::Local("no answer".into())));
+        lock(&tunnels).slots.insert("a".into(), TunnelSlot { tunnel: None, dialling: Some(2), given: (0, 0) });
+        assert!(gives_up(1).is_none());
+        assert_eq!(lock(&tunnels).slots["a"].dialling, Some(2));
+        assert!(matches!(gives_up(2), Some(Event::TunnelFailed { rejected: false, .. })));
+        assert!(gives_up(2).is_none() && lock(&tunnels).slots.is_empty());
+    }
+
+    /// The numbers are given where a tunnel is asked for: each dial has its
+    /// own, and a second ask while one is out sends none.
+    #[test]
+    fn every_dial_has_a_number_of_its_own() {
+        let tunnels: Arc<TunnelTable> = Arc::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for dials in [1, 2] {
+            open_tunnel(&tunnels, "a".into(), "no code at all".into(), tx.clone());
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(20)), Ok(Event::TunnelFailed { .. })));
+            let table = lock(&tunnels);
+            assert_eq!((table.dials, table.slots.len()), (dials, 0));
+        }
+        lock(&tunnels).slots.insert("a".into(), TunnelSlot { tunnel: None, dialling: Some(2), given: (0, 0) });
+        open_tunnel(&tunnels, "a".into(), "no code at all".into(), tx);
+        assert_eq!(lock(&tunnels).dials, 2);
+    }
+
+    /// A connected server that refused one ticket and then the next, both
+    /// between two looks at its tunnel, was refused all along to the eye: the
+    /// second passed for good, nobody asked for another, and every read went
+    /// into a tunnel that dialled no more.
+    #[test]
+    fn a_status_is_told_again_after_another_ticket_and_of_another_tunnel() {
+        let (refused, connected) = (iroh_tunnel::STATUS_REJECTED, iroh_tunnel::STATUS_CONNECTED);
+        let seen = |given, status, path| Sample { given, status, path };
+        let before = seen((1, 0), refused, 0);
+        assert_eq!(news(None, before), (true, true), "the first look");
+        assert_eq!(news(Some(before), before), (false, false));
+        assert_eq!(news(Some(before), seen((1, 1), refused, 0)), (true, false), "refused again");
+        assert_eq!(news(Some(before), seen((1, 1), connected, 1)), (true, true));
+        assert_eq!(news(Some(before), seen((1, 0), refused, 1)), (false, true));
+        assert_eq!(news(Some(before), seen((2, 0), refused, 0)), (true, true), "another tunnel, whose path was not told");
+    }
+
+    /// A command prints whole, and with it went the password typed, or the
+    /// code that opens a server.
+    #[test]
+    fn a_command_prints_no_password_and_no_code() {
+        let (server, id) = ("http://attic.local:3000".to_string(), "mstream+iroh://abc".to_string());
+        let commands = [
+            ApiCmd::Login {
+                server: server.clone(),
+                identity: server,
+                username: "alice".into(),
+                password: "hush \"hush\"".into(),
+                self_signed: false,
+                local_token: None,
+                peer: None,
+            },
+            ApiCmd::TunnelOpen { id: id.clone(), credential: "mstr1:hush".into() },
+            ApiCmd::TunnelCredential { id, credential: "mstrfedg1:hush".into() },
+        ];
+        for command in commands {
+            let printed = format!("{command:?}");
+            assert!(printed.contains("***") && !printed.contains("hush"), "{printed}");
+        }
+    }
 
     // ── The Discover room's plug-ins (discovery-page clauses 100–149) ──────
 
@@ -3848,6 +4190,12 @@ mod tests {
             let (own_port, _) = canned_server_bodies(vec![json_reply("200 OK", serde_json::json!({ "albums": [{ "name": "One" }] }))]);
             let facts = crate::api::wait(async { Ok::<_, ApiError>(keep_facts(None, &client(own_port), &ask).await) }).unwrap();
             assert_eq!((facts.album_songs, facts.peer_albums.is_none(), facts.local_albums.map(|a| a.len())), (None, true, Some(1)));
+            // The own server out of reach: the session is a connected one,
+            // whose albums are not the user's.
+            let (peer_port, _) = canned_server_bodies(vec![json_reply("200 OK", serde_json::json!({ "albums": [{ "name": "One" }] }))]);
+            let away = KeepFactsAsk { artist: Some("Peer Kim".into()), listed: true, own_away: true, ..Default::default() };
+            let facts = crate::api::wait(async { Ok::<_, ApiError>(keep_facts(None, &client(peer_port), &away).await) }).unwrap();
+            assert_eq!(facts, KeepFacts::default());
             // A browse song whose album's credit is not known: its album's
             // songs by name and year alone, never narrowed by its artist
             // (keep-a-copy spec §4.1.3, rule 1).
@@ -4150,7 +4498,6 @@ mod tests {
     /// whether it calls itself settled.
     #[derive(Clone, Default)]
     struct Counter {
-        ticks: Arc<std::sync::atomic::AtomicUsize>,
         ticked_at: Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
         pauses: Arc<std::sync::atomic::AtomicUsize>,
         settled: Arc<std::sync::atomic::AtomicBool>,
@@ -4179,7 +4526,6 @@ mod tests {
             crate::player::PlayerStatus::default()
         }
         fn tick(&self) {
-            self.ticks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.ticked_at.lock().unwrap().push(std::time::Instant::now());
         }
         fn settled(&self) -> bool {
@@ -4196,40 +4542,58 @@ mod tests {
         let theirs = player.clone();
         let listener = thread::spawn(move || listen_guarded(&theirs, &cmd_rx, &event_tx));
 
-        // Moving: the brisk tick, ~8 a second. A loaded machine starts and
-        // wakes the thread late, so the count in 1.3s drifts (5 on a macOS
-        // runner and on a busy Windows box, against ~10), but late only ever
-        // lengthens a gap: the shortest says which wait the loop is on, and
-        // the settled one is a second at the least.
-        std::thread::sleep(Duration::from_millis(1300));
-        let moving = player.ticks.swap(0, Ordering::SeqCst);
-        let ticked_at = std::mem::take(&mut *player.ticked_at.lock().unwrap());
-        let closest = ticked_at.windows(2).map(|pair| pair[1] - pair[0]).min();
-        // Settled (paused, stopped): the device watch's pace — the wait in
-        // flight when it settled still ends on the brisk clock.
-        player.settled.store(true, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(200));
-        player.ticks.store(0, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(2300));
-        let settled = player.ticks.swap(0, Ordering::SeqCst);
-        let brisk = closest.is_some_and(|gap| gap < Duration::from_millis(500));
-        assert!(brisk, "a moving player ticks briskly: {moving} in 1.3s, at closest {closest:?} apart");
-        assert!((1..=3).contains(&settled), "a settled player ticks once a second: {settled} in 2.3s");
-
-        // A command does not wait out the lazy tick: it lands, and its
-        // status goes out, at once.
-        while event_rx.try_recv().is_ok() {}
-        let sent = std::time::Instant::now();
-        cmd_tx.send(AudioCmd::Pause).unwrap();
-        let status = loop {
-            match event_rx.recv_timeout(Duration::from_secs(2)).expect("a status after the command") {
-                Event::Status(status) => break status,
-                _ => continue,
+        // The gaps between the ticks since `since`, once `done` says so. A
+        // loaded machine starts and wakes the thread late (5 ticks in 1.3 s
+        // on a macOS runner, against ~10), but late only ever lengthens a
+        // gap: the shortest says which wait the loop is on.
+        let gaps_until = |since: std::time::Instant, done: &dyn Fn(&[Duration]) -> bool| {
+            loop {
+                let ticked = player.ticked_at.lock().unwrap().clone();
+                let ticked: Vec<_> = ticked.into_iter().filter(|at| *at >= since).collect();
+                let gaps: Vec<Duration> = ticked.windows(2).map(|pair| pair[1] - pair[0]).collect();
+                if done(&gaps) {
+                    return gaps;
+                }
+                assert!(since.elapsed() < Duration::from_secs(10), "{gaps:?}");
+                std::thread::sleep(Duration::from_millis(50));
             }
         };
-        assert_eq!(status, crate::player::PlayerStatus::default());
-        assert_eq!(player.pauses.load(Ordering::SeqCst), 1, "the pause was applied");
-        assert!(sent.elapsed() < Duration::from_millis(300), "took {:?}", sent.elapsed());
+        // Moving: the brisk tick, ~8 a second.
+        let brisk = |gap: &Duration| *gap < Duration::from_millis(500);
+        gaps_until(std::time::Instant::now(), &|gaps: &[Duration]| gaps.iter().any(brisk));
+        // Settled (paused, stopped): the device watch's pace, from the first
+        // tick that finds it so.
+        player.settled.store(true, Ordering::SeqCst);
+        let timely = |gap: &Duration| *gap < Duration::from_millis(2500);
+        let paced = |gaps: &[Duration]| gaps.len() >= 2 && gaps.iter().any(timely);
+        let settled = gaps_until(std::time::Instant::now(), &paced);
+        let lazy = |gap: &Duration| *gap >= Duration::from_millis(900);
+        assert!(settled.iter().all(lazy), "a settled player ticks once a second: {settled:?}");
+
+        // A command does not wait out the lazy tick: it lands, and its
+        // status goes out, at once. The first only sets the others going
+        // right behind a status, where the tick is a whole second away; and
+        // one of them is quick, wherever a busy machine holds the thread.
+        while event_rx.try_recv().is_ok() {}
+        let mut took = Vec::new();
+        for nth in 1..=4 {
+            let sent = std::time::Instant::now();
+            cmd_tx.send(AudioCmd::Pause).unwrap();
+            loop {
+                let heard = event_rx.recv_timeout(Duration::from_secs(10)).expect("a status after the command");
+                let Event::Status(status) = heard else { continue };
+                assert_eq!(status, crate::player::PlayerStatus::default());
+                // A tick's own may have been on its way; one comes every second,
+                // so the wait above never runs out.
+                if player.pauses.load(Ordering::SeqCst) == nth {
+                    break;
+                }
+                assert!(sent.elapsed() < Duration::from_secs(10), "each pause is applied, and once");
+            }
+            took.push(sent.elapsed());
+        }
+        let quick = |took: &Duration| *took < Duration::from_millis(300);
+        assert!(took[1..].iter().any(quick), "took {took:?}");
 
         cmd_tx.send(AudioCmd::Shutdown).unwrap();
         listener.join().expect("the thread ended on its own terms");
@@ -4884,7 +5248,198 @@ mod tests {
             }
             other => panic!("a 403 is the room's: {other:?}"),
         }
-        assert!(matches!(ask(PeerRecsCmd::Peers { poll: 3 }), Event::Unauthorized), "a 401 is the session's");
+        assert!(matches!(ask(PeerRecsCmd::Peers { poll: 3 }), Event::Unauthorized { .. }), "a 401 is the session's");
+    }
+
+    /// A search that fails names itself by every way out, the ask with no
+    /// session to go through among them: that one answers before the search
+    /// is looked at, and as an error like any other it left the App waiting
+    /// for good. Each is fed to the App that asked.
+    #[test]
+    fn a_search_that_fails_is_told_by_its_words_whichever_way_it_failed() {
+        use crate::api::tests::{canned_server_bodies, json_reply};
+        use crate::tui::app::{Action, App, Effect, MessageKind, SearchPhase};
+        let (port, _seen) = canned_server_bodies(vec![
+            json_reply("500 Internal Server Error", serde_json::json!({ "error": "boom" })),
+            json_reply("401 Unauthorized", serde_json::json!({ "error": "Authentication Error" })),
+            json_reply("200 OK", serde_json::json!({ "artists": [{ "name": "Moon Hooch", "album_art_file": null, "filepath": false }], "albums": [], "title": [], "files": [], "lyrics": [] })),
+        ]);
+        let c = Client::new(&format!("http://127.0.0.1:{port}")).unwrap().with_token(Some("tok".into()));
+        let asked = || {
+            let mut app = App::new(Some("http://host:3000".into()), Some("tok".into()), None);
+            app.connected = true;
+            app.handle_action(Action::StartSearch);
+            for c in "moon".chars() {
+                app.handle_action(Action::Input(c));
+            }
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.handle_action(Action::Submit)) else { panic!("one ask") };
+            (app, cmd)
+        };
+        for (client, said) in [(None, "not connected to a server"), (Some(&c), "boom")] {
+            let (mut app, cmd) = asked();
+            let answered = answer(client, cmd);
+            assert!(
+                matches!(&answered, Event::SearchFailed { query, seq, generation, why }
+                    if query == "moon" && (*seq, *generation) == (app.search_seq, app.session_gen()) && why.contains(said)),
+                "{answered:?}"
+            );
+            app.apply_event(answered);
+            assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false), "{said}");
+            assert!(app.message.as_ref().is_some_and(|m| m.kind == MessageKind::Error && m.text.contains(said)), "{:?}", app.message);
+        }
+        let (mut app, cmd) = asked();
+        let answered = answer(Some(&c), cmd);
+        assert!(matches!(&answered, Event::Unauthorized { token: Some(token) } if token == "tok"), "a 401 is the session's: {answered:?}");
+        app.apply_event(answered);
+        assert_eq!(app.search_phase(), SearchPhase::Failed);
+        let (mut app, cmd) = asked();
+        app.apply_event(answer(Some(&c), cmd));
+        assert_eq!(app.search_phase(), SearchPhase::Landed);
+        let search = || ApiCmd::Search { query: "moon".into(), seq: 7, generation: 4 };
+        let shaped = named(Event::Error("not connected to a server".into()), search());
+        assert!(matches!(shaped, Event::SearchFailed { seq: 7, generation: 4, .. }), "{shaped:?}");
+        let refused = named(Event::Unauthorized { token: None }, search());
+        assert!(matches!(refused, Event::Unauthorized { .. }), "{refused:?}");
+    }
+
+    /// A search whose thread never runs, or dies on the way, fails like any
+    /// other: the job goes unrun, and that alone answers for it. Nothing did,
+    /// so the room said "searching…" for good, and Enter on the same words,
+    /// which are out already, asked nothing. One that answers does so once,
+    /// and a read that is no search owes nothing.
+    #[test]
+    fn a_search_whose_thread_is_lost_fails_and_can_be_asked_again() {
+        use crate::tui::app::{Action, App, Effect, SearchPhase};
+        let mut app = App::new(Some("http://host:3000".into()), Some("tok".into()), None);
+        app.connected = true;
+        let ask = |app: &mut App| {
+            app.handle_action(Action::StartSearch);
+            if app.query.is_empty() {
+                for c in "moon".chars() {
+                    app.handle_action(Action::Input(c));
+                }
+            }
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.handle_action(Action::Submit)) else { panic!("one ask") };
+            cmd
+        };
+        let (events, heard) = std::sync::mpsc::channel();
+        let cmd = ask(&mut app);
+        // What a spawn refused does with its closure, and a panic with the
+        // one it unwinds.
+        drop(read_job(None, events.clone(), cmd));
+        let lost = heard.try_recv().expect("an answer, though no thread ran");
+        assert!(matches!(&lost, Event::SearchFailed { query, seq, .. } if query == "moon" && *seq == app.search_seq), "{lost:?}");
+        app.apply_event(lost);
+        assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+        let again = ask(&mut app);
+        read_job(None, events.clone(), again)();
+        assert!(matches!(heard.try_recv(), Ok(Event::SearchFailed { why, .. }) if why == "not connected to a server"));
+        assert!(heard.try_recv().is_err(), "once");
+        drop(read_job(None, events, ApiCmd::Browse { path: "music".into(), generation: 0 }));
+        assert!(heard.try_recv().is_err(), "a folder's is not a search's");
+    }
+
+    /// What was asked with no session to ask came back as an error that said
+    /// nothing of what had failed. The stars given stood though nothing had
+    /// taken them, Preview did nothing when pressed again, and for a queue's
+    /// covers alone the bar said "not connected to a server" over the reason.
+    /// Each answers as it does where its server fails it.
+    #[test]
+    fn what_is_asked_with_no_session_answers_as_itself() {
+        use crate::tui::app::{App, Effect};
+        const WHY: &str = "not connected to a server";
+        const HOST: &str = "http://host:3000";
+        let mut app = App::new(Some(HOST.into()), Some("tok".into()), None);
+        app.connected = true;
+        let preview = |app: &mut App| {
+            let Ok([Effect::Api(cmd)]) = <[Effect; 1]>::try_from(app.sample_dj()) else { panic!("one ask") };
+            cmd
+        };
+        let sample = preview(&mut app);
+        let ApiCmd::AutoDjSample { request, .. } = &sample else { panic!("{sample:?}") };
+        let mut turn = request.clone();
+        (turn.epoch, turn.ask.ignore_list) = (9, vec![4]);
+        let song = || "lib/a.mp3".to_string();
+        type Says = fn(&Event) -> bool;
+        let asks: [(ApiCmd, Says); 11] = [
+            (ApiCmd::AlbumArt { file: "a.jpg".into(), reach: None, small: true }, |answer| {
+                matches!(answer, Event::AlbumArt { file, art: None, settled: false, small: true } if file == "a.jpg")
+            }),
+            (ApiCmd::Waveform { filepath: song(), origin: app.origin(), reach: None }, |answer| {
+                matches!(answer, Event::Waveform { filepath, origin, bars: None, settled: false }
+                    if filepath == "lib/a.mp3" && origin.server == HOST)
+            }),
+            (ApiCmd::RateSong { filepath: song(), rating: Some(8), seq: 3, reach: None }, |answer| {
+                matches!(answer, Event::Rated { filepath, rating: Some(8), seq: 3, error: Some(why) }
+                    if filepath == "lib/a.mp3" && why == WHY)
+            }),
+            (ApiCmd::AddToPlaylist { playlist: "mix".into(), song: song(), reach: None }, |answer| {
+                matches!(answer, Event::AddedToPlaylist { playlist, error: Some(why) } if playlist == "mix" && why == WHY)
+            }),
+            (ApiCmd::TrackInfo { filepath: song(), reach: None }, |answer| {
+                matches!(answer, Event::TrackInfo { filepath, track: None } if filepath == "lib/a.mp3")
+            }),
+            (ApiCmd::PlaylistNames { reach: None, seq: 5 }, |answer| {
+                matches!(answer, Event::PlaylistNames { seq: 5, names: None })
+            }),
+            (ApiCmd::DjRecent { identity: HOST.into(), reach: None }, |answer| {
+                matches!(answer, Event::DjRecent { identity, tracks } if identity == HOST && tracks.is_empty())
+            }),
+            (ApiCmd::Genres { reach: None, seq: 6 }, |answer| {
+                matches!(answer, Event::GenresFailed { seq: 6, why } if why == WHY)
+            }),
+            (ApiCmd::DjGenres { reach: None, source: GenreSource::Tag, seq: 7 }, |answer| {
+                matches!(answer, Event::GenresFailed { seq: 7, why } if why == WHY)
+            }),
+            (ApiCmd::DjProbe { identity: HOST.into(), reach: None }, |answer| {
+                matches!(answer, Event::DjProbed { identity, info: None } if identity == HOST)
+            }),
+            (ApiCmd::AutoDj(turn), |answer| {
+                matches!(answer, Event::AutoDjPick { epoch: 9, songs, ignore_list, failure: Some(DjFailure::Network(why)), .. }
+                    if songs.is_empty() && ignore_list[..] == [4] && why == WHY)
+            }),
+        ];
+        for (cmd, as_itself) in asks {
+            let asked = format!("{cmd:?}");
+            let answered = answer(None, cmd);
+            assert!(as_itself(&answered), "{asked}: {answered:?}");
+        }
+        app.apply_event(answer(None, sample));
+        preview(&mut app);
+    }
+
+    /// The Similar tab's look names itself by every way it can fail, so it is
+    /// asked for again. It failed as any ask does, and the App took any ask's
+    /// failure for the look's, whose answer was still to come.
+    #[test]
+    fn a_look_that_fails_is_told_by_its_song_whichever_way_it_failed() {
+        use crate::api::tests::{canned_server_bodies, json_reply};
+        let (port, _seen) = canned_server_bodies(vec![
+            json_reply("500 Internal Server Error", serde_json::json!({ "error": "boom" })),
+            json_reply("401 Unauthorized", serde_json::json!({ "error": "Authentication Error" })),
+            json_reply("403 Forbidden", serde_json::json!({ "error": "off" })),
+        ]);
+        let c = Client::new(&format!("http://127.0.0.1:{port}")).unwrap().with_token(Some("tok".into()));
+        let look = || {
+            let seed = Track { filepath: "music/a.mp3".into(), metadata: Default::default() };
+            ApiCmd::Discover { seed: Box::new(seed), generation: 4 }
+        };
+        let lost = |event: &Event, said: &str| {
+            matches!(event, Event::DiscoverFailed { seed, generation: 4, why } if seed == "music/a.mp3" && why.contains(said))
+        };
+        for (client, said) in [(None, "not connected to a server"), (Some(&c), "boom")] {
+            let answered = answer(client, look());
+            assert!(lost(&answered, said), "{answered:?}");
+        }
+        let answered = answer(Some(&c), look());
+        assert!(matches!(answered, Event::Unauthorized { .. }), "a 401 is the session's: {answered:?}");
+        let answered = answer(Some(&c), look());
+        assert!(matches!(answered, Event::Discover { generation: 4, .. }), "switched off is an answer: {answered:?}");
+        // A thread that never ran.
+        let (events, heard) = std::sync::mpsc::channel();
+        drop(read_job(None, events, look()));
+        let answered = heard.try_recv().expect("an answer, though no thread ran");
+        assert!(lost(&answered, "lost"), "{answered:?}");
     }
 
     #[test]
@@ -5094,15 +5649,15 @@ mod tests {
             genres: vec![Genre { name: "Dub".into(), track_count: Some(3) }],
             sources: Some(crate::api::types::GenreSources { tag: 2, model: 5 }),
         };
-        let event = dj_genres_event(GenreSource::Model, Ok(answer)).expect("an answer");
-        let Event::DjGenres { source, genres, sources } = event else { panic!("its own event") };
-        assert_eq!(source, GenreSource::Model);
+        let event = dj_genres_event(4, GenreSource::Model, Ok(answer)).expect("an answer");
+        let Event::DjGenres { seq, source, genres, sources } = event else { panic!("its own event") };
+        assert_eq!((seq, source), (4, GenreSource::Model));
         assert_eq!(genres.len(), 1);
         assert!(sources.is_some_and(|s| s.offers_choice()));
         // A dead session is the session's; anything else is the sheet's to say.
-        assert!(dj_genres_event(GenreSource::Tag, Err(ApiError::Unauthorized)).is_err());
-        let failed = dj_genres_event(GenreSource::Tag, Err(ApiError::Network("down".into()))).expect("said in the sheet");
-        assert!(matches!(failed, Event::GenresFailed(_)));
+        assert!(dj_genres_event(4, GenreSource::Tag, Err(ApiError::Unauthorized)).is_err());
+        let failed = dj_genres_event(4, GenreSource::Tag, Err(ApiError::Network("down".into())));
+        assert!(matches!(failed.expect("said in the sheet"), Event::GenresFailed { seq: 4, .. }));
     }
 
     #[test]
@@ -5436,7 +5991,7 @@ mod tests {
             local_token: None,
         })
         .unwrap();
-        let connected = wait("Connected", &|e| matches!(e, Event::Connected { .. } | Event::NeedsLogin { .. } | Event::Error(_)));
+        let connected = wait("Connected", &|e| matches!(e, Event::Connected { .. } | Event::NeedsLogin { .. } | Event::ConnectFailed { .. }));
         let Event::Connected { ping, .. } = connected else { panic!("the rig's parent must be public: {connected:?}") };
         assert!(ping.federation_direct, "the parent offers direct access");
         assert!(ping.federation_browse);
@@ -5464,7 +6019,7 @@ mod tests {
         assert!(ticket.expires_at.is_some(), "the guest JWT carries its times");
 
         let pid = crate::config::peer_identity(&parent, peer.id);
-        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone() }).unwrap();
+        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone().into() }).unwrap();
         let up = wait("TunnelUp", &|e| matches!(e, Event::TunnelUp { .. } | Event::TunnelFailed { .. }));
         let Event::TunnelUp { local_url, local_token, .. } = up else { panic!("the peer's tunnel comes up: {up:?}") };
         eprintln!("peer tunnel at {local_url}");
@@ -5494,12 +6049,12 @@ mod tests {
         assert_eq!(bytes, 100);
 
         // A second peer tunnel request for the same identity re-reports it.
-        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone() }).unwrap();
+        api.send(ApiCmd::TunnelOpen { id: pid.clone(), credential: ticket.ticket.clone().into() }).unwrap();
         wait("TunnelUp again", &|e| matches!(e, Event::TunnelUp { .. }));
 
         api.send(ApiCmd::TunnelClose { id: pid.clone() }).unwrap();
         wait("TunnelClosed", &|e| matches!(e, Event::TunnelClosed { .. }));
-        api.send(ApiCmd::Shutdown).unwrap();
+        drop(api);
     }
 
     #[test]
@@ -5547,6 +6102,9 @@ mod tests {
         assert!(matches!(direct_answer(Ok(half)), DirectAnswer::Failed(_)));
         let down = ApiError::Server { status: 502, message: "Peer unreachable".into() };
         assert!(matches!(direct_answer(Err(down)), DirectAnswer::Failed(why) if why.contains("502") || why.contains("unreachable")));
+        // Its own sign-in there is what is wrong, and not said in the words
+        // the command line has for it.
+        assert_eq!(direct_answer(Err(ApiError::Unauthorized)), DirectAnswer::SignedOut);
 
         // A token whose payload is not JSON still yields a ticket, with no
         // times to schedule by.
@@ -5718,6 +6276,11 @@ mod tests {
     /// request gets `answer(path)` — how long to hold it, the status line
     /// and the body — on its own thread. Returns the base URL.
     fn test_server(answer: impl Fn(&str) -> (Duration, &'static str, &'static str) + Send + Sync + 'static) -> String {
+        request_server(move |request| answer(request.split_whitespace().nth(1).unwrap_or("/")))
+    }
+
+    /// [`test_server`], but answered by all of the request's head.
+    fn request_server(answer: impl Fn(&str) -> (Duration, &'static str, &'static str) + Send + Sync + 'static) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
@@ -5735,9 +6298,7 @@ mod tests {
                             Ok(n) => request.extend_from_slice(&buf[..n]),
                         }
                     }
-                    let text = String::from_utf8_lossy(&request).to_string();
-                    let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
-                    let (hold, status, body) = answer(&path);
+                    let (hold, status, body) = answer(&String::from_utf8_lossy(&request));
                     thread::sleep(hold);
                     let reply = format!(
                         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -5757,9 +6318,20 @@ mod tests {
         // another server's covers, play reports, tunnel dials. It runs on
         // its own thread now; what does not ride the session goes straight
         // on, and what does still lands on the session the change made.
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
         const PING: &str = r#"{"vpaths":["lib"],"transcode":false,"noFileModify":true,"noUpload":true}"#;
-        let slow = test_server(|path| match path {
-            "/api/v1/ping" => (Duration::from_millis(1500), "200 OK", PING),
+        let came = Arc::new(AtomicBool::new(false));
+        let cover = came.clone();
+        let slow = test_server(move |path| match path {
+            // Hangs until the other server's cover has come. Not for ever: a
+            // test that fails leaves it to run out by itself.
+            "/api/v1/ping" => {
+                let until = std::time::Instant::now() + Duration::from_secs(10);
+                while !cover.load(SeqCst) && std::time::Instant::now() < until {
+                    thread::sleep(Duration::from_millis(2));
+                }
+                (Duration::ZERO, "200 OK", PING)
+            }
             p if p.starts_with("/api/v1/file-explorer") => {
                 (Duration::ZERO, "200 OK", r#"{"path":"lib/","directories":[],"files":[]}"#)
             }
@@ -5770,7 +6342,6 @@ mod tests {
         let (events_tx, events) = mpsc::channel();
         let worker = thread::spawn(move || api_loop(&rx, &events_tx));
 
-        let started = std::time::Instant::now();
         tx.send(ApiCmd::Connect {
             server: slow.clone(),
             identity: slow.clone(),
@@ -5780,7 +6351,7 @@ mod tests {
             local_token: None,
         })
         .unwrap();
-        tx.send(ApiCmd::Browse("lib".into())).unwrap();
+        tx.send(ApiCmd::Browse { path: "lib".into(), generation: 0 }).unwrap();
         let reach = crate::tui::app::Reach {
             base: other,
             token: None,
@@ -5797,19 +6368,176 @@ mod tests {
             let name = match event {
                 Event::AlbumArt { .. } => "cover",
                 Event::Connected { .. } => "connected",
-                Event::Listing(_) => "listing",
+                Event::Listing { .. } => "listing",
                 Event::TunnelStatus { .. } | Event::TunnelPath { .. } => continue,
                 other => panic!("unexpected {other:?}"),
             };
-            order.push((name, started.elapsed()));
+            if name == "cover" {
+                came.store(true, SeqCst);
+            }
+            order.push(name);
         }
-        tx.send(ApiCmd::Shutdown).unwrap();
+        // The worker ends with its last sender.
+        drop(tx);
         worker.join().unwrap();
 
-        let names: Vec<&str> = order.iter().map(|(name, _)| *name).collect();
-        assert_eq!(names, ["cover", "connected", "listing"], "{order:?}");
-        assert!(order[0].1 < Duration::from_millis(1000), "the other server's cover did not wait: {order:?}");
-        assert!(order[1].1 >= Duration::from_millis(1400), "the ping really hung: {order:?}");
+        assert_eq!(order, ["cover", "connected", "listing"], "the other server's cover did not wait");
+    }
+
+    /// A connected server over its own tunnel is connected to with the guest
+    /// token in the ordinary slot and no `peer` to rewrite paths by. Its wall
+    /// refuses a guest `/api/v1/ping` (mStream's federation allowlist), and
+    /// asked that, going back to a server whose tunnel was still up was read
+    /// as "offline", for as many presses of Try again as it got. What a guest
+    /// may ask is the layered `GET /api`. A server of one's own is still
+    /// asked for its ping.
+    #[test]
+    fn a_connected_server_over_its_own_tunnel_is_reached_by_what_a_guest_may_ask() {
+        // The bridge's own token rides behind the path.
+        let bridge = test_server(|path| match path.split('?').next().unwrap() {
+            "/api/" => (
+                Duration::ZERO,
+                "200 OK",
+                r#"{"server":"6.28.0","user":{"vpaths":["peerlib"]},"features":{"transcode":false}}"#,
+            ),
+            _ => (Duration::ZERO, "403 Forbidden", r#"{"error":"Route not available over federation"}"#),
+        });
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        let mut client = None;
+        let answer = connect(&mut client, &bridge, &peer, Some("guest".into()), false, None, Some("lt".into()));
+        match answer {
+            Some(Event::Connected { id, token, ping, .. }) => {
+                assert_eq!((id, token.as_deref()), (peer, Some("guest")));
+                assert_eq!(ping.vpaths, ["peerlib"]);
+            }
+            other => panic!("a guest is let in: {other:?}"),
+        }
+        assert!(client.is_some_and(|c| c.peer().is_none()), "its own paths, not the parent's proxies");
+
+        let own = test_server(|path| match path {
+            "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+            _ => (Duration::ZERO, "404 Not Found", "{}"),
+        });
+        let answer = connect(&mut None, &own, &own, None, false, None, None);
+        assert!(matches!(answer, Some(Event::Connected { .. })), "one's own server: {answer:?}");
+    }
+
+    /// A sign-in that goes on browsing a connected server is the parent's,
+    /// and so was the identity it came back under, with the peer's libraries:
+    /// the App could not tell it from the parent's own Connect, answered
+    /// late. What comes back is the server browsed, by a password or without.
+    #[test]
+    fn a_sign_in_for_a_connected_server_comes_back_as_that_server() {
+        let attic = test_server(|path| match path {
+            "/api/v1/auth/login" => (Duration::ZERO, "200 OK", r#"{"token":"new","vpaths":["own"]}"#),
+            "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+            _ => (Duration::ZERO, "200 OK", r#"{"server":"6.28.0","user":{"vpaths":["peerlib"]}}"#),
+        });
+        let came_back = |answer: Option<Event>| match answer {
+            Some(Event::Connected { id, ping, .. }) => (id, ping.vpaths),
+            other => panic!("signed in: {other:?}"),
+        };
+        let peer = (crate::config::peer_identity(&attic, 3), vec!["peerlib".to_string()]);
+        let signed_in = login(&mut None, &attic, &attic, "paul", "pw", false, None, Some(3));
+        assert_eq!(came_back(signed_in), peer);
+        assert_eq!(came_back(connect(&mut None, &attic, &attic, None, false, Some(3), None)), peer, "with no accounts");
+        assert_eq!(came_back(connect(&mut None, &attic, &peer.0, None, false, Some(3), None)), peer, "named already");
+        // One's own is itself.
+        assert_eq!(came_back(login(&mut None, &attic, &attic, "paul", "pw", false, None, None)).0, attic);
+    }
+
+    /// A Connect or a sign-in that failed said why and no more, as any read
+    /// that failed does: whose wait was over nobody could tell, and a cover
+    /// that would not load ended it. Each way that one fails names its server
+    /// as its Connected would have: an address nothing can be asked at,
+    /// nobody there, a password that is refused, and a sign-in whose first
+    /// ask is. One made at the parent for a connected server names that.
+    #[test]
+    fn a_connect_or_a_sign_in_that_fails_names_the_server_it_was_for() {
+        let nobody = "http://127.0.0.1:1";
+        let wrong = test_server(|_| (Duration::ZERO, "401 Unauthorized", r#"{"error":"no"}"#));
+        let halfway = test_server(|path| match path {
+            "/api/v1/auth/login" => (Duration::ZERO, "200 OK", r#"{"token":"new","vpaths":["own"]}"#),
+            _ => (Duration::ZERO, "500 Internal Server Error", r#"{"error":"no"}"#),
+        });
+        let named = |answer: Option<Event>| match answer {
+            Some(Event::ConnectFailed { id, why }) if !why.is_empty() => id,
+            other => panic!("it says that it failed: {other:?}"),
+        };
+        for peer in [None, Some(3)] {
+            for server in ["not an address", halfway.as_str()] {
+                let was_for = browsed_as(server, peer);
+                assert_eq!(named(connect(&mut None, server, server, None, false, peer, None)), was_for);
+            }
+            for server in ["not an address", wrong.as_str(), halfway.as_str()] {
+                let was_for = browsed_as(server, peer);
+                assert_eq!(named(login(&mut None, server, server, "paul", "pw", false, None, peer)), was_for);
+            }
+        }
+        // Through the parent the peer is named already.
+        let peer = crate::config::peer_identity(nobody, 3);
+        assert_eq!(named(connect(&mut None, nobody, &peer, None, false, Some(3), None)), peer);
+    }
+
+    /// A sign-in that the server refused was told in English whatever the
+    /// player's language is: the form shows what the worker said.
+    #[test]
+    fn a_refused_sign_in_is_told_in_the_players_language() {
+        let Some(_) = crate::setup::tests::in_own_process(&["de"]) else { return };
+        let wall = test_server(|_| (Duration::ZERO, "401 Unauthorized", r#"{"error":"Authentication Error"}"#));
+        let said = match login(&mut None, &wall, &wall, "sam", "pw", false, None, None) {
+            Some(Event::ConnectFailed { why, .. }) => why,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(said, rust_i18n::t!("gui.srv.bad_login", locale = "de"));
+        assert_ne!(said, rust_i18n::t!("gui.srv.bad_login", locale = "en"), "German has words of its own for it");
+    }
+
+    /// A move the peer answers with a 401 names the token it refused, or a
+    /// ticket no peer takes would be carried to it for the rest of its life.
+    /// One that got no answer refused nothing.
+    #[test]
+    fn a_move_refused_names_the_token_it_carried() {
+        let wall = |status: &'static str| test_server(move |_| (Duration::ZERO, status, r#"{"error":"no"}"#));
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        for (status, expected) in [("401 Unauthorized", Some("guest")), ("502 Bad Gateway", None)] {
+            match retarget(&mut None, &wall(status), &peer, Some("guest".into()), false, None, None) {
+                Event::RetargetFailed { identity, refused, .. } => {
+                    assert_eq!((&identity, refused.as_deref()), (&peer, expected), "{status}");
+                }
+                other => panic!("{status}: {other:?}"),
+            }
+        }
+    }
+
+    /// A 401 names the token it was said to: the read's own server's where
+    /// it goes to another than the session's, or the App would take a dead
+    /// sign-in there for its own. A Connect's names whom it was for, too.
+    #[test]
+    fn a_401_names_the_token_that_was_refused() {
+        let wall = test_server(|_| (Duration::ZERO, "401 Unauthorized", r#"{"error":"Authentication Error"}"#));
+        let session = Client::new(&wall).unwrap().with_token(Some("guest".into()));
+        let parent = crate::tui::app::Reach {
+            base: wall.clone(),
+            token: Some("parents".into()),
+            self_signed: false,
+            peer: None,
+            local_token: None,
+            compressed_art: false,
+        };
+        let asks = [
+            (ApiCmd::Browse { path: "music".into(), generation: 0 }, "guest"),
+            (ApiCmd::KeepGate { generation: 1, reach: Some(parent) }, "parents"),
+        ];
+        for (cmd, whose) in asks {
+            let answered = answer(Some(&session), cmd);
+            assert!(matches!(&answered, Event::Unauthorized { token: Some(token) } if token == whose), "{whose}: {answered:?}");
+        }
+        let peer = crate::config::peer_identity("http://attic:3000", 3);
+        match connect(&mut None, &wall, &peer, Some("guest".into()), false, None, None) {
+            Some(Event::NeedsLogin { id, token, .. }) => assert_eq!((id, token.as_deref()), (peer, Some("guest"))),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
@@ -5837,19 +6565,20 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
         let worker = thread::spawn(move || api_loop(&rx, &events_tx));
-        for cmd in [connect(&first), ApiCmd::Browse("lib".into()), connect(&second), ApiCmd::Browse("lib".into())] {
+        for cmd in [connect(&first), ApiCmd::Browse { path: "lib".into(), generation: 0 }, connect(&second), ApiCmd::Browse { path: "lib".into(), generation: 0 }] {
             tx.send(cmd).unwrap();
         }
         let mut seen = Vec::new();
         while seen.len() < 4 {
             match events.recv_timeout(Duration::from_secs(10)).expect("four answers") {
                 Event::Connected { server, .. } => seen.push(format!("connected {}", server == first)),
-                Event::Listing(listing) => seen.push(format!("listing {}", listing.path)),
+                Event::Listing { listing, .. } => seen.push(format!("listing {}", listing.path)),
                 Event::TunnelStatus { .. } | Event::TunnelPath { .. } => {}
                 other => panic!("unexpected {other:?}"),
             }
         }
-        tx.send(ApiCmd::Shutdown).unwrap();
+        // The worker ends with its last sender.
+        drop(tx);
         worker.join().unwrap();
         // Reads answer on their own threads, so the first listing may pass
         // the second connect's answer — as it always could. What holds: the
@@ -5993,8 +6722,272 @@ mod tests {
         }
         assert!(events.recv_timeout(Duration::from_millis(300)).is_err(), "nothing more is answered");
         assert_eq!(asked_old.load(std::sync::atomic::Ordering::SeqCst), ART_LANE_WIDTH);
-        tx.send(ApiCmd::Shutdown).unwrap();
+        // The worker ends with its last sender.
+        drop(tx);
         worker.join().unwrap();
+    }
+
+    /// A move of a session can stand behind the Connect of another server,
+    /// sent before the App knew that the first was left. It took that one's
+    /// client away: under its name stood the library of the server left, and
+    /// nothing said so.
+    #[test]
+    fn a_move_leaves_the_session_of_a_server_connected_since_alone() {
+        let named = |name: &'static str| {
+            test_server(move |path| match path {
+                "/api/v1/ping" => (Duration::ZERO, "200 OK", LANE_PING),
+                "/api/" => (Duration::ZERO, "200 OK", "{}"),
+                _ => (Duration::ZERO, "200 OK", name),
+            })
+        };
+        let listing = |name: &str| format!(r#"{{"path":"/{name}/","directories":[],"files":[]}}"#);
+        let [nas, bridge, office] = ["nas", "bridge", "office"].map(|name| named(listing(name).leak()));
+        let (tx, rx) = mpsc::channel();
+        let (events_tx, events) = mpsc::channel();
+        let worker = thread::spawn(move || api_loop(&rx, &events_tx));
+        let onto_the_bridge = || ApiCmd::Retarget {
+            identity: nas.clone(),
+            session: nas.clone(),
+            server: bridge.clone(),
+            token: None,
+            self_signed: false,
+            peer: None,
+            local_token: None,
+        };
+        let folder = |events: &mpsc::Receiver<Event>| {
+            tx.send(ApiCmd::Browse { path: "music".into(), generation: 0 }).unwrap();
+            match next_answer(events, Duration::from_secs(5)) {
+                Event::Listing { listing, .. } => listing.path.trim_matches('/').to_string(),
+                other => panic!("no folder: {other:?}"),
+            }
+        };
+        tx.send(connect_to(&nas)).unwrap();
+        tx.send(onto_the_bridge()).unwrap();
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Retargeted { .. }), "its own");
+        assert_eq!(folder(&events), "bridge");
+
+        tx.send(connect_to(&office)).unwrap();
+        tx.send(onto_the_bridge()).unwrap();
+        assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::Connected { .. }));
+        match next_answer(&events, Duration::from_secs(5)) {
+            Event::RetargetFailed { identity, refused: None, .. } => assert_eq!(identity, nas),
+            other => panic!("another server's session was moved: {other:?}"),
+        }
+        assert_eq!(folder(&events), "office");
+        // The worker ends with its last sender.
+        drop(tx);
+        worker.join().unwrap();
+    }
+
+    /// `server`'s Connect, as a pasted code asks it.
+    fn dial_to(dial: u64, server: &str) -> ApiCmd {
+        ApiCmd::Dial { dial, ask: Box::new(connect_to(server)) }
+    }
+
+    /// The App has taken the Connected of `server`.
+    fn seat_at(server: &str) -> ApiCmd {
+        ApiCmd::Seat { server: server.to_string(), identity: server.to_string(), token: None }
+    }
+
+    /// A server whose every folder is called by its name, and whose ping has
+    /// the status that `ping` gives it.
+    fn named_server(name: &str, ping: impl Fn() -> &'static str + Send + Sync + 'static) -> String {
+        let folder: &'static str = format!(r#"{{"path":"/{name}/","directories":[],"files":[]}}"#).leak();
+        test_server(move |path| match path {
+            "/api/v1/ping" => (Duration::ZERO, ping(), LANE_PING),
+            _ => (Duration::ZERO, "200 OK", folder),
+        })
+    }
+
+    /// A worker, what it is asked and what it tells.
+    struct Running {
+        tx: Sender<ApiCmd>,
+        events: Receiver<Event>,
+        worker: thread::JoinHandle<()>,
+    }
+
+    impl Running {
+        fn new() -> Running {
+            let (tx, rx) = mpsc::channel();
+            let (events_tx, events) = mpsc::channel();
+            Running { tx, events, worker: thread::spawn(move || api_loop(&rx, &events_tx)) }
+        }
+
+        fn ask(&self, cmd: ApiCmd) {
+            self.tx.send(cmd).unwrap();
+        }
+
+        fn answer(&self) -> Event {
+            next_answer(&self.events, Duration::from_secs(5))
+        }
+
+        /// The answer to a pasted code's, with its dial's number.
+        fn dialled(&self) -> (u64, Event) {
+            match self.answer() {
+                Event::Dialled { dial, answer } => (dial, *answer),
+                other => panic!("no dial's: {other:?}"),
+            }
+        }
+
+        /// Whose folder the session reads.
+        fn folder(&self) -> String {
+            self.ask(ApiCmd::Browse { path: "music".into(), generation: 0 });
+            match self.answer() {
+                Event::Listing { listing, .. } => listing.path.trim_matches('/').to_string(),
+                other => panic!("no folder: {other:?}"),
+            }
+        }
+
+        /// The worker ends with its last sender.
+        fn end(self) {
+            drop(self.tx);
+            self.worker.join().unwrap();
+        }
+    }
+
+    /// A pasted code's Connect took the session's place as it went well,
+    /// whether the App wanted it by then or not: under the server still browsed
+    /// stood the other's library. And all that the session asked waited for it.
+    /// It goes on beside the session now, which moves there as the App says that
+    /// it has taken it. One that another code was pasted after does so as little
+    /// as one that is refused.
+    #[test]
+    fn a_pasted_codes_connect_leaves_the_session_alone_until_the_app_takes_it() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let release = Arc::new(AtomicBool::new(false));
+        let released = release.clone();
+        let office = named_server("office", || "200 OK");
+        let barn = named_server("barn", move || {
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while !released.load(SeqCst) && std::time::Instant::now() < until {
+                thread::sleep(Duration::from_millis(2));
+            }
+            "200 OK"
+        });
+        let shed = named_server("shed", || "401 Unauthorized");
+        let attic = named_server("attic", || "200 OK");
+        let running = Running::new();
+        running.ask(connect_to(&office));
+        assert!(matches!(running.answer(), Event::Connected { .. }));
+
+        running.ask(dial_to(1, &barn));
+        assert_eq!(running.folder(), "office", "barn hangs");
+        running.ask(dial_to(2, &shed));
+        assert!(matches!(running.dialled(), (2, Event::NeedsLogin { .. })));
+        assert_eq!(running.folder(), "office", "shed asks for a sign-in");
+        running.ask(dial_to(3, &attic));
+        assert!(matches!(running.dialled(), (3, Event::Connected { .. })));
+        assert_eq!(running.folder(), "office", "attic is there, and nobody has taken it");
+        running.ask(seat_at(&attic));
+        assert_eq!(running.folder(), "attic");
+        release.store(true, SeqCst);
+        assert!(matches!(running.dialled(), (1, Event::Connected { .. })));
+        assert_eq!(running.folder(), "attic", "barn was called off long ago");
+        running.end();
+    }
+
+    /// A server picked, another, and the first again, before any of them had
+    /// answered. The App takes the first answer and has no ear for the second,
+    /// and what it asks then waits behind the two Connects after that one. The
+    /// other's client was in its place by then, and stayed there as the last one
+    /// failed: under the first server's name, the library of one that was left.
+    #[test]
+    fn the_app_reads_the_server_it_took_whatever_was_connected_after_it() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let pings = AtomicUsize::new(0);
+        let once = move || if pings.fetch_add(1, SeqCst) == 0 { "200 OK" } else { "503 Service Unavailable" };
+        let (office, attic) = (named_server("office", once), named_server("attic", || "200 OK"));
+        let running = Running::new();
+        for server in [&office, &attic, &office] {
+            running.ask(connect_to(server));
+        }
+        assert!(matches!(running.answer(), Event::Connected { id, .. } if id == office));
+        running.ask(seat_at(&office));
+        assert!(matches!(running.answer(), Event::Connected { id, .. } if id == attic));
+        assert!(matches!(running.answer(), Event::ConnectFailed { .. }));
+        assert_eq!(running.folder(), "office");
+        running.end();
+    }
+
+    /// Two answers can say the very same, a code pasted twice for one: the App
+    /// takes them in turn. And where nothing was opened as what it says that it
+    /// took, its reads fail, for the client that is there is another server's.
+    #[test]
+    fn what_the_app_took_is_read_or_nothing_is() {
+        let [office, barn] = ["office", "barn"].map(|name| named_server(name, || "200 OK"));
+        let running = Running::new();
+        for dial in [1, 2] {
+            running.ask(dial_to(dial, &barn));
+            assert!(matches!(running.dialled(), (_, Event::Connected { .. })));
+        }
+        running.ask(connect_to(&office));
+        assert!(matches!(running.answer(), Event::Connected { .. }));
+        for time in ["first", "second"] {
+            running.ask(seat_at(&barn));
+            assert_eq!(running.folder(), "barn", "the {time} time");
+        }
+        running.ask(seat_at("http://nobody.local:3000"));
+        let folder = ApiCmd::Browse { path: "music".into(), generation: 0 };
+        running.ask(folder.clone());
+        assert!(matches!(running.answer(), Event::Failed { ask, .. } if *ask == folder));
+        running.end();
+    }
+
+    /// A code's sign-in called off, the same code pasted again and somebody
+    /// else signed in with it: both have been let in by the one server, and
+    /// their token is all that tells their connections apart.
+    #[test]
+    fn of_two_let_in_at_one_server_the_one_that_was_taken_is_read() {
+        let barn = request_server(|request| match request.split_whitespace().nth(1) {
+            Some("/api/v1/ping") => (Duration::ZERO, "200 OK", LANE_PING),
+            _ if request.contains("ann's") => (Duration::ZERO, "200 OK", r#"{"path":"/ann/","directories":[],"files":[]}"#),
+            _ => (Duration::ZERO, "200 OK", r#"{"path":"/ben/","directories":[],"files":[]}"#),
+        });
+        let with = |token: &str| match connect_to(&barn) {
+            ApiCmd::Connect { server, identity, .. } => {
+                ApiCmd::Connect { server, identity, token: Some(token.into()), self_signed: false, peer: None, local_token: None }
+            }
+            other => panic!("{other:?}"),
+        };
+        let running = Running::new();
+        for (dial, token) in [(1, "ann's"), (2, "ben's")] {
+            running.ask(ApiCmd::Dial { dial, ask: Box::new(with(token)) });
+            assert!(matches!(running.dialled(), (_, Event::Connected { token: Some(let_in), .. }) if let_in == token));
+        }
+        running.ask(ApiCmd::Seat { server: barn.clone(), identity: barn, token: Some("ben's".into()) });
+        assert_eq!(running.folder(), "ben");
+        running.end();
+    }
+
+    /// The covers of the server that was browsed went as a pasted code's was
+    /// connected, though the App let go of them only where it took that one:
+    /// they were waited for until another server was picked.
+    #[test]
+    fn the_covers_wait_on_until_the_app_takes_a_pasted_codes_server() {
+        use std::sync::atomic::Ordering::SeqCst;
+        for taken in [false, true] {
+            let (office, asked, release) = held_art();
+            let barn = named_server("barn", || "200 OK");
+            let running = Running::new();
+            running.ask(connect_to(&office));
+            assert!(matches!(running.answer(), Event::Connected { .. }));
+            twenty_covers_on(&running.tx, &asked);
+            running.ask(dial_to(1, &barn));
+            assert!(matches!(running.dialled(), (1, Event::Connected { .. })));
+            if taken {
+                running.ask(seat_at(&barn));
+                assert_eq!(running.folder(), "barn");
+            }
+            release.store(true, SeqCst);
+            let all = if taken { ART_LANE_WIDTH } else { 20 };
+            for _ in 0..all {
+                assert!(matches!(running.answer(), Event::AlbumArt { .. }), "taken: {taken}");
+            }
+            assert!(running.events.recv_timeout(Duration::from_millis(300)).is_err(), "taken: {taken}, and no more");
+            assert_eq!(asked.load(SeqCst), all, "taken: {taken}");
+            running.end();
+        }
     }
 
     #[test]
@@ -6016,6 +7009,7 @@ mod tests {
 
         tx.send(ApiCmd::Retarget {
             identity: old.clone(),
+            session: old.clone(),
             server: new,
             token: None,
             self_signed: false,
@@ -6043,7 +7037,8 @@ mod tests {
             assert!(matches!(next_answer(&events, Duration::from_secs(5)), Event::AlbumArt { .. }));
         }
         assert_eq!(asked_old.load(std::sync::atomic::Ordering::SeqCst), ART_LANE_WIDTH);
-        tx.send(ApiCmd::Shutdown).unwrap();
+        // The worker ends with its last sender.
+        drop(tx);
         worker.join().unwrap();
     }
 }

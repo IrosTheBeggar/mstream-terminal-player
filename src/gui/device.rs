@@ -47,7 +47,7 @@ use crate::admin::{Claim, HostedRoom, Screen as Hosted, drive_pointer};
 use crate::device::worker::{Event as CardEvent, Fold, Link, ServerLink};
 use crate::device::{Page, Transfer, worker};
 use crate::kit::theme::th;
-use crate::tui::app::{Action, Capture, Focus, Origin, Tab};
+use crate::tui::app::{Capture, Focus, Origin, Tab};
 
 /// How long the worker may take to let every port go once told: a listen
 /// lets go at once; a read under way finishes what is left of one rung of
@@ -219,8 +219,9 @@ pub(crate) struct DeviceUi {
     pub(crate) quit_gate: bool,
     pub(crate) quit_since: Option<Instant>,
     /// The last frame was drawn as the mini player: no room for the gate,
-    /// so a quit there stops the sync at its next save as Ctrl+C does.
-    mini: bool,
+    /// so a quit there stops the sync at its next save as Ctrl+C does. Nor
+    /// is a screen drawn, so the loop asks for no visualizer's frames.
+    pub(crate) mini: bool,
     /// The last frame drew the page with egui (the window's panel), and
     /// the pointer was over something egui would act on: the hand.
     #[cfg(feature = "window")]
@@ -248,8 +249,7 @@ pub(crate) fn open(gui: &mut Gui) {
     gui.queue_view.stow();
     if gui.app.capture.is_some() {
         let sonic = matches!(gui.app.capture, Some(Capture::Sonic(_)));
-        gui.forward(Action::Cancel);
-        if sonic {
+        if gui.let_pick_go() && sonic {
             gui.active = SONIC_NAV;
             gui.app.tab = Tab::SonicPath;
         }
@@ -372,6 +372,7 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
         return Drew::Cells;
     }
     let grid = frame.area();
+    let above = gui.above_the_page();
     let Some(page) = gui.device.page.as_mut() else {
         let Some((parting, _)) = &gui.device.parting else { return Drew::Cells };
         let words = parting.parting_words();
@@ -383,6 +384,7 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
     let mut caret: Option<(egui::Rect, egui::Pos2)> = None;
     let shown = panel.show(area, grid, &mut |ui| {
         let points = ui.max_rect();
+        super::window::studio::note_above(ui.ctx(), above);
         // egui may run a frame's pass twice: the caret is the last run's.
         caret = HostedRoom::draw_egui(page, ui).and_then(|pass| pass.caret).map(|foot| (points, foot));
     });
@@ -393,6 +395,11 @@ fn egui_frame(frame: &Frame, gui: &mut Gui, area: Rect, hints: bool, composition
         gui.ui.note_caret(super::window::panel::caret_cell(foot, points, area));
     }
     Drew::Page
+}
+
+/// Whether a modal of the page's is up.
+pub(super) fn modal_up(gui: &Gui) -> bool {
+    gui.device.page.as_ref().is_some_and(HostedRoom::modal_up)
 }
 
 /// The screen's keys (clauses 9 and 12). Returns true to quit.
@@ -555,6 +562,12 @@ pub(crate) fn draw_quit_gate(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     if inner.height == 0 {
         return;
     }
+    // Its box takes its own presses: one on its words, or on the air round
+    // them, worked the row that lay behind. The guard stands before the
+    // buttons, which are over it; beside the box the window answers as it
+    // did. A right press needs none, for no context answers while the gate
+    // is up (`Gui::modal_open`).
+    gui.ui.click(crate::kit::modal_rect(area, width, height, height), Act::Guard);
     for (i, line) in lines.into_iter().enumerate() {
         let y = inner.y + i as u16;
         if y + 1 >= inner.bottom() {
@@ -598,7 +611,8 @@ pub(crate) fn quit_words(gui: &Gui) -> Option<String> {
 /// The pointer (clauses 9 and 14). Outside a write, the page's area is the
 /// page's, on its own surface, and so are the drag and the release of a
 /// press that began there, wherever they land; a GUI modal or the server
-/// menu owns the pointer while open. During a write every event is the
+/// menu owns the pointer while open. The page lets go of the pointer then,
+/// and where it goes out of the area. During a write every event is the
 /// screen's: inside the area the page's, outside it nobody's — the top
 /// bar's clicks do nothing and nothing on the GUI's surface lights, the
 /// mini player's buttons included. True when the event was the screen's
@@ -625,9 +639,11 @@ pub(crate) fn pointer(gui: &mut Gui, mouse: MouseEvent) -> bool {
         return locked;
     };
     if !locked && (gui.modal_open() || gui.servers.drop_open) {
+        pointer_gone(gui);
         return false;
     }
     if !area.contains(at) && !held {
+        pointer_gone(gui);
         if !locked {
             return false;
         }
@@ -650,6 +666,15 @@ pub(crate) fn pointer(gui: &mut Gui, mouse: MouseEvent) -> bool {
     }
     end_if_finished(gui);
     true
+}
+
+/// The pointer is not on the page any more: nothing there stays lit. It is
+/// the host's word for it, not the page's own `leave`, which tells the
+/// worker to let every port go.
+fn pointer_gone(gui: &mut Gui) {
+    if let Some(page) = gui.device.page.as_mut() {
+        HostedRoom::leave(page);
+    }
 }
 
 /// What the screen's per-frame duties found.
@@ -729,8 +754,10 @@ fn take_wants(gui: &mut Gui) {
         Some(crate::device::Wants::AddServer) => gui.act(Act::SrvAdd),
         // Signed in again to that server only: its own edit form.
         Some(crate::device::Wants::SignIn(id)) => {
-            let at = id.and_then(|id| gui.config.servers.iter().position(|e| e.url == id));
-            gui.act(at.map_or(Act::SrvAdd, Act::SrvEdit))
+            let saved = id.filter(|id| super::servers::place_of(gui, id).is_some());
+            let quit = gui.act(saved.map_or(Act::SrvAdd, Act::SrvEdit));
+            super::servers::edit_signs_in(gui);
+            quit
         }
         None => false,
     };
@@ -994,6 +1021,21 @@ mod tests {
             assert_eq!(row(&buf, 22).trim(), "Updated from v0.7.0 just now. The SD card was not touched.");
             assert_eq!(row(&buf, 23).trim(), "o advanced · d details · Esc library");
         }
+    }
+
+    /// A card's server that has refused this computer is signed in to again in
+    /// its own edit form. That opened out of public mode where the entry has
+    /// no account, and the password had no field.
+    #[test]
+    fn a_cards_sign_in_opens_its_servers_edit_on_the_account() {
+        let _en = english();
+        let mut gui = on_tab();
+        let attic = "http://attic.local:3000".to_string();
+        gui.config.servers = vec![crate::config::ServerEntry { url: attic.clone(), ..Default::default() }];
+        gui.device.page.as_mut().expect("the page").want(crate::device::Wants::SignIn(Some(attic.clone())));
+        take_wants(&mut gui);
+        let form = gui.servers.form.as_ref().expect("its form");
+        assert_eq!((form.editing.as_ref(), form.public, form.focus), (Some(&attic), false, 1));
     }
 
     #[test]
@@ -1328,6 +1370,7 @@ mod tests {
         assert!(ends(&gui).sent().is_empty(), "and none of them reached the worker");
         assert!(!super::super::vizwin::is_open(&gui), "V opened nothing");
         assert_eq!(gui.queue_open, queue_open, "Tab toggled nothing");
+        assert!(!gui.free_for_a_window(), "and none opens by itself, whose keys it would hold");
 
         // The page's own `d` still works.
         press(&mut gui, KeyCode::Char('d'));
@@ -1575,7 +1618,7 @@ mod tests {
         quit(&mut gui);
         let took = t0.elapsed();
         assert_eq!(worker.join().unwrap(), Ok(WorkerCmd::Quit), "the worker was told to let go");
-        assert!(took >= Duration::from_millis(150) && took < Duration::from_secs(2), "it waited for the answer, no longer: {took:?}");
+        assert!(took >= Duration::from_millis(150) && took < LET_GO, "it waited for the answer, no longer: {took:?}");
         assert!(gui.device.page.is_none());
     }
 
@@ -1586,17 +1629,19 @@ mod tests {
         press(&mut gui, KeyCode::Char('T'));
         assert!(gui.device.parting.is_some());
         let ends = gui.device.ends.take().unwrap();
+        // It was told to let go as the tab was left: its moment begins with
+        // its thread, and the clock before that.
+        let t0 = Instant::now();
         let worker = std::thread::spawn(move || {
             let heard = ends.cmds.recv_timeout(Duration::from_secs(5));
             std::thread::sleep(Duration::from_millis(200));
             ends.released();
             heard
         });
-        let t0 = Instant::now();
         quit(&mut gui);
         let took = t0.elapsed();
         assert_eq!(worker.join().unwrap(), Ok(WorkerCmd::Quit));
-        assert!(took >= Duration::from_millis(150) && took < Duration::from_secs(2), "{took:?}");
+        assert!(took >= Duration::from_millis(150) && took < LET_GO, "{took:?}");
         assert!(gui.device.parting.is_none());
     }
 
@@ -1630,7 +1675,7 @@ mod tests {
         let mut gui = writing_gui();
         quit(&mut gui);
         assert!(ends(&gui).sent().is_empty(), "the write is never told to stop");
-        assert!(t0.elapsed() < Duration::from_secs(1), "no wait: {:?}", t0.elapsed());
+        assert!(t0.elapsed() < LET_GO, "no wait: {:?}", t0.elapsed());
     }
 
     // ── The pointer ─────────────────────────────────────────────────────────
@@ -1706,6 +1751,41 @@ mod tests {
         click(&mut gui, lx + 1, 0);
         assert_eq!(gui.screen, Screen::Library);
         assert!(gui.device.page.is_none());
+    }
+
+    /// The page was not told that the pointer had gone, to a dialog that came
+    /// up over it or straight up to the top bar, during a write too: the word
+    /// it had been on stayed lit, and the hand stood.
+    #[test]
+    fn a_word_of_the_page_rests_as_the_pointer_goes_to_a_dialog_or_to_the_top_bar() {
+        let _en = english();
+        // The word is bright, and the pointer is a hand.
+        let lit = |gui: &mut Gui, x: u16, y: u16| (render_at(gui, 100, 30)[(x, y)].fg == th().bright, super::frame(gui).over);
+        let mut gui = on_tab();
+        ends(&gui).two();
+        frame(&mut gui);
+        let x = col(&row(&render_at(&mut gui, 100, 30), 2), "COM5").expect("the second board's tab");
+        assert_eq!(lit(&mut gui, x, 2), (false, false), "at rest");
+        mouse(&mut gui, MouseEventKind::Moved, x, 2);
+        assert_eq!(lit(&mut gui, x, 2), (true, true), "under the pointer");
+
+        gui.act(Act::SrvAdd);
+        mouse(&mut gui, MouseEventKind::Moved, x, 3);
+        assert_eq!(lit(&mut gui, x, 2), (false, false), "with the servers' form up");
+        gui.act(Act::FormCancel);
+        mouse(&mut gui, MouseEventKind::Moved, x, 2);
+        assert_eq!(lit(&mut gui, x, 2), (true, true), "the form gone, and the pointer on the tab again");
+        mouse(&mut gui, MouseEventKind::Moved, x, 0);
+        assert_eq!(lit(&mut gui, x, 2), (false, false), "with the pointer on the top bar");
+
+        let mut gui = writing_gui();
+        let buf = render_at(&mut gui, 100, 30);
+        let y = (0..30).find(|&y| row(&buf, y).contains("▸ Details")).expect("Details, live during a write");
+        let x = col(&row(&buf, y), "Details").unwrap();
+        mouse(&mut gui, MouseEventKind::Moved, x, y);
+        assert_eq!(lit(&mut gui, x, y), (true, true), "under the pointer, writing");
+        mouse(&mut gui, MouseEventKind::Moved, x, 0);
+        assert_eq!(lit(&mut gui, x, y), (false, false), "with the pointer on the top bar, writing");
     }
 
     // ── The transfer worker (clauses 16, 55, 57) ────────────────────────────
@@ -1841,6 +1921,87 @@ mod tests {
         stopped(&tell);
         frame(&mut gui);
         assert!(quit_ready(&gui), "the sync saved and ended: the quit goes");
+    }
+
+    /// The gate's box takes the presses on it: one on its title's line, over
+    /// the queue's rows, plays none of them, and the gate stands. Its buttons
+    /// answer, and with it gone the same press plays. The box registered
+    /// nothing but its buttons, so a hand that meant to read the question, or
+    /// missed a button by a cell, changed the song behind it.
+    #[test]
+    fn a_press_on_the_gates_words_changes_nothing_behind_it() {
+        let _en = english();
+        let (mut gui, (inbox, _tell)) = syncing_gui();
+        let host = "http://host:3000";
+        gui.app.session.server = host.into();
+        gui.app.session.server_id = host.into();
+        for n in 0..8 {
+            let path = format!("music/{n}.mp3");
+            gui.app.queue.push(super::super::queue::tests::queued(&path, "A song", None, None, 180.0, host));
+        }
+        key_in(&mut gui, KeyCode::Char('q'), KeyModifiers::NONE);
+        let buf = render_at(&mut gui, 100, 30);
+        let title = (0..30).find(|y| row(&buf, *y).contains("Stop syncing Car music and quit?")).expect("the gate's title");
+        // The first line of the gate from its title down with a row of the
+        // queue behind it.
+        let plays = |gui: &Gui, at: Position| {
+            let clicks = gui.ui.clicks_since(crate::kit::Mark::default());
+            clicks.iter().any(|(rect, act)| matches!(act, Act::QueueRow(_)) && rect.contains(at))
+        };
+        let at = (title..title + 6).map(|y| Position::new(80, y)).find(|at| plays(&gui, *at)).expect("a row of the queue behind it");
+        assert_eq!(gui.ui.hit(at), Some(Act::Guard));
+        click(&mut gui, at.x, at.y);
+        assert_eq!(gui.app.queue.current, None, "nothing behind it played");
+        assert!(quit_gate_open(&gui), "and the gate stands");
+        assert!(worker::sent(&inbox).is_empty());
+
+        // Keep syncing answers, and then the row does.
+        render_at(&mut gui, 100, 30);
+        let clicks = gui.ui.clicks_since(crate::kit::Mark::default());
+        let keep = clicks.iter().find(|(_, act)| *act == Act::QuitSync(false)).expect("Keep syncing").0;
+        click(&mut gui, keep.x + 1, keep.y);
+        assert!(!quit_gate_open(&gui) && !quit_waiting(&gui));
+        render_at(&mut gui, 100, 30);
+        click(&mut gui, at.x, at.y);
+        assert!(gui.app.queue.current.is_some(), "with the gate gone the row plays");
+    }
+
+    /// The gate's yes in a window saves the queue as it closes it, by `y` as
+    /// by its button: a song added while the sync ran is there at the next
+    /// start. The window takes a quit its face answers as one that wrote the
+    /// queue already, and this one never did, so a change of the last moment
+    /// was lost, and the place in the song could be ten seconds old.
+    #[cfg(feature = "window")]
+    #[test]
+    fn the_gates_yes_in_a_window_saves_the_queue_before_it_closes() {
+        use super::super::window::face::Face;
+        use super::super::{Flow, GuiFace, queue, tests};
+        use ratatui::crossterm::event::Event;
+        let _config = crate::config::testing::Scratch::new("gui-gate-saves-the-queue");
+        for by_key in [true, false] {
+            let _ = crate::config::delete_queue_file();
+            let (gui, _worker) = syncing_gui();
+            // The saver begins here, on the empty queue.
+            let ctx = tests::quiet_ctx(&gui);
+            let mut face = GuiFace { gui, ctx };
+            face.gui.app.queue.push(queue::tests::queued("music/late.mp3", "Late", None, None, 180.0, "http://host:3000"));
+            let key = |c: char| Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+            assert_eq!(face.input(key('q')), Flow::Continue, "the gate, not the quit");
+            assert!(quit_gate_open(&face.gui));
+            let yes = if by_key {
+                key('y')
+            } else {
+                render_at(&mut face.gui, 100, 30);
+                let clicks = face.gui.ui.clicks_since(crate::kit::Mark::default());
+                let go = clicks.iter().find(|(_, act)| *act == Act::QuitSync(true)).expect("Stop and quit").0;
+                let kind = MouseEventKind::Down(MouseButton::Left);
+                Event::Mouse(MouseEvent { kind, column: go.x + 1, row: go.y, modifiers: KeyModifiers::NONE })
+            };
+            assert_eq!(face.input(yes), Flow::Quit, "the window closes at once");
+            assert!(quit_waiting(&face.gui), "its teardown waits for the save");
+            let saved = crate::config::load_queue_file().unwrap();
+            assert!(saved.is_some_and(|body| body.contains("music/late.mp3")), "by key {by_key}: the song is saved");
+        }
     }
 
     #[test]

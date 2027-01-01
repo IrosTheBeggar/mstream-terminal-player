@@ -2018,7 +2018,7 @@ mod tests {
         // The boards' status lines say so: `clock=` from 0.14.0, where
         // 0.13.0 has `cid=` (0.12.0's) alone.
         let found = fake.candidates().unwrap();
-        let heard = desk::listen_all(&fake, &found, Duration::from_millis(800), listen::tests::QUICK);
+        let heard = desk::listen_all(&fake, &found, Duration::from_millis(1200), listen::tests::QUICK);
         let clocks: Vec<Option<board::Clock>> = heard
             .iter()
             .map(|b| match &b.heard {

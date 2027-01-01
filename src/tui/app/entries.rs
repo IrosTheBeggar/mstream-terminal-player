@@ -66,10 +66,8 @@ pub(super) fn genre_label(genre: &Genre) -> String {
     }
 }
 
-/// Rows for a loaded library view. Every one of these sits below the mode
-/// menu, so they all get a ".." to climb back out.
 /// How many hits each class holds, in menu order.
-pub(super) fn search_counts(results: &crate::api::types::SearchResults) -> [usize; 5] {
+pub(crate) fn search_counts(results: &crate::api::types::SearchResults) -> [usize; 5] {
     [
         results.artists.len(),
         results.albums.len(),
@@ -153,6 +151,8 @@ impl App {
     }
 }
 
+/// Rows for a loaded library view. Every one of these sits below the mode
+/// menu, so they all get a ".." to climb back out.
 pub(super) fn entries_from_library(data: LibraryData) -> Vec<Entry> {
     let mut entries = vec![Entry::Parent];
     match data {
@@ -191,14 +191,6 @@ pub(super) fn entries_from_library(data: LibraryData) -> Vec<Entry> {
         })),
     }
     entries
-}
-
-/// The model writes hierarchical tags — "Electronic---Dubstep". In a list of
-/// artists similar to each other the prefix is the same on every row, so only
-/// the leaf carries information; it is also the difference between two tags
-/// fitting on a line and none of them fitting.
-pub(crate) fn tidy_tag(tag: &str) -> &str {
-    tag.rsplit("---").next().unwrap_or(tag).trim()
 }
 
 /// Join a directory prefix and an entry name into a library path.

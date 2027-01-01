@@ -219,7 +219,7 @@ pub(crate) fn view(gui: &Gui, area: Rect) -> Option<QuickView> {
                         None => {
                             let (on, pct) = (s.sonic, (s.sonic_min_similarity * 100.0).round() as u32);
                             let (value, tone) = match super::sonic_drop(gui) {
-                                Some(why) => (format!("! {why}"), Tone::Warning),
+                                Some(why) => (crate::kit::warned(&why), Tone::Warning),
                                 None if on => super::sonic_value(on, pct),
                                 None => (String::new(), Tone::Neutral),
                             };
@@ -255,12 +255,15 @@ pub(crate) fn settle_screen(gui: &mut Gui) {
 }
 
 /// The popover, drawn and registered over the room: a click anywhere else
-/// puts it away (the bar's chevron among them).
+/// puts it away (the bar's chevron among them). It dims nothing, but every
+/// key is its own, so a field beneath has its caret no more: with one noted
+/// the window typed a paste, whose spaces press the popover's rows.
 pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let Some(view) = view(gui, area) else { return };
     let rect = view.rect;
     gui.ui.click(area, Act::DjQuick(QuickAct::Close));
     gui.ui.overlay(rect);
+    gui.ui.modal_over();
     let inner = crate::kit::frame_at(frame, rect, th().accent);
     gui.ui.click(rect, Act::Guard);
     let (x0, text_w) = (inner.x + 1, inner.width.saturating_sub(2));

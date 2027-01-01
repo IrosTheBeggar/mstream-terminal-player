@@ -113,7 +113,7 @@ pub(super) fn path(ui: &mut Ui, over: Rect, wizard: &mut Wizard, page: &Page) ->
         let mut picked = None;
         if let Some(err) = &draft.error {
             ui.add_space(12.0);
-            studio::line(ui, FOLDER_ROW_H, err, body(13.0), pal.gold);
+            studio::line(ui, FOLDER_ROW_H, &crate::kit::warned(err), body(13.0), pal.gold);
         } else if count > 0 {
             ui.add_space(12.0);
             let h = (count.min(SUGGEST_ROWS) as f32 * FOLDER_ROW_H).min(ui.available_height()).max(FOLDER_ROW_H);
@@ -126,7 +126,8 @@ pub(super) fn path(ui: &mut Ui, over: Rect, wizard: &mut Wizard, page: &Page) ->
                 .row_height(FOLDER_ROW_H)
                 .height(h)
                 .cursor(draft.sel)
-                .content(Id::new(draft.text.value()));
+                .content(Id::new(draft.text.value()))
+                .narrowed(true);
             let shown = list.show(ui, pal, |ui, i, row| {
                 if i < from || i >= from + near.len() {
                     from = i;
@@ -225,6 +226,13 @@ mod tests {
 
     fn listing(path: &str, names: &[&str]) -> DirListing {
         DirListing { path: path.into(), directories: names.iter().map(|n| DirEntry { name: (*n).into() }).collect(), files: Vec::new() }
+    }
+
+    /// A folder's listing come in for the browser, which waits for it: the
+    /// answer to an ask of its own, or to the first one that opens it.
+    fn listed(wizard: &mut Wizard, path: &str, names: &[&str]) {
+        wizard.browsing = true;
+        wizard.apply(Done::Browsed(Ok(listing(path, names))));
     }
 
     /// Row `i` of the window `modal`'s list, as the kit's table numbers
@@ -326,7 +334,7 @@ mod tests {
         // where the list was.
         wizard.apply(Done::Completed { dir: "/srv/music/".into(), listing: Err("EACCES".into()) });
         let (out, _) = probe.settle(&mut wizard);
-        assert_eq!(color_of(&out, "could not list /srv/music/: EACCES"), Some(pal.gold), "{:?}", drawn(&out));
+        assert_eq!(color_of(&out, "! could not list /srv/music/: EACCES"), Some(pal.gold), "{:?}", drawn(&out));
 
         // The close is Esc's: nothing added, and the keyboard goes with the
         // window on the pass it closes.
@@ -368,8 +376,8 @@ mod tests {
         let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
         let probe = Probe::new(BOARD);
         let mut wizard = wizard();
-        let home = || Done::Browsed(Ok(listing("/home/anna", &["Audiobooks", "Downloads", "Music", "Videos"])));
-        wizard.apply(home());
+        let home = |w: &mut Wizard| listed(w, "/home/anna", &["Audiobooks", "Downloads", "Music", "Videos"]);
+        home(&mut wizard);
         let (out, shown) = probe.settle(&mut wizard);
         let words = drawn(&out);
         let (title, hint) = (t!("browse.title").to_string(), footer_hint(&wizard));
@@ -397,7 +405,7 @@ mod tests {
 
         // The foot's close and the window's are Esc's: nothing added.
         for close in [foot(3), Id::new(BROWSE).with("close")] {
-            wizard.apply(home());
+            home(&mut wizard);
             let _ = probe.settle(&mut wizard);
             let shown = probe.click(&mut wizard, close);
             assert_eq!(wizard.modal, Modal::None, "{close:?}");
@@ -405,7 +413,7 @@ mod tests {
         }
 
         // An empty folder says so.
-        wizard.apply(Done::Browsed(Ok(listing("/srv/empty", &[]))));
+        listed(&mut wizard, "/srv/empty", &[]);
         let (out, _) = probe.settle(&mut wizard);
         assert!(has(&drawn(&out), &t!("browse.empty")), "{:?}", drawn(&out));
     }
@@ -417,7 +425,7 @@ mod tests {
         let mut wizard = wizard();
         let names: Vec<String> = (0..40).map(|i| format!("d{i:02}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        wizard.apply(Done::Browsed(Ok(listing("/srv", &names))));
+        listed(&mut wizard, "/srv", &names);
         let _ = probe.settle(&mut wizard);
         let first = probe.rect(row(BROWSE, 0));
         let ninth = probe.rect(row(BROWSE, 8));
@@ -455,7 +463,7 @@ mod tests {
         let Some(_) = in_own_process(&["de"]) else { return };
         let probe = Probe::new(vec2(500.0, 800.0));
         let mut wizard = wizard();
-        let open = |w: &mut Wizard| w.apply(Done::Browsed(Ok(listing("/home/anna", &["Musik"]))));
+        let open = |w: &mut Wizard| listed(w, "/home/anna", &["Musik"]);
         open(&mut wizard);
         let (out, _) = probe.settle(&mut wizard);
         // The window's inside: from its title's left to the close's right,
@@ -647,7 +655,7 @@ mod tests {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let probe = Probe::new(size);
         let mut wizard = wizard();
-        wizard.apply(Done::Browsed(Ok(listing("/srv", &names))));
+        listed(&mut wizard, "/srv", &names);
         let _ = probe.settle(&mut wizard);
         for _ in 0..8 {
             key(&mut wizard, KeyCode::Down);
@@ -681,7 +689,7 @@ mod tests {
             (PATH, |w| {
                 let _ = w.act(Act::TypePath);
             }),
-            (BROWSE, |w| w.apply(Done::Browsed(Ok(listing("/home/anna", &["Music"]))))),
+            (BROWSE, |w| listed(w, "/home/anna", &["Music"])),
         ];
         for (size, clear) in [(BOARD, [true, true, true]), (FLOOR, [false, true, false])] {
             let probe = Probe::new(size);

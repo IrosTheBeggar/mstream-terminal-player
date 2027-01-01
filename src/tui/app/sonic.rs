@@ -43,49 +43,8 @@ impl App {
         }
     }
 
-    /// `J` on a track: the fast way in. What's playing is the natural place
-    /// to set off from, so this usually opens the tab with both ends filled
-    /// and the path already being plotted.
-    pub(super) fn start_journey(&mut self) -> Vec<Effect> {
-        if !self.capabilities.discovery_path {
-            self.error("this server can't plot sonic paths — it has no discovery index");
-            return Vec::new();
-        }
-        // The full-screen Discover panel has a highlighted row of its own,
-        // and it is the one on screen — `a` already prefers it for the same
-        // reason. Without this, `J` there travelled to whatever the hidden
-        // browser happened to be pointing at.
-        let picked = self.now_discover_selected().or_else(|| self.selected_track());
-        let Some(picked) = picked else {
-            self.error("highlight a track to travel to");
-            return Vec::new();
-        };
-
-        // Aiming somewhere new is a new path, not an edit of the last one.
-        self.sonic.view = SonicView::Setup;
-        self.sonic.stops.clear();
-        self.sonic.fetched = false;
-        self.sonic.note = None;
-        self.sonic.end = Some(picked);
-        // What is playing is the natural start — when it is this server's
-        // (clause 1); a row from another server leaves the start open.
-        if self.sonic.start.is_none() && self.playing_is_sessions() {
-            self.sonic.start = self.now_playing.clone();
-        }
-        self.sonic_stack.restart();
-
-        let mut effects = self.open_sonic_tab();
-        // Both ends known means there is nothing left to ask, so ask.
-        if self.sonic.ready() {
-            effects.extend(self.build_sonic_path());
-        } else {
-            self.info("choose where to set off from, then build the path");
-        }
-        effects
-    }
-
-    /// Everything about the path forgotten — what a fresh connection gets,
-    /// and what "Start over" does.
+    /// Everything about the path forgotten, and any armed pick with it: what
+    /// another server or another account gets, and what "Start over" does.
     pub(crate) fn reset_sonic_path(&mut self) {
         self.sonic = SonicPath::default();
         self.capture = None;
@@ -472,9 +431,9 @@ impl App {
         }
     }
 
-    /// The ← route into adjustment, the same shape [`App::settings_step`]
-    /// has: `Some` only when the cursor stands on the length row, so Back
-    /// keeps meaning back everywhere else on the tab.
+    /// The ← route into adjustment: `Some` only when the cursor stands on
+    /// the length row, so Back keeps meaning back everywhere else on the
+    /// tab.
     pub(super) fn sonic_step(&mut self, delta: i32) -> Option<Vec<Effect>> {
         if self.tab != Tab::SonicPath || self.focus != Focus::Browser {
             return None;
@@ -500,8 +459,8 @@ impl App {
         // is the same row by another name) is what asks.
         //
         // But a path already on the wire was plotted for the length that has
-        // just changed, and `consume_journey` drops a reply whose length is
-        // not the current one — so nothing is coming, and a wait kept for it
+        // just changed, and a reply whose length is not the current one is
+        // dropped (`path_is`) — so nothing is coming, and a wait kept for it
         // left the row saying "plotting…" for the rest of the session.
         self.sonic.pending = false;
         self.refresh_sonic_rows();
@@ -538,8 +497,6 @@ impl App {
         self.capture = None;
         match who {
             Capture::Sonic(side) => self.capture_sonic_side(side, track),
-            // Back to the tab that asked, on the two ways of looking.
-            Capture::Discover => self.seed_discover(track),
             // The opening song: the DJ arms for the server it was chosen
             // from and the session starts there (auto-dj contract, clause 4).
             Capture::DjSeed => self.dj_seed_chosen(track),
@@ -566,6 +523,8 @@ impl App {
         // A path drawn between the old ends is not a path between these.
         if self.sonic.view == SonicView::Results {
             self.sonic.view = SonicView::Setup;
+            // Nor is one on its way: it is dropped as it lands.
+            self.sonic.pending = false;
             self.sonic.stops.clear();
             self.sonic.fetched = false;
             self.sonic.note = None;
@@ -598,18 +557,24 @@ impl App {
         vec![Effect::Api(ApiCmd::Journey { start, end, length: self.sonic.length })]
     }
 
-    /// The server's answer. `length` names the request it belongs to: asking
-    /// for a different one while this was in flight makes it an answer
-    /// nobody is waiting for any more.
+    /// Whether a path from `start` to `end`, of that length, is the one the
+    /// room is about: the last asked for. Another asked for while it was in
+    /// flight makes its answer one that nobody waits for any more (contract
+    /// clause 23). An end cleared since is no other end.
+    pub(super) fn path_is(&self, start: &str, end: &str, length: u32) -> bool {
+        let still = |side: &Option<Track>, asked: &str| side.as_ref().is_none_or(|track| track.filepath == asked);
+        self.sonic.length == length && still(&self.sonic.start, start) && still(&self.sonic.end, end)
+    }
+
+    /// The server's answer to the path the room is about ([`Self::path_is`]).
     pub(super) fn consume_journey(
         &mut self,
         stops: Vec<crate::api::types::JourneyStop>,
         note: Option<String>,
-        length: u32,
         issue: crate::tui::worker::JourneyIssue,
     ) -> Vec<Effect> {
         use crate::tui::worker::JourneyIssue;
-        if self.sonic.length != length || self.sonic.view != SonicView::Results {
+        if self.sonic.view != SonicView::Results {
             return Vec::new();
         }
         self.sonic.pending = false;
@@ -631,6 +596,33 @@ impl App {
         self.sonic_pane.state.select(Some(0));
         self.refresh_sonic_rows();
         Vec::new()
+    }
+
+    /// The path from `start` to `end` came to nothing. True where it was the
+    /// one waited for.
+    pub(super) fn journey_failed(&mut self, start: &str, end: &str, length: u32) -> bool {
+        let waited = self.sonic.pending && self.path_is(start, end, length);
+        if waited {
+            self.sonic.pending = false;
+            self.sonic.fetched = true;
+            self.refresh_sonic_rows();
+        }
+        waited
+    }
+
+    /// The probe came to nothing, and says nothing of why there is no path.
+    /// The Discover room asks the same of a 403, and is let ask again. True
+    /// where either waited for it.
+    pub(super) fn discovery_probe_failed(&mut self) -> bool {
+        let path = std::mem::take(&mut self.sonic.probe);
+        if path {
+            self.refresh_sonic_rows();
+        }
+        let room = self.taste.latch == super::taste::TasteLatch::Probing;
+        if room {
+            self.taste.latch = super::taste::TasteLatch::Clear;
+        }
+        path || room
     }
 
     /// The probe's verdict. A flag still on means the scan simply hasn't

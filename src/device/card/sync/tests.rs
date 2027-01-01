@@ -78,8 +78,10 @@ pub(crate) enum Wave {
     After(&'static str, u64),
     /// This answer, this long after it was asked for.
     Slow(Duration, Box<Wave>),
-    /// This answer, once this many asks are in flight (5 s at most).
+    /// This answer, once this many asks were in flight together (5 s at most).
     Together(usize, Box<Wave>),
+    /// This answer, once no more than this many are in flight (5 s at most).
+    AtMost(usize, Box<Wave>),
     /// No answer: the connection closes.
     Dropped,
 }
@@ -250,8 +252,9 @@ fn media(asked: &Asked, bytes: &[u8]) -> Vec<u8> {
     }
 }
 
-/// The waveform route's answer: `flight` the asks it is answering now.
-fn wave_reply(wave: &Wave, flight: &AtomicUsize) -> Vec<u8> {
+/// The waveform route's answer: `flight` the asks it is answering now, and
+/// the most that it has answered at once.
+fn wave_reply(wave: &Wave, flight: &dyn Fn() -> (usize, usize)) -> Vec<u8> {
     match wave {
         Wave::Peaks(peaks) => json_reply("200 OK", &json!({ "waveform": peaks }).to_string()),
         Wave::Says(words) => json_reply(words, r#"{"error":"a made-up refusal"}"#),
@@ -260,9 +263,11 @@ fn wave_reply(wave: &Wave, flight: &AtomicUsize) -> Vec<u8> {
             std::thread::sleep(*wait);
             wave_reply(then, flight)
         }
-        Wave::Together(n, then) => {
+        Wave::Together(n, then) | Wave::AtMost(n, then) => {
+            // That they were together stays so, however late this looks.
+            let there = |(now, most)| if matches!(wave, Wave::AtMost(..)) { now <= *n } else { most >= *n };
             let t0 = std::time::Instant::now();
-            while flight.load(Ordering::SeqCst) < *n && t0.elapsed() < Duration::from_secs(5) {
+            while !there(flight()) && t0.elapsed() < Duration::from_secs(5) {
                 std::thread::sleep(Duration::from_millis(5));
             }
             wave_reply(then, flight)
@@ -408,7 +413,8 @@ pub(crate) fn answer(fake: &Fake, asked: &Asked) -> Vec<u8> {
             let now = flight.fetch_add(1, Ordering::SeqCst) + 1;
             lib.wave_seen.push(now);
             drop(lib);
-            let out = wave_reply(&wave, &flight);
+            let most = || fake.lock().unwrap().wave_seen.iter().copied().max().unwrap_or(0);
+            let out = wave_reply(&wave, &|| (flight.load(Ordering::SeqCst), most()));
             flight.fetch_sub(1, Ordering::SeqCst);
             out
         }

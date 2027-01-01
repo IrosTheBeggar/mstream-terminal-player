@@ -11,9 +11,9 @@ use ratatui::Frame;
 use ratatui::layout::{Alignment, Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Paragraph, Wrap};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 
-use super::super::{Screen, draw_bottom, draw_header_as, frame_ground, host_of};
+use super::super::{Screen, draw_foot, draw_header_as, frame_ground, host_of};
 use super::*;
 use crate::kit::theme::th;
 use crate::kit::{self, Surface, bold, dim};
@@ -155,22 +155,14 @@ fn draw_page(frame: &mut Frame, page: &mut Page, area: Rect) {
 
     // The cursor row's own line, when nothing louder holds the note line.
     let row_note = match (&page.note, &page.busy, page.sel) {
-        (None, None, Some(i)) if !modal_open => row_words(page, i).map(|w| (w, false)),
+        (None, None, Some(i)) if !modal_open => {
+            let words = row_words(page, i, |words| kit::width(words) <= usize::from(column.width));
+            words.map(|words| (clip(&words, column.width), false))
+        }
         _ => None,
     };
     let note = page.note.clone().or(row_note);
-    if page.hosted {
-        let line = Rect { x: area.x + 2, y: area.bottom().saturating_sub(1), width: area.width.saturating_sub(4), height: 1 };
-        if let Some((text, is_err)) = &note {
-            let style = if *is_err { Style::default().fg(th().gold) } else { dim() };
-            frame.render_widget(Paragraph::new(Span::styled(text.clone(), style)), line);
-        }
-        if let Some(busy) = &page.busy {
-            frame.render_widget(Paragraph::new(Span::styled(busy.clone(), crate::kit::accent())), line);
-        }
-    } else {
-        draw_bottom(frame, area, note.as_ref(), page.busy.as_deref(), &footer_hint(page));
-    }
+    draw_foot(frame, area, note.as_ref(), page.busy.as_deref(), &footer_hint(page), page.hosted);
 
     if modal_open {
         page.cells.ui.pointer = live_pointer;
@@ -214,7 +206,7 @@ fn draw_body(frame: &mut Frame, page: &mut Page, column: Rect) {
         return;
     }
     if page.no_api {
-        gold_line(frame, Rect { height: 1, ..body }, &t!("sta.noapi_state"), &t!("sta.noapi_detail"));
+        gold_line(frame, Rect { height: 1, ..body }, &kit::warned(&t!("sta.noapi_state")), &t!("sta.noapi_detail"));
         return;
     }
     match page.tab {
@@ -262,8 +254,9 @@ fn draw_tab_note(frame: &mut Frame, page: &mut Page, at: Rect) {
     }
 }
 
-/// One gold sentence — `• head` bold, the tail after it — for a state the
-/// page has nothing else to show: no Stats API, no plays yet.
+/// One gold sentence — its head bold, the tail after it — for a state the
+/// page has nothing else to show: `! no Stats API`, which is a warning, and
+/// `• no plays yet`, which is none.
 fn gold_line(frame: &mut Frame, at: Rect, head: &str, tail: &str) {
     let gold = Style::default().fg(th().gold);
     let spans = vec![Span::styled(head.to_string(), gold.add_modifier(Modifier::BOLD)), Span::styled(tail.to_string(), gold)];
@@ -677,14 +670,40 @@ fn draw_top(frame: &mut Frame, page: &mut Page, body: Rect) {
 
     // The table: rank, name, [tracks], share, plays, time, [last played].
     let tracks = page.entity == Entity::Tracks;
+    let metric = page.metric;
+    let top_value = page.top.iter().map(|i| metric.of(i)).max().unwrap_or(0).max(1);
+    let now = unix_now();
+    let items: Vec<(String, Option<String>, String, u64, String, String)> = page
+        .top
+        .iter()
+        .map(|item| {
+            let (name, via) = if tracks {
+                let (title, artist, _, _) = track_words(item.track.as_ref());
+                (join_artist(&artist, &title), (item.origin.as_deref() == Some("peer")).then(|| via_words(item.peer_name.as_deref())))
+            } else {
+                (item.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| t!("sta.unknown").to_string()), None)
+            };
+            let extra = if tracks {
+                item.last_played.as_deref().and_then(iso_unix).map(|t| day_label(t, now, page.offset_at(t), page.offset_at(now))).unwrap_or_default()
+            } else {
+                tracks_words(item.tracks.unwrap_or(0))
+            };
+            let filled = ((metric.of(item) * SHARE_W as u64 + top_value / 2) / top_value) as usize;
+            (printable(&name, TEXT_MAX), via, extra, item.plays, fmt_duration(item.listened_ms), g("▰", "■").repeat(filled) + &g("▱", "·").repeat(SHARE_W - filled))
+        })
+        .collect();
+    // The rows are all here, so a column of words is as wide as its widest:
+    // a day of last December takes 14 cells in Japanese, twelve hours and a
+    // half 13 in Chinese. The name's column gives what they need.
     let right = body.right();
-    let (last_x, last_w) = if tracks { (right.saturating_sub(12), 12) } else { (right, 0) };
-    let time_w = 7;
+    let extra_w = widest(if tracks { 12 } else { 10 }, items.iter().map(|item| item.2.as_str()));
+    let (last_x, last_w) = if tracks { (right.saturating_sub(extra_w), extra_w) } else { (right, 0) };
+    let time_w = widest(7, items.iter().map(|item| item.4.as_str()));
     let time_x = if tracks { last_x.saturating_sub(2 + time_w) } else { right.saturating_sub(time_w) };
     let plays_w = 6;
     let plays_x = time_x.saturating_sub(2 + plays_w);
     let share_x = plays_x.saturating_sub(2 + SHARE_W as u16);
-    let (tracks_x, tracks_w) = if tracks { (share_x, 0) } else { (share_x.saturating_sub(12), 10) };
+    let (tracks_x, tracks_w) = if tracks { (share_x, 0) } else { (share_x.saturating_sub(2 + extra_w), extra_w) };
     let name_x = body.x + 4;
     let name_w = tracks_x.saturating_sub(2).saturating_sub(name_x);
     let mut cols: Vec<(u16, u16, String, bool)> = vec![(body.x, 2, t!("sta.col_rank").to_string(), false), (name_x, name_w, page.entity.header(), false)];
@@ -708,45 +727,13 @@ fn draw_top(frame: &mut Frame, page: &mut Page, body: Rect) {
     if rows_rect.height == 0 {
         return;
     }
-    let metric = page.metric;
-    let top_value = page.top.iter().map(|i| metric.of(i)).max().unwrap_or(0).max(1);
-    let now = unix_now();
-    let items: Vec<(String, Option<String>, String, u64, String, String)> = page
-        .top
-        .iter()
-        .map(|item| {
-            let (name, via) = if tracks {
-                let (title, artist, _, _) = track_words(item.track.as_ref());
-                (join_artist(&artist, &title), (item.origin.as_deref() == Some("peer")).then(|| via_words(item.peer_name.as_deref())))
-            } else {
-                (item.name.clone().filter(|n| !n.is_empty()).unwrap_or_else(|| t!("sta.unknown").to_string()), None)
-            };
-            let extra = if tracks {
-                item.last_played.as_deref().and_then(iso_unix).map(|t| day_label(t, now, page.offset_at(t), page.offset_at(now))).unwrap_or_default()
-            } else {
-                tracks_words(item.tracks.unwrap_or(0))
-            };
-            let filled = ((metric.of(item) * SHARE_W as u64 + top_value / 2) / top_value) as usize;
-            (printable(&name, TEXT_MAX), via, extra, item.plays, fmt_duration(item.listened_ms), g("▰", "■").repeat(filled) + &g("▱", "·").repeat(SHARE_W - filled))
-        })
-        .collect();
     table_rows(frame, page, rows_rect, items.len(), |frame, page, i, rect, selected, hovered| {
         let (name, via, extra, plays, time, share) = &items[i];
         let _ = page;
         let cell = |x: u16, w: u16| Rect { x, y: rect.y, width: w, height: 1 };
         let base = cell_style(selected, hovered, Style::default());
         frame.render_widget(Paragraph::new(Span::styled(format!("{:>2}", i + 1), cell_style(selected, hovered, dim()))), cell(body.x, 2));
-        let via_w = via.as_ref().map_or(0, |v| v.chars().count() as u16);
-        let title_w = name_w.saturating_sub(via_w);
-        let title = clip(name, title_w);
-        let title_len = title.chars().count() as u16;
-        frame.render_widget(
-            Paragraph::new(Span::styled(title, if selected || hovered { base.add_modifier(Modifier::BOLD) } else { base })),
-            cell(name_x, title_w),
-        );
-        if let Some(via) = via {
-            frame.render_widget(Paragraph::new(Span::styled(via.clone(), cell_style(selected, hovered, dim()))), cell(name_x + title_len, via_w));
-        }
+        name_cell(frame, cell(name_x, name_w), name, via.as_deref(), selected, hovered);
         if !tracks {
             frame.render_widget(Paragraph::new(Span::styled(clip(extra, tracks_w), cell_style(selected, hovered, dim()))), cell(tracks_x, tracks_w));
         }
@@ -766,16 +753,28 @@ fn draw_recent(frame: &mut Frame, page: &mut Page, body: Rect) {
     if page.no_api || page.data.is_none() {
         return;
     }
+    // The columns by the language's own words, since the rows come a page at
+    // a time: the day always, the others as far as the track's keeps
+    // TRACK_LEAST cells.
+    let day_w = widest(12, (1..=12).map(|m| t!("sta.day_label_year", month = month_name(m, "sta.months_short"), day = 30, year = 2000)));
+    let outcomes = ["sta.out_completed", "sta.out_skipped", "sta.out_stopped", "sta.out_scrobbled"];
+    let outcomes = outcomes.map(|key| t!(key, t = "0:00").to_string());
+    let clients = ["sta.client_web", "sta.client_old", "sta.client_this", "sta.not_counted"].map(|key| t!(key).to_string());
+    let mut spare = body.width.saturating_sub(7 + day_w + 2 + TRACK_LEAST + 2 + 17 + 2 + 12 + 2 + 14);
+    let mut grown = |least: u16, wanted: u16| {
+        let more = (wanted - least).min(spare);
+        spare -= more;
+        least + more
+    };
+    let outcome_w = grown(17, widest(17, outcomes));
+    let listened_w = grown(12, widest(12, [t!("sta.listened_of", played = "0:00", total = "0:00")]));
+    let client_w = grown(14, widest(14, clients));
     let right = body.right();
-    let client_w = 14;
     let client_x = right.saturating_sub(client_w);
-    let listened_w = 12;
     let listened_x = client_x.saturating_sub(2 + listened_w);
-    let outcome_w = 17;
     let outcome_x = listened_x.saturating_sub(2 + outcome_w);
     let time_x = body.x;
     let day_x = body.x + 7;
-    let day_w = 12;
     let track_x = day_x + day_w + 2;
     let track_w = outcome_x.saturating_sub(2).saturating_sub(track_x);
     let cols = [
@@ -808,17 +807,7 @@ fn draw_recent(frame: &mut Frame, page: &mut Page, body: Rect) {
         let dimmed = cell_style(selected, hovered, dim());
         frame.render_widget(Paragraph::new(Span::styled(r.time.clone(), base)), cell(time_x, 5));
         frame.render_widget(Paragraph::new(Span::styled(clip(&r.day, day_w), dimmed)), cell(day_x, day_w));
-        let via_w = r.via.as_ref().map_or(0, |v| v.chars().count() as u16);
-        let title_w = track_w.saturating_sub(via_w);
-        let title = clip(&r.track, title_w);
-        let title_len = title.chars().count() as u16;
-        frame.render_widget(
-            Paragraph::new(Span::styled(title, if selected || hovered { base.add_modifier(Modifier::BOLD) } else { base })),
-            cell(track_x, title_w),
-        );
-        if let Some(via) = &r.via {
-            frame.render_widget(Paragraph::new(Span::styled(via.clone(), dimmed)), cell(track_x + title_len, via_w));
-        }
+        name_cell(frame, cell(track_x, track_w), &r.track, r.via.as_deref(), selected, hovered);
         let outcome_style = if r.completed { Style::default().fg(th().ok) } else { dim() };
         frame.render_widget(Paragraph::new(Span::styled(clip(&r.outcome, outcome_w), cell_style(selected, hovered, outcome_style))), cell(outcome_x, outcome_w));
         frame.render_widget(
@@ -827,7 +816,7 @@ fn draw_recent(frame: &mut Frame, page: &mut Page, body: Rect) {
         );
         let client = if !r.counted {
             t!("sta.not_counted").to_string()
-        } else if r.client.chars().count() as u16 <= client_w {
+        } else if kit::width(&r.client) as u16 <= client_w {
             r.client.clone()
         } else {
             r.client_short.clone()
@@ -926,17 +915,21 @@ fn draw_forget(frame: &mut Frame, page: &mut Page, area: Rect, row: usize) {
         }
         w
     });
-    let inner = kit::modal_frame(frame, area, 70, 10, th().gold);
     let gold = Style::default().fg(th().gold);
-    let lines = vec![
+    // Wrapped here, to the frame's own column, so the frame is as tall as
+    // what it says: at its ten rows a long title took the fact's.
+    let w = kit::modal_rect(area, 70, 10, 10).width.saturating_sub(4) as usize;
+    let mut lines = vec![
         Line::from(Span::styled(t!("sta.forget_title").to_string(), gold.add_modifier(Modifier::BOLD))),
         Line::from(""),
-        Line::from(Span::raw(words.unwrap_or_default())),
-        Line::from(""),
-        Line::from(Span::styled(t!("sta.forget_fact").to_string(), gold)),
     ];
+    lines.extend(kit::wrap_whole(&words.unwrap_or_default(), w).into_iter().map(Line::from));
+    lines.push(Line::from(""));
+    lines.extend(kit::warned_rows(&t!("sta.forget_fact"), w).into_iter().map(|row| Line::from(Span::styled(row, gold))));
+    // Its rows, the blank one and the buttons', and the frame's two.
+    let inner = kit::modal_frame(frame, area, 70, (lines.len() as u16 + 4).max(10), th().gold);
     frame.render_widget(
-        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        Paragraph::new(lines),
         Rect { x: inner.x + 1, y: inner.y, width: inner.width.saturating_sub(2), height: inner.height.saturating_sub(2) },
     );
     let y = inner.bottom().saturating_sub(1);
@@ -995,6 +988,40 @@ fn table_rows(
     kit::scroll_list(frame, &mut page.cells.ui, bar, len, visible, first, Act::TableScroll(-1), Act::TableScroll(1), Act::TableScrollTo);
 }
 
+/// The least cells the track's column of the log keeps when a column of
+/// words beside it wants more than its least.
+const TRACK_LEAST: u16 = 20;
+/// The least cells that name a friend's server where not all of its name
+/// fits: in fewer hardly more than the word before it would stand.
+const VIA_LEAST: u16 = 10;
+
+/// The cells of the widest of `words`, never fewer than `least`.
+fn widest(least: u16, words: impl IntoIterator<Item = impl AsRef<str>>) -> u16 {
+    words.into_iter().map(|word| kit::width(word.as_ref()) as u16).fold(least, u16::max)
+}
+
+/// A name and, dim after it, the friend's server a track was heard from,
+/// both in the cells of `at`.
+fn name_cell(frame: &mut Frame, at: Rect, name: &str, via: Option<&str>, selected: bool, hovered: bool) {
+    let (name, via) = name_and_via(name, via, at.width);
+    let used = kit::width(&name) as u16;
+    let base = cell_style(selected, hovered, Style::default());
+    let style = if selected || hovered { base.add_modifier(Modifier::BOLD) } else { base };
+    frame.render_widget(Paragraph::new(Span::styled(name, style)), Rect { width: used, ..at });
+    let after = Rect { x: at.x + used, width: at.width.saturating_sub(used), ..at };
+    frame.render_widget(Paragraph::new(Span::styled(via, cell_style(selected, hovered, dim()))), after);
+}
+
+/// What of a name and of its friend's server stands in `w` cells. The server
+/// has what the name leaves, or two fifths where both are long; where that
+/// is too little to name it, it is left out, and the foot line says it.
+fn name_and_via(name: &str, via: Option<&str>, w: u16) -> (String, String) {
+    let via = via.unwrap_or_default();
+    let room = (w * 2 / 5).max(w.saturating_sub(kit::width(name) as u16));
+    let via = if kit::width(via) as u16 <= room || room >= VIA_LEAST { clip(via, room) } else { String::new() };
+    (clip(name, w - kit::width(&via) as u16), via)
+}
+
 fn cell_style(selected: bool, hovered: bool, own: Style) -> Style {
     if selected {
         Style::default().fg(th().on_accent).bg(th().accent)
@@ -1005,17 +1032,29 @@ fn cell_style(selected: bool, hovered: bool, own: Style) -> Style {
     }
 }
 
+/// What of `s` stands in `w` cells, ending in a mark where some of it is left
+/// out. In cells, not in letters: one of kana, hanzi or hangul takes two.
 fn clip(s: &str, w: u16) -> String {
-    let w = w as usize;
-    if s.chars().count() <= w {
-        s.to_string()
-    } else if w == 0 {
-        String::new()
-    } else {
-        let mut out: String = s.chars().take(w - 1).collect();
-        out.push('…');
-        out
+    use unicode_segmentation::UnicodeSegmentation;
+    let w = usize::from(w);
+    if kit::width(s) <= w {
+        return s.to_string();
     }
+    if w == 0 {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut left = w - 1;
+    for grapheme in s.graphemes(true) {
+        let cells = kit::grapheme_cells(grapheme);
+        if cells > left {
+            break;
+        }
+        left -= cells;
+        out.push_str(grapheme);
+    }
+    out.push('…');
+    out
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────
@@ -1027,6 +1066,7 @@ mod tests {
 
     use super::super::tests::*;
     use super::*;
+    use crate::admin::hosting;
     use crate::api::types::OriginSlice;
 
     #[test]
@@ -1050,6 +1090,28 @@ mod tests {
         assert!(row(28).contains(" · "), "the cursor row's words take the area's last row: {}", row(28));
         assert!(row(29).trim().is_empty(), "no tips row of its own: {}", row(29));
         assert!(!footer_hint(&p).is_empty(), "the host asks for the hint instead");
+    }
+
+    /// The page's note is the rooms' foot in both places: its error leads,
+    /// and what the page is busy with leaves no tail of a longer note
+    /// standing after it, which the hosted page's own copy of the line did.
+    #[test]
+    fn the_note_leads_an_error_and_gives_way_whole_to_a_busy_line() {
+        let _en = english();
+        for hosted in [false, true] {
+            let mut p = if hosted { ready().hosted() } else { ready() };
+            p.note = Some(("could not load your listening: connection refused".into(), true));
+            let mut said = |busy: Option<&str>| {
+                p.busy = busy.map(str::to_string);
+                let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+                terminal.draw(|frame| if hosted { render_hosted(frame, &mut p, frame.area()) } else { render(frame, &mut p) }).unwrap();
+                let buf = terminal.backend().buffer().clone();
+                (hosting::row(&buf, if hosted { 29 } else { 28 }).trim().to_string(), hosting::gold(&buf))
+            };
+            let led = "! could not load your listening: connection refused".to_string();
+            assert_eq!(said(None), (led.clone(), vec![led]), "hosted: {hosted}");
+            assert_eq!(said(Some("loading older plays…")), ("loading older plays…".to_string(), Vec::new()), "hosted: {hosted}");
+        }
     }
 
     #[test]
@@ -1483,6 +1545,179 @@ mod tests {
         assert!(draw(&mut p).contains("Boards of Canada · 14 tracks · 96 plays · 7h 02m"));
     }
 
+    /// The rows as they are read: without the cell that a wide letter covers.
+    fn as_read(p: &mut Page, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| render(frame, p)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| {
+            let (mut row, mut x) = (String::new(), 0);
+            while x < width {
+                let letter = buffer[(x, y)].symbol();
+                row.push_str(letter);
+                x += kit::width(letter).max(1) as u16;
+            }
+            row
+        };
+        (0..height).map(row).collect()
+    }
+
+    /// The page on Top with `items`, and on Recent with `plays`.
+    fn tables(items: Vec<TopItem>, plays: Vec<HistoryItem>) -> [Page; 2] {
+        let mut top = ready();
+        press(&mut top, KeyCode::Right);
+        let seq = top.seq;
+        top.apply(Done::Top { seq, result: Ok(StatsTop { entity: "tracks".into(), metric: "plays".into(), items }) });
+        let mut recent = ready();
+        press(&mut recent, KeyCode::Left);
+        recent.history = plays;
+        assert_eq!((top.tab, recent.tab), (Tab::Top, Tab::Recent));
+        [top, recent]
+    }
+
+    /// The columns were as wide as English words are. A play of last December
+    /// lost the digits of its day in Japanese and in Chinese, an evening's
+    /// listening its minutes there and in Russian, a skipped song its time in
+    /// German.
+    #[test]
+    fn a_day_the_hours_and_what_became_of_a_play_stand_whole_in_every_language() {
+        let codes = ["en", "de", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        if crate::setup::tests::in_own_process(&codes).is_none() {
+            return;
+        }
+        let year = local_parts(unix_now(), 0).1 - 2;
+        let then: Vec<i64> = [(10, 30), (12, 31)].iter().map(|(m, d)| iso_unix(&format!("{year}-{m}-{d}T12:00:00.000Z")).expect("a day")).collect();
+        let days: Vec<String> = then.iter().map(|t| day_label(*t, unix_now(), 0, 0)).collect();
+        let hours = [(9 * 60 + 24) * 60_000, (12 * 60 + 34) * 60_000, (104 * 60 + 5) * 60_000];
+        let top = |i: usize| {
+            let mut item = top_item(i as u32 + 1, 30 - i as u64, hours[i], Some(track("Nils Frahm", "Says", "Spaces", 2013)), None, None);
+            item.last_played = Some(iso(then[i % 2]));
+            item
+        };
+        let recent = |(i, (outcome, client)): (usize, (&str, &str))| play(&format!("p{i}"), then[i % 2], outcome, 8_000, Some(495_000), i != 3, Some(client), Some("manual"));
+        let own = format!("{}/0.7.0", crate::tui::app::stats::CLIENT_NAME);
+        let plays = [("skipped", "mstream-webapp/6.27.0"), ("stopped", "mstream-webapp/6.27.0"), ("completed", own.as_str()), ("skipped", "x/1")];
+        let plays: Vec<HistoryItem> = plays.into_iter().enumerate().map(recent).collect();
+        let words: Vec<String> = plays.iter().map(|item| recent_row(&ready(), item, unix_now())).map(|r| format!("{}|{}|{}", r.outcome, r.listened, if r.counted { r.client } else { t!("sta.not_counted").into() })).collect();
+        let [mut top, mut recent] = tables((0..3).map(top).collect(), plays);
+        let mut faults = Vec::new();
+        for (w, h) in [(80, 24), (100, 30)] {
+            let (at_top, at_recent) = (as_read(&mut top, w, h), as_read(&mut recent, w, h));
+            // At 80 columns the log has six cells for a song's name as it is,
+            // and four where a day takes 14: "Nil…".
+            let mut stands = |rows: &[String], nth: usize, words: &str| {
+                let rows: Vec<&String> = rows.iter().filter(|row| row.contains("Nil")).collect();
+                if !rows[nth].contains(words) {
+                    faults.push(format!("{words:?} at {w} columns: {}", rows[nth]));
+                }
+            };
+            for i in 0..3 {
+                stands(&at_top, i, &days[i % 2]);
+                stands(&at_top, i, &fmt_duration(hours[i]));
+                assert!(at_top.iter().filter(|row| row.contains("Nils Frahm - Says")).count() == 3, "{w}: the names whole\n{}", at_top.join("\n"));
+            }
+            for (i, words) in words.iter().enumerate() {
+                stands(&at_recent, i, &days[i % 2]);
+                if w == 100 {
+                    words.split('|').for_each(|word| stands(&at_recent, i, word));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// The name of a friend's server had all the cells it wanted: the song it
+    /// was heard with had none left, and what became of the play was written
+    /// over the end of it.
+    #[test]
+    fn a_friends_server_leaves_the_song_its_name_and_the_next_column_its_words() {
+        let _en = english();
+        let share = "▰".repeat(SHARE_W);
+        for server in ["The Kitchen Radio Upstairs", "図書館サーバー"] {
+            let heard = || Some(track("Nils Frahm", "Ambre", "Wintermusik", 2009));
+            let mut one = play("p1", today0() + 1200, "completed", 151_000, Some(151_000), true, None, Some("manual"));
+            (one.origin, one.peer_name, one.track) = ("peer".into(), Some(server.into()), heard());
+            let items = vec![top_item(1, 38, 60_000, heard(), None, Some(server))];
+            let mut pages = tables(items, vec![one]);
+            for (w, h) in [(80, 24), (100, 30)] {
+                for page in &mut pages {
+                    let what = format!("{server} on {:?} at {w} columns", page.tab);
+                    page.sel = None;
+                    let rows = as_read(page, w, h);
+                    let row = rows.iter().find(|row| row.contains("Nils")).unwrap_or_else(|| panic!("{what}: no song\n{}", rows.join("\n")));
+                    let next = if page.tab == Tab::Top { share.as_str() } else { "completed" };
+                    assert!(row.contains(&format!("  {next}  ")), "{what}: {row}");
+                    // Named where it can be, and else not begun.
+                    let named = row.contains(" · via ");
+                    assert_eq!(named, w == 100 || page.tab == Tab::Top, "{what}: {row}");
+                    // The line at the foot names it in full.
+                    page.sel = Some(0);
+                    let rows = as_read(page, w, h);
+                    assert!(rows.iter().any(|row| row.contains(&format!("Nils Frahm - Ambre · via {server} · "))), "{what}:\n{}", rows.join("\n"));
+                }
+            }
+        }
+        // A song's name too long for that line gives way, and what of the line
+        // has no room is cut with a mark.
+        let long = ["Your Hand in Mine (With Strings)", "\u{30a6}\u{30c8}\u{30a6}\u{30c8}", "The Only Moment We Were Alone (Live at the Old Mill, Second Night)"];
+        for title in [long[0].to_string(), long[1].repeat(12), long[2].repeat(2)] {
+            let heard = || Some(track("Explosions in the Sky", &title, "The Earth", 2003));
+            let server = "The Kitchen Radio Upstairs";
+            let mut one = play("p1", today0() + 1200, "completed", 151_000, Some(151_000), true, None, Some("manual"));
+            (one.origin, one.peer_name, one.track) = ("peer".into(), Some(server.into()), heard());
+            for page in &mut tables(vec![top_item(1, 38, 60_000, heard(), None, Some(server))], vec![one]) {
+                page.sel = Some(0);
+                for (w, h) in [(80, 24), (100, 30)] {
+                    let rows = as_read(page, w, h);
+                    let foot = rows.iter().rev().find(|row| row.contains(" · via ")).unwrap_or_else(|| panic!("{title}: no server at the foot\n{}", rows.join("\n")));
+                    let stands = if w == 100 && title == long[0] { long[0] } else { "\u{2026}" };
+                    assert!(foot.contains("Explosions") && foot.contains(&format!("{stands} · via {server}")), "{title} at {w}: {foot}");
+                    assert!(foot.trim_end().ends_with(['\u{2026}', 't']), "{title} at {w}: its end is marked: {foot}");
+                }
+            }
+        }
+        // Both whole where both fit, whichever is the longer.
+        assert_eq!(name_and_via("Says", Some(" · via Kitchen Radio"), 26), ("Says".into(), " · via Kitchen Radio".into()));
+        assert_eq!(name_and_via("Nils Frahm - Says", Some(" · via A"), 25), ("Nils Frahm - Says".into(), " · via A".into()));
+        // Two fifths of the column, and none of it under ten cells.
+        assert_eq!(name_and_via("Nils Frahm - Says", Some(" · via Kitchen"), 26), ("Nils Frahm - Sa…".into(), " · via Ki…".into()));
+        assert_eq!(name_and_via("Nils Frahm - Says", Some(" · via Kitchen"), 20), ("Nils Frahm - Says".into(), String::new()));
+        assert_eq!(name_and_via("Nils Frahm - Says", None, 6), ("Nils …".into(), String::new()));
+        assert_eq!(name_and_via("Nils", Some(" · via A"), 0), (String::new(), String::new()));
+    }
+
+    /// A name of kana or hanzi was measured by its letters, each of which takes
+    /// two cells: whose server it was heard from was drawn over its second
+    /// half, and one too long for its column ended without the mark that says
+    /// so.
+    #[test]
+    fn a_name_two_cells_a_letter_stands_whole_in_its_column() {
+        let _en = english();
+        let rows = |p: &mut Page| as_read(p, 100, 30);
+        let long = "夜明けの歌".repeat(12);
+        let heard = |title: &str| Some(track("宇多田", title, "花", 2001));
+        let mut p = ready();
+        press(&mut p, KeyCode::Right);
+        let items = vec![top_item(1, 30, 60_000, heard("夜明"), None, Some("図書館")), top_item(2, 20, 50_000, heard(&long), None, None)];
+        let seq = p.seq;
+        p.apply(Done::Top { seq, result: Ok(StatsTop { entity: "tracks".into(), metric: "plays".into(), items }) });
+        let top = rows(&mut p);
+        press(&mut p, KeyCode::Right);
+        assert_eq!(p.tab, Tab::Recent);
+        p.history.clear();
+        for (id, title, peer) in [("w1", "夜明", Some("図書館")), ("w2", long.as_str(), None)] {
+            let mut play = play(id, today0(), "completed", 200_000, Some(200_000), true, None, None);
+            (play.track, play.peer_name) = (heard(title), peer.map(str::to_string));
+            play.origin = if peer.is_some() { "peer" } else { "local" }.into();
+            p.history.push(play);
+        }
+        let recent = rows(&mut p);
+        for (tab, rows) in [("Top", top), ("Recent", recent)] {
+            assert!(rows.iter().any(|row| row.contains("宇多田 - 夜明 · via 図書館 ")), "{tab}: {rows:#?}");
+            assert!(rows.iter().any(|row| row.contains("宇多田 - 夜明けの歌夜明け") && row.contains('…')), "{tab}: {rows:#?}");
+        }
+    }
+
     #[test]
     fn the_recent_tab_words_each_play_and_pages_as_the_cursor_nears_the_end() {
         let _en = english();
@@ -1524,6 +1759,27 @@ mod tests {
         assert!(p.queued.is_none(), "the log has no more pages");
     }
 
+    /// The forget gate is as tall as its words. At ten rows a title of four
+    /// took all that its one fact had, and in German one of two the end of it.
+    #[test]
+    fn the_forget_gate_says_its_fact_whole_below_a_long_title_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        // The words alone: a wrap ends a row at a blank, and a wide letter
+        // has one behind it.
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        for long in ["Says, in the version that was played at the festival", "長い曲名がつづく"] {
+            let mut p = ready();
+            p.history[1].track = Some(track("Nils Frahm", &format!("{long}, ").repeat(12), "Spaces", 2013));
+            p.modal = Modal::Forget(1);
+            let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+            terminal.draw(|frame| render(frame, &mut p)).unwrap();
+            let gold = hosting::gold(terminal.backend().buffer());
+            let said: String = gold.iter().filter(|run| !run.contains(['│', '─'])).map(|run| bare(run)).collect();
+            assert!(said.contains(&bare(&kit::warned(&t!("sta.forget_fact")))), "{code}: {said}");
+        }
+    }
+
     #[test]
     fn the_forget_gate_keeps_on_enter_and_forgets_on_y_then_reloads() {
         let _en = english();
@@ -1540,6 +1796,7 @@ mod tests {
         assert!(frame.contains("Nils Frahm - Says · today") && frame.contains("skipped at 0:08 of 8:15"), "{frame}");
         assert!(frame.contains("It leaves the log and the counts. Nothing else changes."), "{frame}");
         assert!(frame.contains("◂ Keep") && frame.contains("  Forget  ") && frame.contains("y forget · Esc keep"), "{frame}");
+        assert!(frame.contains(&format!("! {}", t!("sta.forget_fact"))) && !frame.contains(&format!("! {}", t!("sta.forget_title"))), "{frame}");
         press(&mut p, KeyCode::Enter);
         assert_eq!(p.modal, Modal::None, "Enter is the safe choice");
         assert!(p.queued.is_none());
@@ -1617,7 +1874,7 @@ mod tests {
         p.apply(Done::Loaded { seq: live, result: Err(ApiError::NotFound("api/v1/stats/summary".into())) });
         assert!(p.no_api);
         let frame = draw(&mut p);
-        assert!(frame.contains("• no Stats API — this server does not have it yet; it arrived in mStream 6.27"), "{frame}");
+        assert!(frame.contains("! no Stats API — this server does not have it yet; it arrived in mStream 6.27"), "{frame}");
         assert!(frame.contains("←→ tab · q quit"), "{frame}");
 
         let mut p = page();
@@ -1625,7 +1882,7 @@ mod tests {
         p.queued = None;
         let live = p.seq;
         p.apply(Done::Loaded { seq: live, result: Err(ApiError::Forbidden("Forbidden".into())) });
-        assert_eq!(note(&p), "this session has no account behind it — the log is per account; sign in with `mstream-player login`");
+        assert_eq!(note(&p), "this session has no account — the log is per account; sign in with `mstream-player login`");
         let mut p = page();
         p.reload(true);
         p.queued = None;

@@ -6,7 +6,7 @@
 | **Server API** | **`POST /api/v1/discovery/taste`** (§3.1), stateless since 2026-10-14 — nothing is stored or cached between calls — `{window? (7 \| 30 \| 90 \| 0, default 30), pin? (≤ 12 — `PIN_CAP`, the seed cap, since 2026-10-14 — seed first), exclude? (seed hashes left out of THIS call only, ≤ 200), sources?, limit?, newArtistsOnly?, ignoreVPaths?}` (`remember`, `filter` and `staleDays` are a 400) → `{window, widenedFrom, seedSource, fallback, seeds: [{hash, filepath, metadata, outcome, lastPlayed, plays, pinned, analyzed}], excluded: [{hash, filepath, metadata}] (this call's `exclude` hashes that resolve), dropped, notAnalyzed, model, library: {tracks: [{filepath, similarity, seedHash, metadata, genreTags, playCount, lastPlayed}], albums: [{…Album, similarity, scopedTracks, playedTracks, lastPlayed, tracks: [path]}], capped}, network: {results: [p2p row + {source: 'p2p', seedHash}], searched: {peers, tracks}} \| null, peers: {peers: [{id, name, reachable, mismatched, lastSeen, results: [federation row + {source: 'federation', seedHash: null}]}], searched: {peers, unreachable, mismatched}} \| null}` — an account only (403 for a federation key or a guest), 403 `Discovery is disabled` when discovery is off or the index is unavailable; `network`/`peers` are `null` when the source is not advertised for the caller or a random seed is in use. The seeds are the pins, then a **random batch** of the account's finished songs in the window — a different batch on every call — widening window → all time → counters → one random library song (drawn afresh on every call, 2026-10-14; never one in `exclude`). The library half is the fixed rule "songs you haven't played lately" (never, or more than 90 days ago). *(`GET` / `PUT …/taste/prefs` are gone since 2026-10-14 — a 404.)* **The plug-in routes** (since 2026-10-19, clauses 100–141; mStream's `docs/openapi.yaml`), every one asked of the **user's own server** — never a connected server's, through the parent's proxy or over its own tunnel: `GET /api/v1/discovery/plugins` → `{plugins: [{name, title, description, capabilities, scope, scopes, settings, enabled, available}], jobs: {allowed}}`; `GET /api/v1/discovery/collection/destination` → `{destination: {vpath, base, layout, source: user \| default} \| null, saved, libraries: [{vpath, template}], defaultLayout, variables}` (`variables` the layout's names — `SERVERFOLDER` among them since mStream 2026-10-22, the folders a copied song sits in on the connected server) — asked with the gate and again with every Keep a copy (clause 105); `PUT /api/v1/discovery/collection/destination {destination: {vpath, base, layout} \| null}` (since 2026-10-21, clause 144: per account; `null` back to the library default) → the same view, a place the server will not take a 400 in its words (`destination layout: Unknown variable {{ARTST}}. Supported: …`); the picker's folders by `POST /api/v1/file-explorer {directory: "/{library}/{folder}"}` → `{directories: [{name}]}`; `POST /api/v1/discovery/plugins/federation-copy/jobs {recommendation, scope?, destination?}` (mStream 95f2205a: `destination` the place the client showed, `{vpath, base, layout}` or `null`, clause 145) → `202 {job, created: true}` or `200 {job, created: false}` (a live job already covers it — whatever place was shown), the job pinning `params.destination` at start and naming it in `result.destination`; **409 `{error: "destination_changed", message, destination}`** when the place shown is no longer the one in force — nothing starts, `destination` the one that is (or `null`, nowhere); refused otherwise with the server's words: 400 (a scope the row cannot fill), 403 (jobs not allowed, "Uploading Disabled"), 404 (the plug-in gone), 409 (another account's live job — its own words), 429 (the queue cap, 20); `GET /api/v1/discovery/plugin-jobs` → `{jobs, runner}`; `POST …/plugin-jobs/{id}/cancel` → `{job, outcome: cancelled \| requested}`, **409 = it had already finished**; `POST …/plugin-jobs/clear` → `{removed}`; `POST …/plugin-jobs/lookup/batch {recommendations}` (1–100 a call; chunked) → `{results: [{key, keys: {song, album, artist, artist-missing, folder}, jobs}]}` in input order; `POST /api/v1/discovery/plugins/links/resolve {recommendation}` → `{result: {links: [{id, label, url, kind: canonical \| search}]}}`; and, for the counts in Keep a copy's primary and box, `POST /api/v1/db/album-songs {album, artist? \| album_artist?, year?}` and `POST /api/v1/db/artists-albums {artist}` on the connected server (through its reach) and on the user's own. A job is `{id, plugin, key, recommendation, params: {scope?, destination?}, state: queued \| running \| done \| failed \| cancelled, progress 0..1 \| null, statusText, result, error, cancelRequested, createdAt…}`; a song copy's `result` is `{copied: {vpath, filepath, title, artist, album, …}}` or `{skipped: owned \| exists, existing?, filepath?}`, an album or artist copy's `{scope, songs: {total, copied[], skipped[], failed[]} (each capped at 500), counts: {total, copied, skipped, failed}, albums?, skippedAlbums?: [{name, why: owned \| appearance}], stopped: null \| cancelled \| quota \| busy \| peer \| refused, peer, destination}`. The routes the player already spoke stay: the federation byte proxy `GET /api/v1/federation/peers/{id}/stream/…` and `POST /api/v1/stats/plays` with `peerId`, both through the queue as it is. **Gate**: the ping's `discovery === true && discoveryTaste >= 1` (§2.10) — here `capabilities.discovery && capabilities.discovery_taste >= 1`; the Connected servers source rides `federationDiscovery`; `discoveryPlugins` and `noUpload` gate the plug-ins (clause 101); `discoveryP2p` (the Network source) is parsed but read by nothing here — the Peer recs room's (peer-recommendations.md, since 2026-11-20). |
 | **Already in this repo** | The App/worker pair every room rides: `Effect::Api(ApiCmd::…)` drained onto the api thread, answered by `worker::answer` (and `src/web/api_worker.rs` in the browser build) as an `Event` that `App::apply_event` folds in, stale replies dropped by seq / node / session-generation guards. The **Sonic room's own row model** — `List::Sonic` maps to no App pane (`List::tab()` → `None`), its rows live in App state and its verbs call App methods that build the queue rows themselves (`src/gui/sonic.rs`), with `sonic::meter_glyph` for the one-cell match meter. The kit's **Tabs** (first consumer: the admin Discovery room), **Dropdown** (the header's server switcher, the stats page's period), **Table** (`table_view`, `scroll_list`, `ListView`), a list hung from a control (`frame_at` + `Surface::overlay`, the dropdown's own grammar) and **modals** (`modal_frame_on`). `Client::stats_history_async` (the one outcome-bearing history read — named so nobody reaches for it: the server picks the seeds, clause 10). `Client::random_song_async`; `gui::opener::open_target` (honours `MSTREAM_NO_OPEN`); `kit::clipboard::copy`; the track-actions sheet (`actions::Sheet { origin, track }`); the capture banner (`Capture`); `App::origin()` and `App::reach(&Origin)` for a peer origin (multi-server clauses 27, 30); `ApiCmd::DiscoveryProbe`; `GuiPrefs` (`[gui]`, unknown keys kept). **Missing**: `Ping.discovery_taste` / `discovery_plugins` and their `Capabilities` mirrors, the taste types and client calls, `ApiCmd::Taste` / `Event::Taste`, the App's taste state, `NavId::Discover`, `src/gui/discover.rs`, a capture for a seed pick, the `gui.discover.*` strings. **Added 2026-10-19 for clauses 100–141**: the plug-in types and their pure halves (`src/api/types/plugins.rs`: the listing, `PluginJob` and its `outcome()` — the webapp's `jobRowState` — `JobMark`, `CopyResult` / `ManyCounts`, `JobLookup`, the destination with `resolve_layout` (replaced 2026-10-21 by `Landing::of` / `layout_folders`), `PluginLink`, `ArtistAlbumRow`, `name_key`, `artist_ownership`, `job_for_album`), `Capabilities.uploads` (the ping's `noUpload` false; absent grants nothing), `TasteLead.album_artist`, the client calls (`Client::discovery_plugins_async` … `plugin_jobs_lookup_batch_async`, refused for a peer's client), `PluginFailure` (the server's words), the `ApiCmd`/`Event` pairs `KeepGate`, `JobsLookup`, `Jobs`, `JobStart`/`JobStarted`, `JobCancel`/`JobCancelled`, `JobsClear`/`JobsCleared`, `PluginLinks`, `KeepFacts` with their shapers (`worker::keep_gate` …, both workers), and the App's half (`src/tui/app/keep.rs`: the gate, the rows' jobs and marks, the poll, the Keep flow and its `KeepView`, the Copies rows, the links list). **Built 2026-10-20**: the drawing of the boards `TermRoom`, `TermEntryPoints`, `TermKeepModal` and `TermKeepStates` — `src/gui/keep.rs` (the Keep a copy modal in every state, the marks' glyphs and words, the status notes, the Copies modal's frame), the room's marks, indicator, `c` / `C`, the tile's list and tips in `src/gui/discover.rs`, the sheet's two rows and its badge row in `src/gui/actions.rs`, `MessageKind::Busy` / `Success` for the notes' tokens, and the `gui.act.*`, `gui.discover.keep.*` / `mark.*` / `copies.*` / `note.*` and `gui.tips.discover_*` strings in the ten locales. **Built 2026-10-20 (the second pass, the board `TermCopies`)**: the Copies modal's list (`gui::keep::draw_copies` over `App::copies_rows`, `CopiesUi` — the held copy by its job's id and a `ListView` in copies — `copies_key`, `copies_tips`, `copies_wheel`, the `DiscAct::Copies*` acts, `App::copies_action`: Copy again only where a gap is left), Open elsewhere's list (`gui::keep::draw_links`, `LinksUi` — its stop, viewport, its row's anchor from the sheet, and the opener's answers on a channel from `gui::opener::open_target`'s thread — `links_walk` / `links_enter` / `links_tips`, `DiscAct::Link*`), `MessageKind::Plain` (TEXT) for "opened …", the `gui.discover.copies.*` / `links.*` and `gui.tips.discover_copies_*` / `discover_links*` strings, and the e2e leg `test/e2e/legs/gui-discover-keep.exp` with `test/e2e/check_keep.py` (Scenario K). The temporary dead-code allows of the data layer are gone with it. **Built 2026-10-21 (Where files land, clauses 142–148)**: the destination's view, its save and the library's folders (`Client::collection_destination_save_async`, `ApiCmd::DestinationRead` / `DestinationSave` / `DestinationFolders` and their events, `App::keep_dest_*`, the view stamped by the ask that wrote it), the start's `destination` and its 409 (`JobStartAnswer`, `PluginFailure::DestinationChanged`, the job's `params.destination` pin, a server from before the key asked again without it), `Landing` / `layout_folders` / `CopyResult::landed` for LANDS IN and the PREVIEW, `KeepView::again` (the place Retry and Copy again send), the picker `gui::keep::DestUi` / `draw_dest` / `dest_key`, the `gui.discover.dest.*` and `gui.tips.discover_dest_*` strings in the ten locales, and the e2e legs `gui-discover-dest.exp` with `check_dest.py` (Scenario W) and Scenario K2 (`FAKE_NO_PIN`). **Built 2026-10-22 (a variable each song fills, clause 105)**: `SongTag`, `LayoutTags::slots`, `Run` (a landing's runs: words, a refused variable, a slot), `Landing::words` / `slots` / `one_song`, the server's `~` / `$HOME` / `${HOME}` fold in `sanitize_segment`, `TrackMetadata::artist_display` (the listing's `artist-display`), `KeepSong` on `KeepFacts::album_songs` (each song's ARTIST tag as written, its year, its one listed genre), `KeepView::album_songs` and the per-scope rule in `KeepView::scope_tags`, the slots and their note drawn by `gui::keep` (`slot_words`, `slot_note`, `path_tip`), the kit's tooltip wrap and box measured in cells (`wrap_tip`, `draw_tooltip`), the `gui.discover.dest.slot_*` strings in the ten locales. **Built 2026-10-22 (`{{SERVERFOLDER}}`, clauses 105 and 143)**: `SERVER_FOLDER`, `server_folder` and `sanitize_folders` (federation-copy.js `serverFolderOf`, path-template.js `sanitizeFolders`), `LayoutTags::server_folder`, `SongTag::ServerFolder`, a value of several folders in `layout_folders` and the artist scopes' cut at it in `Landing::of`, its rule per scope in `KeepView::scope_tags`, the picker's fourth preset (`Radio::ServerFolder`, offered by `presets` only where the view lists the variable), the blank above PREVIEW giving way in `dest_rows`, the variables row reaching to the labels' column, `slot_note`'s own and shared words, the `gui.discover.dest.preset_serverfolder` / `slot_server` / `slot_note_server` / `slot_note_mixed_*` strings in the ten locales, and the fake's seventh variable with Scenario W's check of the preset. **Built 2026-10-24 (Keep a copy, calmer)**: the window's place and its band (`gui::keep::window_rect`, shared with `draw_copies`; `open_window` blanks the band and registers it as the overlay and as `Act::Guard`), its title and way out on its borders (`draw_borders`, "Esc close" a `KeepAct::Close`), the two-row head with a 4 × 2 pixel cover or none (`draw_head`), the table rebuilt as `Low` (the blanks B1–B3, the choice, the box, the place with its lead word, the text rows, the bar, the key words, the action row) with its give-way (`fitted`), the key words (`KeyWord`) acting only where drawn (`key_words`), Enter the one primary (`press`), ↑ ↓ the choice itself (`walk`), `KeepUi.frozen` for Retrying…; in the App, the window's own action (`window_action`), `KeepView::choose_again` / `App::keep_choose_again`, `OtherCopy` and `App::keep_cancel_other`, `keep_play_album` over `CopyResult::kept_songs`, `KeepStage::Off(OffWhy)` / `KeepPhase::Off` with `keep_lost` (a right gone, a 403 by its words, the gate asked again), `KeepView::copied_from` / `borrowed`, `copies_action` none for a file in the way; `discover::draw_modals` passing the room and hiding the indicator while Keep a copy or Copies is open; the reworded `gui.discover.keep.*`, `dest.*` and `gui.tips.discover_keep_*` strings and the Copies list's own lowercase `copies.*` keys; the e2e legs re-pointed (Enter alone starts; the place line's words); after the review, the room inert beneath the window (`gui::render` and `discover::draw_modals` draw it without the pointer, `open_window` drops its registries, the hand by `gui::over_control`), `KeepUi.drawn` (a key acts only where the frame drew its word) and `last_own` (the cover's own footprint), `wrap_keeping`'s break by cells, `App::keep_take_landed` (a closed window's start, said on the status line), `names_folder` (a file in the way from a server that pinned no place), the Copies list's own `copies.stopping` / `copying` / `cancelled` / `stopped_quota`, and the e2e leg `gui-discover-keep-mouse.exp` with `check_keep_mouse.py` (Scenario KM: the window by the pointer in Apple Terminal's dialect). **Built 2026-10-27 (Keep a copy while browsing a connected server, clauses 150–172)**: the types' credit facts (`TrackMetadata.album_artist`, `Album`'s and `SearchGroup`'s `album_artist` kept apart from its absence, `AlbumCredit`), `PluginJobsGate.max_folder_songs`, `JobLanding` and `JobParams.landing`, `CopyResult`'s folder, `plan_folder` and `plan_artist_albums` with the webapp's cases, `Client::file_explorer_recursive_async` and `metadata_batch_async`, a landing on the folder start; the App's Keep state per own server (`App.keep`, `App.keep_shelf`, `ApiCmd::OwnPing`, every plug-in command on its own server's reach), the browse targets (`KeepTarget::Track` / `Album` / `Artist` / `Folder`), `KeepFocus`, the appending choices, folder focus with its landings, its count, its tags and its cap, the marks holder (`MarksPage`, `MarkAsk`, `keep_marks_ask`), the album node's credit and its resolver (`LibraryNode::Album` with `album_artist`, `year`, `compilation`); the shell's hosting, `c`, `C`, the header word, its state and the give-way, the rooms' marks and the sheet's row (`src/gui/keep_doors.rs`); artist and folder focus, the Into a folder chooser (`IntoUi`, `IntoAct`) and the folder copy's life in `src/gui/keep.rs`; the new strings in the ten locales and `gui.srv.read_only` reworded; and the e2e legs `gui-peer-files.exp` and `gui-peer-album.exp` with `check_peer.py` on a paired fake (Scenario P). |
 | **Target surface** | the GUI player (`mstream-player gui`, both flavours — the window host draws the same `render`) as a **TOOLS nav room**. **The TUI changes nothing**: its Discover tab (`Tab::Discover`, the explicit-seed lookup), the Now Playing panel's neighbours (`App.now_discover`) and `Capture::Discover` stay exactly as they are. The one shared change is a title: the Now Playing view's Discover tab becomes **Similar** (plan §2.12; docs/ux-contracts/now-playing.md) |
-| **Status** | contract extracted 2026-10-05; built 2026-10-05; reworked into the play-now page 2026-10-11; the album strip 2026-10-11; the verbs line over the table and save as playlist 2026-10-16; the header's controls — no state line, no seeds line — 2026-10-16; Keep a copy, Open elsewhere and the Copies modal contracted 2026-10-19, their data layer built the same day; the room's marks and indicator, the ways in, the Keep a copy modal and the notes drawn 2026-10-20; the Copies modal's list, Open elsewhere's list and the Keep a copy e2e leg the same day; Where files land — the picker, the destination read with every Keep a copy, the start's pinned destination — contracted and built 2026-10-21, after the webapp's redesign (mStream 95f2205a, a7d4459f); `{{SERVERFOLDER}}` and "Same folders as the server" 2026-10-22 (the log); the picker redrawn after the phone's sheet and the webapp's editor — the preview first, the libraries as choices, Custom's own field, "Start from an existing folder…", no base folder, the validator — 2026-10-23 (the log); Keep a copy redrawn calmer — its title and its way out on its borders, centred in the room with its band, Enter always its one primary, the place line's lead words, every key a drawn key word, a right gone as one plain line — 2026-10-24 (the log); Keep a copy while browsing a connected server — the header's key word and its state, the rooms' `c` and `C`, the queue item's sheet row, the rooms' marks, the album page's credit, artist and folder focus, the Into a folder chooser, the shell hosting the windows, "read-only" alone — contracted and built 2026-10-27 (clauses 150–172, the log) |
+| **Status** | contract extracted 2026-10-05; built 2026-10-05; reworked into the play-now page 2026-10-11; the album strip 2026-10-11; the verbs line over the table and save as playlist 2026-10-16; the header's controls — no state line, no seeds line — 2026-10-16; Keep a copy, Open elsewhere and the Copies modal contracted 2026-10-19, their data layer built the same day; the room's marks and indicator, the ways in, the Keep a copy modal and the notes drawn 2026-10-20; the Copies modal's list, Open elsewhere's list and the Keep a copy e2e leg the same day; Where files land — the picker, the destination read with every Keep a copy, the start's pinned destination — contracted and built 2026-10-21, after the webapp's redesign (mStream 95f2205a, a7d4459f); `{{SERVERFOLDER}}` and "Same folders as the server" 2026-10-22 (the log); the picker redrawn after the phone's sheet and the webapp's editor — the preview first, the libraries as choices, Custom's own field, "Start from an existing folder…", no base folder, the validator — 2026-10-23 (the log); Keep a copy redrawn calmer — its title and its way out on its borders, centred in the room with its band, Enter always its one primary, the place line's lead words, every key a drawn key word, a right gone as one plain line — 2026-10-24 (the log); Keep a copy while browsing a connected server — the header's key word and its state, the rooms' `c` and `C`, the queue item's sheet row, the rooms' marks, the album page's credit, artist and folder focus, the Into a folder chooser, the shell hosting the windows, "read-only" alone — contracted and built 2026-10-27 (clauses 150–172, the log); a connected server's Files, with the word, the copy's state and the rows' marks on it, drawn by egui in the desktop window 2026-12-22 (library-shell.md clauses 13 and 15, the log), and its other rooms the same day, the cards' states with them (its clauses 30, 33, 37, 38, 40 and 41) |
 
 ## Intent
 
@@ -101,7 +101,7 @@ What persists, and what asks again:
 | The window | `GuiPrefs` (`[gui] discover_window`, beside the tab; default 30) | — |
 | The tab in front | `GuiPrefs` (`[gui] discover_tab`) | — |
 | The plug-in gate (the listing, the destination) | the session — dropped with the answer on a server switch | every visit (clause 101) |
-| The rows' copy marks | the answer they were looked up for — a new peers answer drops them at once | every peers answer; a copy ending; Clear finished (clause 111) |
+| The rows' copy marks | the answer they were looked up for — a new peers answer drops them at once | every peers answer; a copy ending or no longer listed; Clear finished (clause 111) |
 | Copies | the server's (a copy outlives every modal and the room) | the poll while one is live and shown (clause 112); the Copies modal's opening |
 
 Nothing is the server's: the route keeps nothing between calls, and its
@@ -619,7 +619,10 @@ answer and the visit (the session generation, clause 31).
     TRACK · ARTIST · LENGTH and the Connected servers table TRACK · ARTIST
     · LENGTH. Widths are cells (`kit::width`; a CJK title is two cells a
     glyph).
-55. **The playing track's row is marked** as in every room. On a
+55. **The playing track's row is marked** as in every room, where the
+    track plays from that row's own server: a library row by this server's
+    song alone, a connected server's row by that server's (another saved
+    server's song of the path marks neither, since 2026-12-22). On a
     connected server's row the same two-cell LEAD also carries its copy's
     mark (clause 113, 2026-10-19); the playing `▸` wins the cell.
 56. **A row names its seed**: a Library or Connected servers row whose
@@ -744,12 +747,12 @@ answer and the visit (the session generation, clause 31).
 82. **A 403 re-pings before it names a reason** (the sonic-path contract's
     clause 40, same probe, reading this room's gate): the gate still on →
     clause 81's sentence and Check again (the index is not there yet); the
-    gate gone → "Sonic discovery has been switched off on this server."
+    gate gone → "! Sonic discovery has been switched off on this server."
     in the pane (no state line since 2026-10-16), no retry, and the row
     goes with the next ping (clause 1). A failed probe leaves no "asking…" standing. Entering
     the room while the probe is out starts the visit afresh but asks
     nothing: the probe's verdict lands first.
-83. **Transport and server errors** say "couldn't reach this source" (the
+83. **Transport and server errors** say "! couldn't reach this source" (the
     webapp's words) in the warning colour, with **Try again**, in the
     panes of the half that failed — the line alone says so since the
     state line left (2026-10-16) — and the other half's rows stand, as do
@@ -757,8 +760,9 @@ answer and the visit (the session generation, clause 31).
     A failed A fails B too (B waited on it, clause 30); Try again asks
     both.
     The server's own words (a status code among them) are the line's
-    tooltip, never on the page; a wait an error cleared reads "no answer"
-    there.
+    tooltip, never on the page; a wait that ended with the session reads
+    "no answer" there. Another request's failure ends none *(2026-12-22;
+    library-shell.md clause 44)*.
 
 ### The floor
 
@@ -877,7 +881,8 @@ three other Boukmanflow albums, the destination `copies` with
      **Open on {server}** (the album as that server holds it: the session
      moves to that connected server — its saved entry, Settings › Servers'
      own switch — the Albums room opens, and the album opens there once
-     that server answers; hidden while the server is not saved or is
+     that server answers, unless another server or another room was chosen
+     meanwhile *(2026-12-22)*; hidden while the server is not saved or is
      parked). ↑ ↓ rows
      (the accent slab), Enter picks, `a` and `c` act from the list too;
      Esc, `m` again or a click elsewhere closes and keeps; hover BRIGHT +
@@ -1392,12 +1397,16 @@ three other Boukmanflow albums, the destination `copies` with
      (`LOOKUP_BATCH_MAX`, put back together in order) — after **every
      peers answer** (Try again's included) once the gate's listing says
      copies run here (the copy plug-in listed, jobs allowed), when that
-     listing lands over rows already on screen, **after a copy ends** and
-     after **Clear finished**. A row keeps the keys its lookup answered —
+     listing lands over rows already on screen, **after a copy ends** or is
+     no longer in the list *(2026-12-22)*, and after **Clear finished**. A
+     row keeps the keys its lookup answered —
      the song's, the album's, the artist's, the only-missing one; **never
      the folder's** — and the newest copy per scope under them
      (`RowJobs`); the poll's, a start's and a cancel's jobs are folded in
-     by key, the newer replacing. A new peers answer drops the old rows'
+     by key, the newer replacing. On a finished copy the answer has the
+     last word *(2026-12-22)*: one it does not name was cleared, here or in
+     the webapp, whatever this client remembers of it (`JobBook::join`). A
+     new peers answer drops the old rows'
      marks at once (they are other songs); a lookup made for an answer
      since replaced fills nothing. Library rows are never looked up.
 112. **The poll** (`GET …/plugin-jobs`, `ApiCmd::Jobs`) runs **only while
@@ -1428,7 +1437,12 @@ three other Boukmanflow albums, the destination `copies` with
      job deciding a tie. A kept row stays listed for about a minute (the
      server's novelty cache), wearing ✓, until the next ask drops it. **No
      number** — no %, no count — on a row; a row's tooltip may say the
-     state in words, and nothing lives only there.
+     state in words, and nothing lives only there. Where egui draws the
+     rows, in the desktop window a connected server's Files, Recent,
+     genres, albums' pages and Search, the marks are the kit's shapes and
+     not glyphs, and each keeps its token on a held row too
+     (docs/ui-kit.md, Glyphs; 2026-12-22). This room's rows are the cells'
+     there as well.
 114. **The tile's mark** — the tile's DIM artist row (12 cells) becomes
      the state word (`App::keep_tile_mark`): **◷ waiting** (DIM) ·
      **copying…** (ACCENT) · **stopping…** (DIM) · **✓ kept** (OK) · **✓
@@ -1438,7 +1452,10 @@ three other Boukmanflow albums, the destination `copies` with
      so the word keeps its token; a cut tile (8 cells, always the mosaic)
      clips a longer word with `…` like any tile text ("! failed" stands
      whole). A tile wears only its album's and its artist's copies — never
-     a song copy (one song is not the album).
+     a song copy (one song is not the album). A wall's card says the same
+     states (clause 162), and in the desktop window, where egui draws it,
+     without the glyphs *(2026-12-22)*; this room's tiles are the cells'
+     there.
 115. **Per server, per album.** Album and artist copies are keyed on
      names, not servers, so a lookup can hand Stage Peer B's row Stage Peer
      C's copy of the same album: such a copy **never marks** this server's
@@ -1520,9 +1537,9 @@ three other Boukmanflow albums, the destination `copies` with
      wheel scrolls), Enter the held row's action, `x` cancels the held
      running or waiting copy, `X` clears finished, Esc closes — copies
      keep running. **States**: asking — "asking your server for copies…"
-     (ACCENT) under the header; the first ask failed — "couldn't load
+     (ACCENT) under the header; the first ask failed — "! couldn't load
      copies: your server didn't answer" (GOLD) with `[ Try again ]`
-     (Enter); a refresh failed — the last rows stay, "couldn't refresh:
+     (Enter); a refresh failed — the last rows stay, "! couldn't refresh:
      your server didn't answer · next try in 8 s" (GOLD;
      `App::keep_next_try`) with Try again beside Clear finished; empty —
      "Nothing copying." alone (its second line, "Start one with c on a
@@ -1531,7 +1548,7 @@ three other Boukmanflow albums, the destination `copies` with
      the race** — the list refreshes,
      the row shows its outcome and a TEXT note bottom-left says
      "Borrowed Tapes had already finished, nothing to cancel"
-     (`KeepNote::TooLate`), gone on the next key. **As built**
+     (`KeepNote::TooLate`), gone on the next key or press. **As built**
      (`gui::keep::draw_copies`, 2026-10-20): the title's `[X]` stands
      over the rows' `[X]` column, a cell in from the border; the header
      and its rule DIM; a running copy's STATE is the kit's bar (▰ OK, ▱
@@ -1559,8 +1576,10 @@ three other Boukmanflow albums, the destination `copies` with
      a copy a notch; a click on an action or an `[X]` acts and the room
      beneath is inert. Enter with nothing held after a failed ask asks
      again. A refused Retry, a cancel or a clear the server refused
-     leave their words GOLD in the same bottom-left slot ("couldn't
-     start: …", "couldn't cancel: …", "couldn't clear: …"). "· next try
+     leave their words GOLD in the same bottom-left slot ("! couldn't
+     start: …", "! couldn't cancel: …", "! couldn't clear: …"), and on
+     the free row above it where the buttons would cut them, the "! "
+     counted *(2026-12-22)*. "· next try
      in N s" follows a refresh's error only while a copy is live — the
      poll runs only then. The verbs line's indicator is hidden while the
      list is open (clause 116). Its title row and `[X]` stay: the list
@@ -1581,13 +1600,20 @@ three other Boukmanflow albums, the destination `copies` with
      {server}", "into {library}", "· {title}") is added only when the
      whole note fits; server words that still overflow clip with `…` (a
      trailing space trimmed first) and stay whole in the Copies list and
-     the Keep modal. The next note replaces it, as every App message does.
+     the Keep modal. A GOLD one leads with "! " there, and fits what that
+     leaves of the cells *(2026-12-22)*. The next note replaces it, as
+     every App message does.
      **A start whose window closed before it answered** (Esc on
      `[ Adding… ]` or `[ Retrying… ]`) lands all the same, and the note
      says what came of it (`App::keep_take_landed`): its copy live,
      "copying Borrowed Tapes…"; refused, "couldn't start: {the server's
      words}" (GOLD; a 403's too — the gate is asked again, clause 147);
-     its end, later, as any copy's.
+     its end, later, as any copy's. **A cancel that did not go out, was not
+     answered or was refused** is said there too, "couldn't cancel: your
+     server didn't answer" (GOLD), where no Copies list is up to say it, or
+     one of another own server's: a queued song's window can be for a server
+     that is not browsed *(2026-12-22: pressed in Keep a copy's own window,
+     nothing said it)*.
 119. **Tips** name a key only where it works: `c` only on a connected
      server's row, tile or sheet while the copy gate holds, `C` only
      while the indicator stands. Held connected-server row: "Enter play
@@ -1827,7 +1853,7 @@ view, the save, the folders) and the data layer's `fold_base`,
      DIM `—` for a missing value): the field's hint, or the GOLD words
      under it, say the rest, and the row holds its place so the field
      never moves under the caret. While this item's path would pass 500
-     characters, GOLD "Too long for the server · over 500 characters" in
+     characters, GOLD "! Too long for the server · over 500 characters" in
      the row's place — every copy's words — no fault of the layout's:
      Save takes it; measured as the server's `renderTarget` and the
      webapp's `previewTarget` measure it (`KeepView::rendered_len_for`):
@@ -1876,7 +1902,8 @@ view, the save, the folders) and the data layer's `fold_base`,
      after the caret `▏` (legacy `│`) — the one "how to write it": a
      plain name, a `/`, two variables — tail-scrolled behind a `…`; what
      was typed stays in it while a preset is chosen; under the field the
-     **validator's words** GOLD, wrapped at its 72 cells, three rows at
+     **validator's words** GOLD, led by "! " and the rows after the first
+     under the words, wrapped in its 72 cells, three rows at
      most then `…` — the phone's and the webapp's, by the server's own
      codes (`validate_layout`): "Unknown variable {{ARTST}}." (the token
      as typed; the variables row right under the words is the list of
@@ -1912,20 +1939,27 @@ view, the save, the folders) and the data layer's `fold_base`,
      hover BRIGHT; the folder the layout starts in BOLD among its
      neighbours; the kit's bar at col 78 past three) — and one note where
      there is one: DIM "Looking up…" while the listing is out; GOLD
-     "Couldn't list this folder: {the server's words}" where it failed
+     "! Couldn't list this folder: {the server's words}" where it failed
      with anything but a 404 (a 403, no answer — the head right above
      names the folder), and for a 404 of the library's own root (one the
-     server no longer lists: no file creates a library); DIM
+     server no longer lists: no file creates a library); the same line
+     with "session expired — sign in again" where your own server refuses
+     its sign-in and no session ends by it, as while a connected one is
+     browsed over its own tunnel (multi-server.md clause 27), and the
+     folder is not asked for again until the picker is opened anew
+     *(2026-12-22: it was asked for again as fast as it was refused, and
+     "Looking up…" stood)*; DIM
      "“{folder}” isn't there yet · the first file
      creates it", by its name, for the folder the layout starts in absent
      from its parent's listing, and for the folder listed where the
      server's 404 says it is not there (`Cannot read directory …
      (ENOENT)`: a typed lead two folders deep, none of them there — as
      the webapp's `dmBrowseMissing` reads a failed listing); GOLD
-     "“{folder}” has a brace, so a layout can't start in it" for such a
+     "! “{folder}” has a brace, so a layout can't start in it" for such a
      folder just pressed (nothing else changes); DIM "No folders in
      here" for an empty folder — each clipped at the border, the whole in
-     its tooltip only where it is clipped. **A row pressed** (Enter,
+     its tooltip only where it is clipped (its words alone, without the
+     "! "). **A row pressed** (Enter,
      Space, a click) starts the layout there (the webapp's
      `startLayoutAt`): Custom's leading folders become that folder — from
      a preset the folder goes in front of it (`fold_base`) — Custom is
@@ -1946,7 +1980,7 @@ view, the save, the folders) and the data layer's `fold_base`,
      same files in the same place), nothing dirty until edited, the
      preview drawn as the server holds it — base folder and layout apart,
      so a folder whose name has a brace reads as the folder it is — and
-     for such a folder the field's one GOLD row "“{{PEER}}” would read as
+     for such a folder the field's one GOLD row "! “{{PEER}}” would read as
      a variable · rename it, or choose a layout" with Save off; a preset
      over it is an edit (the server's name, not that folder). A library's
      own layout that leaves with its library (← → to one without it)
@@ -2060,12 +2094,13 @@ view, the save, the folders) and the data layer's `fold_base`,
      105); in "a file in the way" (clause 110) a
      saved place that differs from the one the copy ran with turns Close
      into Retry, "Retry adds to …" under In. **A refusal** (400, 403,
-     any other): GOLD, the server's words as sent — no prefix, as the
-     webapp draws them — under the field (under the radios with a
-     preset, above the folders button) — "destination: you cannot put
-     files into library 'music'" — wrapped at the field's 72 cells (76
-     under the radios), three rows at most, then `…`; no answer: "your server
-     didn't answer"; the fields, the hand (on Save where it was nowhere)
+     any other): GOLD, the server's words as sent, led by "! " alone (the
+     webapp draws them with no prefix), under the field — under the radios
+     with a preset, above the folders button — "! destination: you cannot
+     put files into library 'music'" — wrapped in the field's 72 cells (76
+     under the radios), the rows after the first under the words, three
+     rows at most, then `…`; no answer: "! your server didn't answer"; the
+     fields, the hand (on Save where it was nowhere)
      and Save stay; any edit clears the words.
 145. **A start sends the place it showed** — every `ApiCmd::JobStart`
      carries `destination` (`{vpath, base, layout}`, its `source`
@@ -2197,16 +2232,27 @@ screen names a choice, a place, a state or an action needed right there**
      its key works): the gate open for the scope; the subject known —
      an album page's credit known and agreeing, not the Singles page; a
      wall whose listing names credits, theirs ≥ 1, not Various Artists;
-     a folder two segments deep; the cursor stowed or on `..`; the keys
+     a folder two segments deep; the cursor stowed or on `..`; and the keys
      the room's — not the queue panel's, not the filter's while it takes
-     text; and nothing modal over the page — the track sheet, Keep a
-     copy, Where copies land, the chooser, Song Info, the server dropdown,
-     any kit modal. Never on the Albums wall, Recent, a genre's page or
+     text. **Under a dialog or a popup it stays where it stood, at rest**
+     — the track sheet, Song Info, Keep a copy, Where copies land, the
+     chooser, any kit modal, quick config, a list that hangs, the server
+     menu, the quit's gate: it takes no press and nothing lights it, and
+     it answers again once they are gone *(2026-12-22; it was hidden
+     there)*. Never on the Albums wall, Recent, a genre's page or
      Search: they are about many things. **Once drawn it stays for the
      visit** (until the room, its node or path, or the session changes,
      or a frame draws no page's line): a gate that closes meanwhile takes
      effect at the next visit, and a press in between opens the window on
-     its one plain line (clause 147) and `[ Close ]` (`App::keep_open_off`).
+     its one plain line (clause 147) and `[ Close ]`
+     (`App::keep_open_off`). *In the desktop window* all three pages are
+     egui's *(2026-12-22)*: the word stands there by these same rules, 24
+     points after the line's left run, in Files where Add from YouTube's
+     word stands on your own server. Its room and its looks are
+     library-shell.md clause 13's, its places on an artist's wall and an
+     album page its clauses 38 and 40's. Each page's word is a control of
+     its own, so a press aimed at one, heard as another page came up under
+     it, does nothing.
 154. **The page's copy state stands in the word's cells** — the tile's
      words and tokens (`mark_word`, `mark_style`): "◷ waiting",
      "copying…", "stopping…", "✓ kept", "✓ yours", "! failed",
@@ -2216,8 +2262,11 @@ screen names a choice, a place, a state or an action needed right there**
      wall's artist and only-missing copies; the folder's folder copy.
      Gate open it is a button — a click, or `c` stowed, opens the window
      on that copy; closed from the visit's start, plain text (closed
-     since, a button still, clause 153). Hidden under a modal, as the
-     word.
+     since, a button still, clause 153). It is never hidden: a held row
+     leaves it, and under a dialog or a popup it stands at rest and takes
+     no press, as the word does. *In the desktop window* egui says it on
+     each of the three in the same words without the glyphs; what leads
+     them there is library-shell.md clause 13's *(2026-12-22)*.
 155. **The header line gives way** (every header line on a connected
      server) to keep 2 cells free before its right-aligned count or
      pager, each step only as far as needed: " · read-only"; the count;
@@ -2230,21 +2279,33 @@ screen names a choice, a place, a state or an action needed right there**
      back, the year and the count back as far as they fit without it
      (German at 47 cells: "◂ Alben  Borrowed Tapes   c Kopie behalten").
      An album page and an artist's wall of your own server's, which have
-     no word, give way in this order too, in either face. **The line is
+     no word, give way in this order too, in either face; and so does
+     Search's place line, on any server (search-room.md clause 19;
+     2026-12-17). **The line is
      planned with the spot's cells whenever the page has a spot this
-     visit, drawn or not**: a held row, a modal or the dropdown hides the
-     word, its cells blank, and nothing else on the line moves. It
-     replaces `clip_lead` on a connected
-     server's Files crumb, and the Artists, Genres and Recent headings
-     give way the same way, so none runs under the queue panel. At 47
-     cells (the queue open) every locale keeps its titles whole and the
-     word drawn.
+     visit, drawn or not**: a held row, or the keys elsewhere, hides the
+     word, its cells blank, and nothing else on the line moves; a dialog
+     or a popup moves nothing on it at all. It replaces `clip_lead` on a
+     connected server's Files crumb, and the Artists, Genres and Recent
+     headings give way the same way, so none runs under the queue panel.
+     At 47 cells (the queue open) every locale keeps its titles whole and
+     the word drawn. *In the desktop window* these lines give way in this
+     order by points *(2026-12-22)*, a subject to 96 of them before the
+     word goes (library-shell.md clauses 13, 30, 38 and 40); Files' path is
+     cut by letters there, and on a line of Files' with no spot the count
+     stays and the path gives way to it. And there the line is planned with
+     the widest of the word and the states, so nothing else on it moves as a
+     copy starts, runs and is kept; in cells it is planned with the one that
+     stands, and what had given way for the word can come back under a
+     shorter state.
 156. **The album page names its credit** (the user's 2026-10-27 call)
      **and its year** (the owner's, 2026-12-15): "{album} — {credit} ·
      {year}" on its header line, the credit the resolver's
      (the opener's — a card's `album_artist`, the Discover tile's, a
      Search album hit's — else the songs' agreeing `album-artist`, else
-     one artists-albums ask on the connected server, 8 s), or the
+     one artists-albums ask on the connected server, 8 s, made once more
+     where a guest token that had run out was refused to it, as soon as
+     access is renewed (multi-server.md clause 27; 2026-12-22)), or the
      disagreeing artists joined ", "; **nothing while it resolves**. It
      is data beside the name, no label: it gives way before the name and
      the word keeps its place. Opened from an artist's wall, the way
@@ -2255,9 +2316,12 @@ screen names a choice, a place, a state or an action needed right there**
      credit, or after the name while that resolves or goes unsaid, dim
      where the two are bold. The name-less bucket has none, and nor has an
      album opened from a Discover tile, whose page is asked for without
-     one; a year of 0 is none. Your own server's album page in the
-     desktop window is egui's and says the same (library-shell.md clause
-     40).
+     one; a year of 0 is none. In the desktop window the page is egui's and
+     says the same, whoever's server is browsed (library-shell.md clause
+     40; 2026-12-22). An album opened in Search is named in the same words
+     on that room's place line (search-room.md clause 16; 2026-12-17), by
+     what the hit or the listing said: nothing is asked for its credit, and
+     it has no word (clause 153).
 157. **`c` in the browse rooms acts on the held item, else on the
      page's subject, else on nothing; the hovered row never counts**
      (Discover's own `c`, held else hovered, stands): an album page's
@@ -2309,10 +2373,23 @@ screen names a choice, a place, a state or an action needed right there**
      no server work. Each row's mark is worked out when its jobs change
      (its lookup lands, the poll folds a job in), never as it is drawn. A
      row whose live copy ended goes stale and is asked again once the
-     page lists it again; the opener's row once its window closes; a
-     lookup an error dropped (any failed request clears every wait), its
-     rows first on the next frame. An album page waits for its credit
-     before it asks, so its rows carry it and its own ask goes first. A
+     page lists it again, and so does one that shows a finished copy when
+     Clear finished has been answered, or when the list no longer has that
+     copy *(2026-12-22)*: asked, not cleared, for the list is the newest
+     hundred and cannot say whether a copy was cleared or is only older
+     than those. One that this client's list never held, cleared in the
+     webapp, keeps its mark until Clear finished is answered here or the
+     page is opened anew. The opener's row is asked again too once its
+     window closes, and a lookup that a 401 dropped as it ended the session,
+     its rows first once signed in again; no other request's failure drops
+     one *(2026-12-22)*. Where your own server refuses its sign-in
+     while a connected one is browsed over its own tunnel (multi-server.md
+     clause 27), that is the lookup's answer: its rows stand as they were,
+     with no mark where none had come, and that lookup is not made again
+     until the page is opened anew
+     *(2026-12-22: every frame looked them up again, as fast as the
+     refusals came)*. An album page waits for its credit before it asks,
+     so its rows carry it and its own ask goes first. A
      frame whose room asks no page drops the holder — another room,
      another screen — and with it the poll its marks kept. A connected
      server's page holds the poll's room beat (clause 112) only while one
@@ -2331,7 +2408,13 @@ screen names a choice, a place, a state or an action needed right there**
      artist's wall) the tile's word (`tile_mark`); a Files folder row its
      folder copy alone ("↓" ACCENT copying, "◷" waiting, "✓" kept or
      yours, "!" failed, stopped or refused, "×" cancelled). Never another
-     server's album, artist or folder copy.
+     server's album, artist or folder copy. *In the desktop window* the
+     rows' marks stand in the lead of egui's, in Files, Recent, a genre, an
+     album page and Search: the playing triangle wins there too, a folder's
+     mark takes the place of its outline, and the tooltip is the words
+     alone. A card says its state in the year's place without the glyphs,
+     led as on line one, and keeps its ink under the pointer and the hand
+     (library-shell.md clauses 15 and 37; 2026-12-22).
 
 **The window, entered from browsing**
 
@@ -2396,12 +2479,12 @@ screen names a choice, a place, a state or an action needed right there**
      "Files go to {library} › {folders}" ("Files go to —" while the field
      is invalid); the note — the picker's `will_create` for the first
      folder not there yet, or one GOLD line in the picker's words, a
-     brace's "“{folder}” has a brace" (`into_braces`); the libraries
+     brace's "! “{folder}” has a brace" (`into_braces`); the libraries
      where 2+ take files; the field (pre-filled with the folder's name
      made safe; empty is the library's top); at most three list rows at
      inner col 3 — "Up to {name}" below the top, then the listed folder's
      folders — or one note ("Looking up…", "No folders in here",
-     "Couldn't list this folder: …"). The note's row comes and goes with
+     "! Couldn't list this folder: …"). The note's row comes and goes with
      the field and the library, as the spec's frames draw it. The listed
      folder is the field's
      where your server has it, else its nearest existing parent, asked of
@@ -2724,7 +2807,7 @@ order, supersession, titles and servers, Clear finished, the indicator's
 two halves and its gate; Retry from the list, a refused restart as a
 note, an unpaired failure asking the room again; Open elsewhere asked on
 open with the row unchanged, without a links plug-in nothing; a server
-switch and an error clearing it all. The drawing's render tests,
+switch and a refused sign-in clearing it all. The drawing's render tests,
 locales and e2e leg come with the drawing.
 
 Render tests at TestBackend 100×30 and 100×24, footer on and off,
@@ -4440,7 +4523,9 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
      a batch, one batch out at a time, the answers kept for the page,
      only a row whose live copy ended asked again, the rows copied out of
      the App only when the rows on screen change, Search not asked while
-     its query is typed (clauses 161–162). None was left unmarked.
+     its query is typed (clauses 161–162) *(2026-12-17: asked by the words
+     its hits answer, whatever is being typed; that day's entry)*. None was
+     left unmarked.
   3. **Q5 — choices append, Discover too**: Every album by joins a song
      window only once the server's albums of the artist name one of
      theirs, never for Various Artists, and it counts theirs — in the
@@ -4509,7 +4594,8 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
 
   **After the review (2026-10-28)**, the build's findings fixed:
   - the header line planned with the spot's cells for the visit — the
-    word's hiding (a held row, a modal, the dropdown) moves nothing — and
+    word's hiding (a held row, a modal, the dropdown) moves nothing
+    *(2026-12-22: a modal and the dropdown no longer hide it)* — and
     the word not drawn while the queue panel or the filter has the keys;
     the spot latched for the visit (§3.2), a press after its gate closed
     opening the window on its plain line; a credit the give-way drops
@@ -4674,3 +4760,126 @@ name one of Attic Band's and its primary counts them ("[ Add 1 album ]").
   it read by their number and title, an artist only where he is another
   (library-rooms.md clause 2), and the desktop window draws your own
   server's album page with egui.
+- **2026-12-17 — Search's marks go by the words searched** (clauses 155,
+  156, 161 and 162; search-room.md clause 28). A connected server's hits
+  were marked by the text in the box, so while the next search was typed
+  over them nothing was asked, every mark went, and all were looked up again
+  when the typing ended. They are asked for by the words the hits answer,
+  the box open or not, and stand. Search's line under its chips names an
+  album opened there in its page's words, by what the hit or the listing
+  said, and gives way in clause 155's order.
+- **2026-12-22 — The word stays under a dialog, and egui draws it in a
+  connected server's Files** (clauses 111, 113, 143, 153–155, 161 and 162;
+  library-shell.md clauses 13 and 15, and its log of the same day).
+  - **Under a dialog or a popup the word stands where it stood**, at rest
+    and with no press, and so does the copy's state in its place: the
+    owner's answer of 2026-12-21, on the album page, the artist's wall and
+    a folder, in either face. Both went blank there, while Add from
+    YouTube's word has stood since 2026-12-08 (add-from-youtube.md clause
+    30). The word still hides where `c` would not keep the page: with a
+    row held, or the keys elsewhere.
+  - **The server menu's side stands whole beside a wide letter**, in cells.
+    The menu hangs over the word, and where its left side fell on the
+    second half of a letter of "コピーを保存" or "保留副本" the letter stood
+    and the side had a hole. The letter is blanked, as beside Keep a copy's
+    window. The queue's title did the same to it before the word stayed.
+  - **In the desktop window the word, the state and the rows' marks of a
+    connected server's Files are egui's.** Their rules are the ones above.
+    Their looks, their room in points and where the two faces part are
+    library-shell.md's, and the marks' shapes docs/ui-kit.md's. Every other
+    page and room with a word or a mark is the cells' there still *(all but
+    this room are egui's since the last entry of this day on them)*.
+  - **A cleared copy leaves the page** (clauses 111 and 161). What had said
+    "! stopped", "! failed" or "✓ kept" of a copy went on saying it once the
+    copy was cleared, here or in the webapp, until the page was opened anew.
+    Cleared in the webapp while no copy ran, it said so on every page that
+    shows it until Copies was next opened: this client put what it
+    remembered of the copy over each answer. The rows are asked again now
+    once Clear finished is answered or the list no longer has the copy, and
+    what your server answers of them stands, in this room too. The list is
+    asked only while a copy on screen moves and as Copies opens (clause
+    112), so a page left open with nothing moving goes on saying it until
+    then; and of a copy that this client's list never held, one made and
+    cleared in the webapp, until it is opened anew or Clear finished is
+    pressed here. A list or a lookup asked before the clear, or before a
+    Retry, does not undo it.
+  - **Your own server out of reach is said** (clauses 107 and 130). With a
+    connected server browsed over its own tunnel, yours can be away for a
+    while: a Quick Connect one whose tunnel is dialled anew. Keep a copy's
+    button, Retry, Cancel, Clear finished and the picker's Save did nothing
+    then and said nothing; they say "your server didn't answer" in their own
+    places, and the next press tries again. In Copies such words go with the
+    next press the pointer makes too (clause 117): they stood on over a list
+    that it had cleared. A Cancel pressed in Keep a copy's own window says it
+    on the status line (clause 118), where one that was sent and not answered
+    is said now as well. And the connected server was asked what you have, so
+    no album was ever missing: that stays unknown.
+  - **Your own server's refusal is an answer** (clauses 143 and 161). While
+    a connected server is browsed over its own tunnel, your own can refuse
+    the sign-in saved for it, and that ends no session (multi-server.md
+    clause 27). A page's marks and an open picker's folders were asked for
+    again by every frame, as fast as the refusals came, for as long as they
+    stood. Rows that wore no mark yet go without one now, the picker says
+    why, and neither is asked for again until the page or the picker is
+    opened anew. What was pressed, and refused with it, said nothing: a
+    start's window went back to its choice, and a Cancel, Clear finished and
+    a Save were as if never pressed. "Session expired" is said now: of a
+    start in its window, of a Save in the picker, of what was pressed in
+    Copies there, and of a Cancel in the window on the status line (clause
+    118). The refusal does not say what it answers, so a start that was
+    taken may be called refused for a moment: its own answer puts that
+    right.
+  - **A queued song's window stays** (clause 159). Opened for a server that
+    is not browsed, it went away by itself as another of your own servers
+    answered the ping that asks for its gate: the one behind the connected
+    server browsed, or behind another queued song. It stood there again when
+    the song's server was next picked, and until then nothing said what had
+    come of a start or a Cancel pressed in it, nor of a Save in the picker
+    over it once both were closed (clause 144). The status line does now, as
+    it comes.
+
+  **Left as they are**, of what your own server refuses:
+  - an error does not say what failed, so any other request's ends the wait
+    for a start or a Save that is still out: where that is then refused,
+    nothing says so *(mended the same day: library-shell.md clause 44)*;
+  - a Save, a Clear finished or a Retry that was taken, and called refused
+    for another request's 401, is called so until the next press.
+- **2026-12-22, later — A connected server's other rooms drawn by egui in
+  the desktop window** (clauses 113, 114, 153–156 and 162; library-shell.md
+  clauses 30, 33, 37, 38, 40 and 41, and its entry of the day on them). The
+  word and the state on an artist's wall and an album page, the marks of
+  the songs of Recent, of a genre, of an album and of Search, and the
+  states on the cards were the cells' there. Their rules are the ones
+  above, and both faces ask your own server about the same copies in the
+  same order.
+  - **The line is planned with the wider of the word and the state** where
+    egui draws it, in Files too (clause 155). As a copy started, what had
+    given way for the word came back under a shorter state, and the name or
+    the path stood elsewhere, with no press. In cells it still does.
+  - **As before, in either face**: a card says a cancelled copy, and on a
+    page's line it leaves the word.
+- **2026-12-22 — "Open on" waits for its own server** (clause 103). Where
+  that did not answer, the album waited for whoever came up next: another
+  connected server, picked with the Albums room up, opened it under its own
+  name, and the server itself opened it at a later visit, after another room
+  had been chosen meanwhile. It opens on that server alone, and goes with the
+  room.
+- **2026-12-22 — An album's credit outlasts a renewal** (clause 156;
+  multi-server.md clause 27 and its log of the same day). A connected
+  server browsed over its own tunnel answers 401 once its guest ticket has
+  run out, and to the ask for an album's credit that was "no rows": no
+  credit on the header line for that visit, and so no "keep a copy" there,
+  though the album's tracks came a moment later. It is asked once more as
+  access is renewed, its 8 s counted anew. Where no renewal comes the page
+  goes without, and its marks are asked at once. Your own server's refusal
+  of it stays unsaid: the next read says it. And an album left and opened
+  again while its credit was still asked waits for its tracks first; it went
+  on loading until it was left.
+- **2026-12-22 — The rest of the gold leads with "! "** (clauses 82, 83, 117,
+  118 and those of Keep a copy). Discover's own two lines, the layout's
+  faults and a refused save, a path too long, the folder lists' failures,
+  Copies' failed asks and its note had none; a job's state and a mark had
+  it. A cut line's tooltip says the words without it. A fault went with it:
+  in Japanese, which has no blanks to break at, the sentence that Discover is
+  switched off lost its end beside the open queue. A refusal written without
+  blanks is broken in Keep a copy's windows too.

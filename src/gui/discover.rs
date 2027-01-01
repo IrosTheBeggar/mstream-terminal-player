@@ -165,8 +165,9 @@ pub(crate) struct DiscoverUi {
     /// 140): its keyboard stop, its row's place, the opener's answers.
     pub links: LinksUi,
     /// The album "Open on {server}" opens once that server's session
-    /// answers (clause 103).
-    pub open_on: Option<crate::tui::worker::LibraryNode>,
+    /// answers (clause 103), beside the server's identity. It goes with the
+    /// Albums room.
+    pub open_on: Option<(String, crate::tui::worker::LibraryNode)>,
 }
 
 /// What the pointer rests on, for `c` (clause 102).
@@ -192,13 +193,13 @@ pub(crate) struct TileList {
 }
 
 /// One verb of the tile's list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TileVerb {
     Play,
     Queue,
     Keep,
-    /// The album as that server holds it: its saved entry, by index.
-    OpenOn(usize),
+    /// The album as that server holds it: its saved entry, by identity.
+    OpenOn(String),
 }
 
 /// The album strip's own state (clauses 46–47).
@@ -1373,11 +1374,14 @@ fn sounds_like(app: &App, hash: Option<&str>) -> Option<String> {
 fn cells(app: &App, line: Line) -> Option<Cells> {
     let taste = &app.taste;
     // The playing track by its path AND its source (clause 55): a connected
-    // server's "Music/x.mp3" is not the library's song of that path. The
-    // queue's current row says which peer, if any, it streams from.
-    let playing_peer = app.queue.current.and_then(|i| app.queue.items.get(i)).map(|q| q.origin.peer);
+    // server's "Music/x.mp3" is not the library's song of that path, nor is
+    // another server's own. The queue's current row says which server, and
+    // which peer of it if any, it streams from.
+    let from = app.queue.current.and_then(|i| app.queue.items.get(i)).map(|q| &q.origin);
+    let server = app.origin().server;
     let playing = |path: &str, peer: Option<i64>| {
-        app.now_playing.as_ref().is_some_and(|t| t.filepath == path) && playing_peer.is_none_or(|p| p == peer)
+        app.now_playing.as_ref().is_some_and(|t| t.filepath == path)
+            && from.is_none_or(|from| from.peer == peer && crate::config::same_server(&from.server, &server))
     };
     let time = |seconds: Option<f64>| seconds.filter(|s| *s > 0.0).map(super::bar::fmt_time);
     let or_dash = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).unwrap_or(dash()).to_string();
@@ -1576,7 +1580,10 @@ fn draw_table(frame: &mut Frame, gui: &mut Gui, content: Rect, table_y: u16, str
     let mut list = list;
     match pane_now {
         Pane::Off => {
-            sentence_lines(frame, list, &t!("gui.discover.turned_off"), Style::default().fg(th().gold));
+            let rows = crate::kit::warned_rows(&t!("gui.discover.turned_off"), list.width as usize);
+            for (y, row) in (list.y..list.bottom()).zip(rows) {
+                put(frame, list.x, y, &row, Style::default().fg(th().gold));
+            }
             return;
         }
         Pane::ScanPending => {
@@ -1647,13 +1654,13 @@ pub(crate) fn again_button(frame: &mut Frame, ui: &mut Surface<Act>, (x, y): (u1
     ui.click(rect, act);
 }
 
-/// "couldn't reach this source" in the warning colour, with Try again at
-/// its right (clause 83) — the server's words only under the pointer: the
-/// page shows no status codes.
+/// "couldn't reach this source" in the warning colour behind its "! ", with
+/// Try again at its right (clause 83) — the server's words only under the
+/// pointer: the page shows no status codes.
 fn failure_line(frame: &mut Frame, gui: &mut Gui, at: Rect, err: &str) {
     let retry = t!("gui.discover.retry").to_string();
     let retry_w = width(&retry) as u16;
-    let words = t!("gui.discover.failed").to_string();
+    let words = crate::kit::warned(&t!("gui.discover.failed"));
     let room = at.width.saturating_sub(retry_w + 2) as usize;
     let shown = super::bar::clip(&words, room).into_owned();
     put(frame, at.x, at.y, &shown, Style::default().fg(th().gold));
@@ -1871,7 +1878,7 @@ fn indicator_runs(ind: JobsIndicator, squeezed: bool) -> Vec<(String, Style)> {
         if !runs.is_empty() {
             runs.push((" · ".to_string(), dim()));
         }
-        let word = if squeezed { "!".to_string() } else { format!("! {}", t!("gui.discover.copies.failed")) };
+        let word = if squeezed { "!".to_string() } else { crate::kit::warned(&t!("gui.discover.copies.failed")) };
         runs.push((word, gold));
     }
     runs
@@ -1943,25 +1950,26 @@ fn tile_verbs(gui: &Gui, album: usize) -> Vec<TileVerb> {
         verbs.push(TileVerb::Keep);
     }
     if let Some(peer) = gui.app.taste.peer_albums().get(album).map(|a| a.peer)
-        && let Some(index) = saved_peer(gui, peer)
+        && let Some(id) = saved_peer(gui, peer)
     {
-        verbs.push(TileVerb::OpenOn(index));
+        verbs.push(TileVerb::OpenOn(id));
     }
     verbs
 }
 
-/// The saved entry of a connected server of this session, where it is
+/// The identity of a connected server of this session, where it is saved and
 /// offered (not parked, not missing).
-fn saved_peer(gui: &Gui, peer: i64) -> Option<usize> {
-    gui.config.servers.iter().position(|entry| {
+fn saved_peer(gui: &Gui, peer: i64) -> Option<String> {
+    let entry = gui.config.servers.iter().find(|entry| {
         entry.peer.as_ref().is_some_and(|p| {
             p.id == peer && crate::config::same_server(&p.parent, &gui.app.session.server_id)
         }) && crate::config::selectable(entry)
-    })
+    });
+    entry.map(|entry| entry.url.clone())
 }
 
 /// A tile verb's words, and the key named after them DIM.
-fn tile_verb_words(gui: &Gui, verb: TileVerb, album: usize) -> (String, Option<&'static str>) {
+fn tile_verb_words(gui: &Gui, verb: &TileVerb, album: usize) -> (String, Option<&'static str>) {
     match verb {
         TileVerb::Play => (t!("gui.discover.tile_play").to_string(), None),
         TileVerb::Queue => (t!("gui.discover.tile_queue").to_string(), Some("a")),
@@ -1978,7 +1986,7 @@ fn tile_verb_words(gui: &Gui, verb: TileVerb, album: usize) -> (String, Option<&
 /// in — a right click on the tile, and `m` (the key's tail goes with the
 /// key hints, the kit's `tip_keyed` law).
 fn tile_more_tip(gui: &Gui, album: usize) -> String {
-    let verbs: Vec<String> = tile_verbs(gui, album).into_iter().map(|verb| tile_verb_words(gui, verb, album).0).collect();
+    let verbs: Vec<String> = tile_verbs(gui, album).iter().map(|verb| tile_verb_words(gui, verb, album).0).collect();
     t!("gui.discover.tile_more_tip", verbs = verbs.join(" · ")).to_string()
 }
 
@@ -1998,7 +2006,7 @@ fn draw_tile_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         return;
     };
     let verbs = tile_verbs(gui, album);
-    let words: Vec<(String, Option<&'static str>)> = verbs.iter().map(|v| tile_verb_words(gui, *v, album)).collect();
+    let words: Vec<(String, Option<&'static str>)> = verbs.iter().map(|v| tile_verb_words(gui, v, album)).collect();
     let widest = words.iter().map(|(w, key)| width(w) + key.map_or(0, |_| 3)).max().unwrap_or(0) as u16;
     let room = gui.discover.content;
     let w = (widest + 4).max(24).min(room.width + 1);
@@ -2032,7 +2040,7 @@ fn draw_tile_list(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                 put(frame, kx, row.y, key, if on { sel() } else { dim() });
             }
         }
-        gui.ui.click(row, Act::Disc(DiscAct::TileVerb(*verb)));
+        gui.ui.click(row, Act::Disc(DiscAct::TileVerb(verb.clone())));
     }
 }
 
@@ -2213,9 +2221,9 @@ fn tile_verb(gui: &mut Gui, verb: TileVerb) {
         TileVerb::Play => tile_act(gui, tile, RowVerb::Open),
         TileVerb::Queue => tile_act(gui, tile, RowVerb::Queue),
         TileVerb::Keep => super::keep::open(gui, KeepTarget::Tile(album)),
-        TileVerb::OpenOn(index) => {
+        TileVerb::OpenOn(id) => {
             let Some(album) = gui.app.taste.peer_albums().get(album).map(|a| (a.album.clone(), a.album_artist.clone())) else { return };
-            open_on(gui, index, album);
+            open_on(gui, &id, album);
         }
     }
 }
@@ -2223,13 +2231,14 @@ fn tile_verb(gui: &mut Gui, verb: TileVerb) {
 /// "Open on {server}" (clause 103): the album as that server holds it —
 /// the session moves to the saved connected server, the Albums room opens,
 /// and the album opens there once that server answers.
-fn open_on(gui: &mut Gui, index: usize, (album, credit): (String, Option<String>)) {
+fn open_on(gui: &mut Gui, id: &str, (album, credit): (String, Option<String>)) {
+    let Some(index) = super::servers::place_of(gui, id) else { return };
     // The tile's credit, where it knew one: the album page's opener
     // (keep-a-copy spec §4.1.3, step 1).
     let album_artist = credit.map(crate::api::types::AlbumCredit::Known).unwrap_or_default();
     let compilation = crate::api::types::various_artists(album_artist.known());
-    gui.discover.open_on =
-        Some(crate::tui::worker::LibraryNode::Album { name: album, artist: None, album_artist, year: None, compilation });
+    let node = crate::tui::worker::LibraryNode::Album { name: album, artist: None, album_artist, year: None, compilation };
+    gui.discover.open_on = gui.config.servers.get(index).map(|saved| (saved.url.clone(), node));
     super::servers::switch_to(gui, index);
     if gui.app.connected {
         // The switch went nowhere (already there): nothing waits.
@@ -2289,7 +2298,7 @@ fn tile_list_key(gui: &mut Gui, key: KeyEvent, list: TileList) {
         KeyCode::Down => set(gui, list.cursor.map_or(0, |c| (c + 1).min(last))),
         KeyCode::Up => set(gui, list.cursor.map_or(last, |c| c.saturating_sub(1))),
         KeyCode::Enter => {
-            if let Some(verb) = list.cursor.and_then(|c| verbs.get(c).copied()) {
+            if let Some(verb) = list.cursor.and_then(|c| verbs.get(c).cloned()) {
                 tile_verb(gui, verb);
             }
         }
@@ -2745,10 +2754,10 @@ mod tests {
     use super::super::{Act, DISCOVER_NAV, FILES_NAV, Gui, List, RowVerb, Screen, render};
     use super::taste_bar::BarAct;
     use super::{DiscAct, Line, Wants, age_words, columns, layout, lines};
-    use crate::api::types::{Capabilities, TasteResponse};
+    use crate::api::types::{Capabilities, TasteResponse, Track};
     use crate::config::Config;
     use crate::kit::theme::th;
-    use crate::tui::app::{App, Effect, TasteLatch, TasteTab};
+    use crate::tui::app::{App, Effect, Origin, Queued, TasteLatch, TasteTab};
     use crate::tui::worker::{ApiCmd, Event, TasteFailure, TastePart};
 
     const HOST: &str = "http://host:3000";
@@ -3544,7 +3553,7 @@ mod tests {
         assert_eq!(gui.app.taste.latch, TasteLatch::Probing);
         gui.app.apply_event(Event::DiscoveryProbe { available: false, taste: false });
         let all = draw(&mut gui).join("\n");
-        assert!(all.contains("Sonic discovery has been switched off on this server.") && !all.contains("• switched off"), "{all}");
+        assert!(all.contains("! Sonic discovery has been switched off on this server.") && !all.contains("• switched off"), "{all}");
         assert!(!all.contains("Try again") && !all.contains("Check again"), "no retry:\n{all}");
         // A transport failure: the half that failed says so, with Try again.
         let mut gui = session_gui();
@@ -3552,7 +3561,7 @@ mod tests {
         fail(&mut gui, TastePart::Main, TasteFailure::Failed("server error 502: bad gateway".into()));
         let rows = draw(&mut gui);
         let all = rows.join("\n");
-        assert!(all.contains("couldn't reach this source") && all.contains("Try again"), "{all}");
+        assert!(all.contains("! couldn't reach this source  Try again"), "{all}");
         assert!(!all.contains("502") && !all.contains("bad gateway"), "no status code on the page:\n{all}");
         assert!(!all.contains("no answer"), "the failure line alone, no state line:\n{all}");
         assert_no_counts(&rows);
@@ -3561,6 +3570,54 @@ mod tests {
         let act = gui.ui.hit(retry).expect("Try again is a click target");
         gui.act(act);
         assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Taste { .. }))), "Try again asks again");
+    }
+
+    /// The table's two warnings in every language, in the narrowest room (100
+    /// columns, the queue open): each has one "! ", before its first row. The
+    /// one for a room switched off says its sentence to the end, though
+    /// Japanese has no blanks to break it at: wrapped by words it was one row,
+    /// cut. A failure gives up the mark's cells and not the button's: led
+    /// after it was cut, it would push Try again two cells past the table.
+    #[test]
+    fn the_tables_warnings_lead_once_and_lose_neither_words_nor_button_in_every_language() {
+        let codes = ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let narrow = |failure: TasteFailure| {
+            let mut gui = session_gui();
+            key(&mut gui, KeyCode::Char('G'));
+            fail(&mut gui, TastePart::Main, failure);
+            gui.queue_open = true;
+            gui
+        };
+        // The gold rows that open at the room's left edge, 47 cells of it.
+        let gold = |buffer: &ratatui::buffer::Buffer| -> Vec<(u16, String)> {
+            let lit = |x: u16, y: u16| buffer[(x, y)].fg == th().gold;
+            let said = |y: u16| -> String { (17..64).filter(|x| lit(*x, y)).map(|x| buffer[(x, y)].symbol()).collect() };
+            (3..25).filter(|y| lit(17, *y)).map(|y| (y, said(y))).collect()
+        };
+        let packed = |text: &str| text.split_whitespace().collect::<String>();
+
+        let mut gui = narrow(TasteFailure::Forbidden);
+        gui.app.apply_event(Event::DiscoveryProbe { available: false, taste: false });
+        let rows = gold(&draw_buffer(&mut gui));
+        let whole = crate::kit::warned(&rust_i18n::t!("gui.discover.turned_off"));
+        assert_eq!(packed(&rows.iter().map(|(_, row)| row.as_str()).collect::<String>()), packed(&whole), "{code}");
+        assert!(rows.iter().enumerate().all(|(i, (_, row))| row.starts_with(if i == 0 { "! " } else { "  " })), "{code}: {rows:?}");
+
+        let mut gui = narrow(TasteFailure::Failed("server error 502".into()));
+        let buffer = draw_buffer(&mut gui);
+        let rows = gold(&buffer);
+        let [(y, said)] = &rows[..] else { panic!("{code}: one row: {rows:?}") };
+        assert!(said.starts_with("! ") && !said.starts_with("! !"), "{code}: {said}");
+        let retry = rust_i18n::t!("gui.discover.retry").to_string();
+        let first = 17 + crate::kit::width(said) as u16 + 2;
+        let end = first + crate::kit::width(&retry) as u16;
+        assert!(end <= 17 + 45, "{code}: Try again ends inside the table: {end}");
+        let drawn: String = (first..end).map(|x| buffer[(x, *y)].symbol()).collect();
+        assert_eq!(packed(&drawn), packed(&retry), "{code}");
+        for x in [first, end - 1] {
+            assert_eq!(gui.ui.hit(Position { x, y: *y }), Some(Act::Disc(DiscAct::Again)), "{code}: pressed where it is drawn");
+        }
     }
 
     #[test]
@@ -5463,6 +5520,40 @@ mod tests {
         assert_eq!(library[..2], [Line::Album(0), Line::Song(0)]);
         let servers = lines(&app, TasteTab::Servers);
         assert_eq!(servers, vec![Line::Peer { group: 0, row: 0 }, Line::Peer { group: 0, row: 1 }], "no unreachable, no mismatched");
+    }
+
+    /// The song that plays marks a row of the server it plays from: the
+    /// library's own, or a connected server's. The same path on another
+    /// server is another recording, and marks neither. With no row in the
+    /// queue to say where it plays from, the path alone tells. Guards the
+    /// triangle on a song of the browsed server while another saved server's
+    /// plays, which the peer alone did not tell apart.
+    #[test]
+    fn a_row_is_marked_by_a_song_of_its_own_server_alone() {
+        let mut gui = answered_gui();
+        let mine = gui.app.taste.library.data.as_ref().expect("the library's part").tracks[0].filepath.clone();
+        let sams = gui.app.taste.peer_row(0, 0).and_then(|(_, lead)| lead.filepath.clone()).expect("a file");
+        let from = |server: &str, peer: Option<i64>| Some(Origin { server: server.into(), peer });
+        let office = "http://office:3000";
+        for (line, path, origin, marked) in [
+            (Line::Song(0), &mine, None, true),
+            (Line::Song(0), &mine, from(HOST, None), true),
+            (Line::Song(0), &mine, from(HOST, Some(7)), false),
+            (Line::Song(0), &mine, from(office, None), false),
+            (Line::Peer { group: 0, row: 0 }, &sams, from(HOST, Some(7)), true),
+            (Line::Peer { group: 0, row: 0 }, &sams, from(HOST, None), false),
+            (Line::Peer { group: 0, row: 0 }, &sams, from(office, Some(7)), false),
+        ] {
+            let what = format!("{line:?} while {path} plays from {origin:?}");
+            let track = Track { filepath: path.clone(), metadata: Default::default() };
+            gui.app.queue.clear();
+            if let Some(origin) = origin {
+                gui.app.queue.push(Queued { origin, dj: None, track: track.clone() });
+                gui.app.queue.current = Some(0);
+            }
+            gui.app.now_playing = Some(track);
+            assert_eq!(super::cells(&gui.app, line).expect("the row").playing, marked, "{what}");
+        }
     }
 
     /// The cell a glyph stands in, by the buffer (a wide glyph's second

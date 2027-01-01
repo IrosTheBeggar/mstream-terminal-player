@@ -2,9 +2,8 @@
 //! discovery-page.md; mStream's docs/discovery-page-plan.md §3.1–§3.3).
 //!
 //! The room keeps **its own row model** here, the sonic room's precedent:
-//! nothing in this file reads or writes the TUI's Discover tab (`App.discover`,
-//! its drill and seed), the Now Playing panel's neighbours (`App.now_discover`)
-//! or `Capture::Discover` — clause 67. The GUI draws from [`TasteState`] and
+//! nothing in this file reads or writes the Now Playing panel's neighbours
+//! (`App.now_discover`) — clause 67. The GUI draws from [`TasteState`] and
 //! calls the `taste_*` methods; every queue row they build is stamped here,
 //! the session's origin on a Library song and the peer's on a connected
 //! server's row.
@@ -1192,27 +1191,29 @@ impl App {
         self.clear_keep_waits();
     }
 
-    /// An error cleared every wait (`clear_pending`): a probe or a part
-    /// nothing will answer must not leave "asking…" standing (clauses 17
-    /// and 82) — nor keep [`App::taste_open`] from asking after a re-login
-    /// to the same server, which resets nothing. Each part still out ends
-    /// as a failure, so its pane offers Retry (clause 83); a reply that
-    /// lands after all still fills it, by its seq.
-    pub(super) fn clear_taste_waits(&mut self) {
+    /// `part`'s wait is put out (`end_wait`), for a 401 to the token it was
+    /// asked with or a server that did not come, never for another ask's
+    /// failure: a part nothing will answer must not leave "asking…" standing
+    /// (clause 17) — nor keep [`App::taste_open`] from asking after a
+    /// re-login to the same server, which resets nothing. It ends as a
+    /// failure, so its pane offers Retry (clause 83); a reply that lands
+    /// after all still fills it, by its seq. The peers half ends with the
+    /// Main while it waits for that one's answer, and is not asked yet.
+    pub(super) fn end_taste_wait(&mut self, part: TastePart) {
         let t = &mut self.taste;
-        if t.latch == TasteLatch::Probing {
-            t.latch = TasteLatch::Clear;
-        }
         let reason = || t!("gui.discover.state_failed").to_string();
-        if t.library.pending {
-            t.library.pending = false;
-            t.library.failed = Some(reason());
+        if part == TastePart::Main {
+            t.main_pending = false;
+            if t.library.pending {
+                t.library.pending = false;
+                t.library.failed = Some(reason());
+            }
         }
-        if t.peers.pending {
+        let ends_with = if t.peers_after == 0 { TastePart::Peers } else { TastePart::Main };
+        if t.peers.pending && part == ends_with {
             t.peers.pending = false;
             t.peers.failed = Some(reason());
         }
-        t.main_pending = false;
     }
 }
 

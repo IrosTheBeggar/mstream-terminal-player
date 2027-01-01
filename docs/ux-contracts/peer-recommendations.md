@@ -212,9 +212,10 @@ stay. The lead sheet, the window list and the seeds modal are not
 a cover: the poll runs under them.
 
 1.1.8 **Server switch:** a fresh visit on the new server when the gate
-holds there, else Files. A live clip ends, and main is restored
-(D10; S30). **Quit:** the clip dies with the engine's shutdown;
-nothing else is owed.
+holds there, else Files; with another screen up, as the Library comes
+back, before the room is drawn *(2026-12-22)*. A live clip ends, and
+main is restored (D10; S30). **Quit:** the clip dies with the engine's
+shutdown; nothing else is owed.
 
 1.1.9 **The seed pick** (the seeds modal's "Pin a song…") arms the
 capture from this room. While Files is up for it the room is
@@ -1160,9 +1161,9 @@ glyphs live in code, beside the words (docs/ui-kit.md, Glyphs).
 | Record (plan · web · phone) | Here |
 |---|---|
 | Web: the sidenav row under Discover; phone: the LISTEN card after Discover | `NavId::PeerRecs`, `NAV[16]`, TOOLS row 18 under Discover; `R`; `peer_recs::gate` in `nav::shown`; the fourth rise in `nav::lines` (§1.1.4) |
-| T1/T3 of the plan: `TastePart::Network` on Discover's `TasteRequest` | Its own body type, `NetworkTasteRequest` (`src/api/types/peer_recs.rs`), sent through the room's door: Discover's types, golden bodies and matches stay untouched, and a room failure never becomes `Event::Error` (which would clear Discover's waits) |
+| T1/T3 of the plan: `TastePart::Network` on Discover's `TasteRequest` | Its own body type, `NetworkTasteRequest` (`src/api/types/peer_recs.rs`), sent through the room's door: Discover's types, golden bodies and matches stay untouched, and a room failure never becomes `Event::Failed` (whose reason goes to the bar, and which ends no wait of the room's) |
 | The web's and phone's per-call fetches | One door: `ApiCmd::PeerRecs { generation, cmd: PeerRecsCmd }` → `Event::PeerRecs { generation, event }`, with `Taste`, `Peers`, `Add`, `Gate`, `Preview`, `Lookup`, `Job`, `Start` and `Probe`, shaped once by `peer_recs()` in `src/api/peer_recs_door.rs` for the native and the browser worker |
-| The re-ping (web `m.js`, phone D8) | The door's `Probe`, answered `Probed { on }`; a failed ping is off (Discover's probe would turn it into `Event::Error`) |
+| The re-ping (web `m.js`, phone D8) | The door's `Probe`, answered `Probed { on }`; a failed ping is off (Discover's probe says it in the bar, by `Event::Failed`) |
 | The web's `PEERRECS` and `discovery-page.js` builders; the phone's `peer_recs_rules.dart` | Pure functions in `tui::app::taste::peer_recs::rules`: `r1_body`, `batch_pins`, `r2_body`, `read_answer`, `pane_of`, `strip_items`, `local_stands`, `add_outcome`, `landed`, `emptied`, `lead_key`, `copy_text`, `copy_list` |
 | The phone's `peer_recs_controller.dart`; the web's `peerRecs*` | The App room, `tui::app::taste::peer_recs` (re-exported as `tui::app::peer_recs`), a child of Discover's taste module: its own `TasteState` holds the visit's steering and the batch (`taste.head`), so the seeds modal reads it as it reads Discover's, and Discover's state is never written |
 | The web's `clip*` / `aside*`; the phone's `peer_recs_previews.dart`, `preview_answers.dart` | `tui::app::taste::peer_recs::previews`: the store, the pacing, the session, the hold, the dead-clip rule, and the facts the slot (`Slot`) and the band (`BandFacts`) draw |

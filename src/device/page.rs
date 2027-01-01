@@ -474,6 +474,12 @@ impl Page {
         }
     }
 
+    /// A test asks the GUI for something, as a card's button does.
+    #[cfg(test)]
+    pub(crate) fn want(&mut self, wants: Wants) {
+        self.wants = Some(wants);
+    }
+
     /// What the GUI is asked to do for a card, taken once.
     pub(crate) fn take_wants(&mut self) -> Option<Wants> {
         self.wants.take()
@@ -2773,6 +2779,9 @@ mod tests {
     fn details_shows_the_facts_and_the_log_and_asks_l_once_for_the_flash() {
         let _en = english();
         let (mut page, ends) = page_with(Ends::up_to_date);
+        // The log's times count from the page's opening: one still to come
+        // is no time gone, however long this thread stands still.
+        page.opened = Instant::now() + Duration::from_secs(60);
         let line = |port: &str, text: &str, kind: LogKind| Event::Log { port: Some(port.into()), text: text.into(), kind };
         ends.tell([
             line("COM3", "listening on COM3 — DTR and RTS low, no reset", LogKind::Phase),
@@ -2825,6 +2834,8 @@ mod tests {
         let _en = english();
         let own = formats("COM3", "v0.8.0", |_| {});
         let (mut page, ends) = page_with(|e| e.boards(vec![own.clone()]));
+        // As above: no time gone since the page's opening.
+        page.opened = Instant::now() + Duration::from_secs(60);
         press(&mut page, KeyCode::Char('d'));
         assert!(!window(&mut page).contains("Clock "), "no clock set, no fact");
 
@@ -2969,9 +2980,11 @@ mod tests {
         assert_eq!(page.hint(), "d details · Esc library", "no Cancel: the player's own ends it");
         press(&mut page, KeyCode::Char('f'));
         assert!(page.gate.is_none(), "never twice at once");
-        let running = at(exfat(), Format::Running { pct: 41 });
-        ends.tell([Event::Board(at(exfat(), Format::Restarting)), Event::Board(running)]);
-        page.pump();
+        // What is left counts from the restart: one still to come takes
+        // nothing off it, however long this thread stands still.
+        let soon = Instant::now() + Duration::from_secs(60);
+        page.apply_at(Event::Board(at(exfat(), Format::Restarting)), soon);
+        page.apply_at(Event::Board(at(exfat(), Format::Running { pct: 41 })), soon);
         let frame = window(&mut page);
         assert!(frame.contains("SD card       ▰▰▰▰▱▱▱▱▱▱ 41% formatting the card…"), "{frame}");
         assert!(frame.contains("about 33 s left · leaving the tab doesn't stop it: the"), "{frame}");
@@ -3201,7 +3214,7 @@ mod tests {
         let frame = window(&mut page);
         let tabs = &rows(&frame, 2, 1)[0];
         assert!(tabs.starts_with("            COM3 ✓   COM5 !"), "{tabs:?}");
-        assert!(tabs.ends_with("1 of 2 needs an update"), "C's count at the right edge: {tabs:?}");
+        assert!(tabs.ends_with("   ! 1 of 2 needs an update"), "C's count at the right edge: {tabs:?}");
         assert_eq!(tabs.chars().count(), 89, "flush with the card's right edge: {tabs:?}");
         assert!(frame.contains("M5Stack Core2                                          serial 5B1F00COM3"), "the serial on the head:\n{frame}");
         assert!(frame.contains("87 % battery · no headphones paired"), "the identity line:\n{frame}");
@@ -3326,7 +3339,7 @@ mod tests {
         assert_eq!(page.open.as_deref(), Some("COM3"), "the view stays");
         let frame = window(&mut page);
         assert!(rows(&frame, 2, 1)[0].contains("COM7 …"), "{frame}");
-        assert!(rows(&frame, 2, 1)[0].ends_with("1 of 3 needs an update"), "{frame}");
+        assert!(rows(&frame, 2, 1)[0].ends_with("! 1 of 3 needs an update"), "{frame}");
         assert_eq!(rows(&frame, 28, 1)[0].trim(), "COM7 plugged in: asking it over USB, without a restart");
         page.apply_at(Event::Gone { port: "COM7".into() }, now);
         page.apply_at(Event::Gone { port: "COM3".into() }, now);
@@ -3909,7 +3922,8 @@ mod tests {
         let frame = window(&mut page);
         assert!(frame.contains("│ Go back from v0.8.0 to v0.7.0?"), "frame 15:\n{frame}");
         assert!(frame.contains("│ Release v0.7.0 in QIO (faster), from GitHub, checked against its own"), "{frame}");
-        assert!(frame.contains("A step back in a beta: v0.7.0 may not read every setting v0.8.0 saved."), "{frame}");
+        assert!(frame.contains("│ ! A step back in a beta: v0.7.0 may not read every setting v0.8.0"), "{frame}");
+        assert!(frame.contains("│   saved."), "hung under its words:\n{frame}");
         assert!(frame.contains("◂ Keep v0.8.0      Go back  │"), "{frame}");
         press(&mut page, KeyCode::Char('y'));
         assert_eq!(ends.sent(), [wrote(Image::release("v0.7.0", Mode::Qio), false)]);
@@ -3948,7 +3962,8 @@ mod tests {
         press(&mut page, KeyCode::Enter);
         let frame = window(&mut page);
         assert!(frame.contains("│ Update from v0.8.0 to v0.9.0?"), "frame 17:\n{frame}");
-        assert!(frame.contains("Newer than this player: it was made with v0.8.0 and has not been tried"), "{frame}");
+        assert!(frame.contains("│ ! Newer than this player: it was made with v0.8.0 and has not been"), "{frame}");
+        assert!(frame.contains("│   tried with v0.9.0."), "hung under its words:\n{frame}");
         // Behind the pin and not it: the card will still offer the pin.
         let (mut page, _ends) =
             page_with(|e| e.boards(vec![with_next(fixtures::old("COM3", "v0.6.0"), Image::release("v0.7.0", Mode::Qio))]));
@@ -4029,9 +4044,9 @@ mod tests {
         press(&mut page, KeyCode::Enter);
         let frame = window(&mut page);
         assert!(frame.contains("│ Write a local build over v0.8.0?"), "frame 22:\n{frame}");
-        assert!(frame.contains("A local build, not a release: v0.8.0-5-g4e94418 in QIO (faster), from"), "{frame}");
-        let shortened = format!("…{SEP}core2. Checked only for being mStream firmware, not for working.");
-        assert!(frame.contains(&shortened), "{frame}");
+        assert!(frame.contains("│ ! A local build, not a release: v0.8.0-5-g4e94418 in QIO (faster),"), "{frame}");
+        let shortened = format!("│   from …{SEP}core2. Checked only for being mStream firmware, not for");
+        assert!(frame.contains(&shortened) && frame.contains("│   working."), "{frame}");
         assert!(frame.contains("the board's bootloader"), "a build that does not start is recoverable:\n{frame}");
         assert!(frame.contains("◂ Keep v0.8.0      Write  │"), "{frame}");
         assert_eq!(page.hint(), "y write · Enter or Esc cancel");
@@ -4229,7 +4244,7 @@ mod tests {
         let released = with_next(fixtures::old("COM9", "v0.6.0"), Image::release("v0.7.0", Mode::Qio));
         let (mut page, _ends) = page_with(|e| e.boards(vec![fixtures::old("COM3", "v0.7.0"), released]));
         let frame = window(&mut page);
-        assert!(rows(&frame, 2, 1)[0].ends_with("2 of 2 need an update"), "{frame}");
+        assert!(rows(&frame, 2, 1)[0].ends_with("! 2 of 2 need an update"), "{frame}");
         press(&mut page, KeyCode::Char('a'));
         assert!(page.gate.is_none());
     }
@@ -4753,7 +4768,10 @@ mod tests {
         // With the longest port the page names: a Mac's, 16 cells.
         let port = short("/dev/cu.usbmodem14101");
         assert_eq!(kit::width(&port), 16);
-        let mut said: Vec<String> = ends.iter().filter_map(|why| format_end(why, &port, Some("v0.14.0"))).collect();
+        // They are errors: the line leads them with a warning's mark.
+        let mut said: Vec<String> =
+            ends.iter().filter_map(|why| format_end(why, &port, Some("v0.14.0"))).map(|text| kit::warned(&text)).collect();
+        said.push(kit::warned(&t!("dev.card.worker_gone")));
         let took = took_text(Duration::from_secs(134));
         said.push(t!("dev.card.fmt_asked", port = port).to_string());
         said.push(t!("dev.card.fmt_note", port = port, t = took).to_string());
@@ -4785,7 +4803,7 @@ mod tests {
             let hint = page.hint();
             assert!(kit::width(&hint) <= HINT_W, "{code}, {name}: the hint is {} cells: {hint}", kit::width(&hint));
             if let Some(note) = &page.note {
-                let cells = kit::width(&note.text);
+                let cells = kit::width(&note.text) + if note.gold { kit::WARN_W } else { 0 };
                 assert!(cells <= BUSY_W, "{code}, {name}: the busy line is {cells} cells: {}", note.text);
             }
             assert!(!hint.contains("dev."), "{code}, {name}: a key with no words: {hint}");
@@ -4803,6 +4821,124 @@ mod tests {
                 assert!(whole, "{code}, {name} at 72×24: {label:?} whole:\n{all}");
             }
         }
+    }
+
+    /// What the page says in the gold of its own accord leads with the mark
+    /// every warning has, its other rows in under its words where it stands
+    /// by itself; a refusal the cells say in the dim has none. The gold told
+    /// it from news by its colour alone.
+    #[test]
+    fn what_the_page_warns_of_is_led_by_its_mark_in_the_value_column_in_details_and_with_no_board() {
+        use crate::device::board::NextState;
+        let _en = english();
+        let refused = |why: CountWhy| {
+            let mut board = answering_with("COM3", "v0.8.0", |s| s.free = Free::NotCounted);
+            board.count = Count::Refused { why, part_way: false };
+            board
+        };
+        let (mut page, _ends) = page_with(|e| e.boards(vec![refused(CountWhy::Playing)]));
+        let frame = window(&mut page);
+        assert!(frame.contains("│                ! Pause the music on the player first, then count."), "{frame}");
+        let (mut page, _ends) = page_with(|e| e.boards(vec![refused(CountWhy::Library)]));
+        let frame = window(&mut page);
+        assert!(frame.contains("│                The player is updating its library; count once it is"), "no warning:\n{frame}");
+        // A next write whose image could not be had.
+        let mut unhad = with_next(on_pin_qio(), Image::release("v0.7.0", Mode::Qio));
+        unhad.next.as_mut().expect("its next write").state = NextState::Failed(DeviceError::Firmware("the download stopped".into()));
+        let (mut page, _ends) = page_with(|e| e.boards(vec![unhad]));
+        let frame = window(&mut page);
+        assert!(frame.contains("│                ! the download stopped"), "{frame}");
+        // Details, where the player's own image could not be had.
+        let (mut page, _ends) = page_with(|e| {
+            e.tell([Event::Target(fixtures::pin()), Event::FirmwareFailed(DeviceError::Firmware("the download stopped".into()))]);
+            e.tell([Event::Board(answering("COM3", "v0.8.0"))]);
+            e.tell([Event::Watch { ports: vec!["COM3".into()], others: Vec::new() }]);
+        });
+        press(&mut page, KeyCode::Char('d'));
+        let frame = window(&mut page);
+        assert!(frame.contains("This player   ! the download stopped"), "{frame}");
+        // The card with no board, the port list failed: a paragraph.
+        let why = DeviceError::List("the registry key of the serial ports could not be opened: access is denied".into());
+        let (mut page, _ends) = page_with(|e| e.tell([Event::Failed(why)]));
+        let said = crate::admin::hosting::gold(&hosted_at(&mut page, 100, 30, WINDOW));
+        let [first, second] = said.as_slice() else { panic!("two rows in the gold: {said:?}") };
+        assert!(first.starts_with("! could not list the serial ports: the registry key"), "{said:?}");
+        assert!(second.starts_with("  ") && !second.starts_with("   "), "hung under its words: {said:?}");
+    }
+
+    /// The count at the right edge takes its mark's two cells from the cards'
+    /// names, and goes whole where they have no more to give: never a tab for
+    /// it, never a mark by itself.
+    #[test]
+    fn the_count_and_its_mark_take_no_tab_away_however_narrow_the_page() {
+        let _en = english();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let card = crate::device::card::worker::fixtures::ready("E:", now);
+        let (mut page, _ends, _inbox, _fold) = cards::with_cards(Ends::two, vec![card]);
+        for width in 60..=100 {
+            let area = Rect { x: 0, y: 1, width, height: 22 };
+            let frame = text_of(&hosted_at(&mut page, width, 24, area));
+            let tabs = &rows(&frame, 2, 1)[0];
+            assert!(tabs.contains("COM3 ✓") && tabs.contains("COM5 !") && tabs.contains("Car m"), "{width}: {tabs:?}");
+            let whole = tabs.ends_with("  ! 1 of 2 needs an update");
+            assert!(whole || !tabs.contains("needs"), "{width}: whole or not at all: {tabs:?}");
+            assert!(whole || width < 72, "{width}: with room for it, it stands: {tabs:?}");
+        }
+    }
+
+    /// A gate's sentence in the gold is a warning, led by its mark in every
+    /// language and whole behind it, at the GUI's floor and on the console;
+    /// its title, bold in the gold, asks, and has none. The mark takes two
+    /// cells from each of its rows, so a sentence may need one row more: the
+    /// gate's last still stands, and none is a full stop alone.
+    #[test]
+    fn a_gates_gold_sentences_are_led_by_their_mark_and_its_title_is_not_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        // A frame with its blanks and its boxes' lines left out: a sentence
+        // over several rows reads on, past the card that shows at either side
+        // of the gate, its bottom edge too.
+        let pack = |text: &str| text.replace([' ', '│', '─', '╭', '╮', '╰', '╯', '\n'], "");
+        let mut warnings = 0;
+        for (name, mut page, _ends) in every_state() {
+            let Some(gate) = page.gate.clone() else { continue };
+            let own = gate.lines.iter().chain(&gate.after).filter(|(_, tone)| *tone == Tone::Gold);
+            let mut gold: Vec<String> = own.map(|(words, _)| words.clone()).collect();
+            let last = match gate.kind {
+                Kind::Install => {
+                    gold.push(t!("dev.gate_unknown").to_string());
+                    t!("dev.gate_plugged_install")
+                }
+                Kind::Format => {
+                    let lost = gate.format.as_ref().map(|ask| ask.lost.clone()).unwrap_or_default();
+                    gold.push(t!("dev.card.gate_fmt_lost", what = lost).to_string());
+                    t!("dev.card.gate_fmt_txt")
+                }
+                Kind::Local => t!("dev.gate_plugged_local"),
+                Kind::All => t!("dev.gate_all_plugged"),
+                _ => t!("dev.gate_plugged"),
+            };
+            if gate.erase_any {
+                gold.push(t!("dev.gate_erase_any").to_string());
+            }
+            if gold.is_empty() {
+                continue;
+            }
+            let title = pack(&cells::gate_title(&gate));
+            for frame in [text_of(&hosted_at(&mut page, 100, 24, FLOOR)), alone(&mut page, 72, 24)] {
+                let said = pack(&frame);
+                for words in &gold {
+                    assert!(said.contains(&pack(&kit::warned(words))), "{code}, {name}: led and whole: {words:?}\n{frame}");
+                }
+                assert!(said.contains(&title) && !said.contains(&format!("!{title}")), "{code}, {name}: the title asks:\n{frame}");
+                assert!(said.contains(&pack(&last)), "{code}, {name}: the last sentence, {last:?}:\n{frame}");
+            }
+            let floor = text_of(&hosted_at(&mut page, 100, 24, FLOOR));
+            let lone = |row: &str| row.split('│').any(|cell| matches!(cell.trim(), "." | "。"));
+            assert!(!floor.lines().any(lone), "{code}, {name}: a full stop on a row of its own:\n{floor}");
+            warnings += gold.len();
+        }
+        assert!(warnings > 8, "{code}: {warnings} warnings in the states' gates");
     }
 
     /// Not a check: every state at the GUI's floor and on the console,

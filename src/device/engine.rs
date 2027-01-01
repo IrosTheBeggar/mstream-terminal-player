@@ -966,6 +966,42 @@ pub(crate) mod fake {
             Hold(self.hold.clone())
         }
 
+        /// The test's hand on the board on `port`, given the fake's age. A
+        /// busy machine can look away for the whole of a second, so a test
+        /// that has to see a board before it changes, or in the midst of
+        /// something, changes it itself once it has: its script says sixty.
+        #[cfg(test)]
+        fn hand_on(&self, port: &str, change: impl FnOnce(&mut FakeBoard, Duration)) {
+            let age = self.age();
+            let mut boards = lock(&self.boards);
+            change(boards.iter_mut().find(|b| b.port == port).expect("a board there"), age);
+        }
+
+        /// The board on `port` is plugged in now.
+        #[cfg(test)]
+        pub(crate) fn plug(&self, port: &str) {
+            self.hand_on(port, |b, now| (b.arrives, b.loop_at) = (now, now + b.listing));
+        }
+
+        /// The board on `port` is unplugged now.
+        #[cfg(test)]
+        pub(crate) fn unplug(&self, port: &str) {
+            self.hand_on(port, |b, now| b.leaves = Some(now));
+        }
+
+        /// The other program lets go of `port` now.
+        #[cfg(test)]
+        pub(crate) fn free(&self, port: &str) {
+            self.hand_on(port, |b, _| b.held_for = Duration::ZERO);
+        }
+
+        /// The board on `port` has its library listed now (until its next
+        /// start).
+        #[cfg(test)]
+        pub(crate) fn listed(&self, port: &str) {
+            self.hand_on(port, |b, now| b.loop_at = now);
+        }
+
         /// What was done to the boards so far, shared with the fake.
         #[cfg(test)]
         pub(crate) fn trace(&self) -> Arc<Mutex<Vec<String>>> {

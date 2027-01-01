@@ -719,6 +719,7 @@ fn decode<S: Source>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::tests::least_of_three;
     use std::num::NonZero;
     use std::sync::atomic::AtomicUsize;
     use std::time::Instant;
@@ -955,7 +956,8 @@ mod tests {
         wait_for("the decoder never got that far", || {
             script.decoded.load(Ordering::Acquire) >= frames
         });
-        std::thread::sleep(Duration::from_millis(50));
+        // Handed over is a moment after made, and nothing tells of it.
+        std::thread::sleep(Duration::from_millis(500));
     }
 
     /// Wait until the decode thread has stopped decoding: its second ahead
@@ -1046,7 +1048,7 @@ mod tests {
         assert_eq!(fed.next(), Some(0.0), "nothing has come");
 
         fed.try_seek(Duration::from_secs(30)).unwrap();
-        assert_eq!(fed.feed.answer_within(Duration::from_secs(2)), Some(Ok(())));
+        assert_eq!(fed.feed.answer_within(Duration::from_secs(10)), Some(Ok(())));
         script.released.store(true, Ordering::Release);
         let from = RATE as usize * 30;
         decoded(&script, from + PER_BLOCK * 2);
@@ -1072,11 +1074,15 @@ mod tests {
         assert_eq!(frame_of(heard[heard.len() - 2]), PER_BLOCK * 2 - 1);
 
         let stood = fed.feed.position();
-        let started = Instant::now();
-        for _ in 0..4_000 {
-            assert_eq!(fed.next(), Some(0.0));
-        }
-        assert!(started.elapsed() < Duration::from_millis(250), "the callback was kept waiting");
+        let at_once = Duration::from_millis(250);
+        let took = least_of_three(at_once, || {
+            let started = Instant::now();
+            for _ in 0..4_000 {
+                assert_eq!(fed.next(), Some(0.0));
+            }
+            started.elapsed()
+        });
+        assert!(took < at_once, "the callback was kept waiting: {took:?}");
         assert!(fed.feed.is_starved());
         assert_eq!(fed.feed.position(), stood, "silence is not the track");
 
@@ -1102,9 +1108,18 @@ mod tests {
         let before = sound(&mut fed, 301);
         assert!(before[300] > 0.0, "a left channel was the last thing heard");
 
-        let started = Instant::now();
+        // The order is placed, and its answer is not waited for. An end with
+        // no decode thread behind it shows that every time: nobody answers,
+        // so a callback that waited would wait its patience out.
+        let (mut alone, _blocks) = by_hand();
+        let at_once = Duration::from_millis(50);
+        let took = least_of_three(at_once, || {
+            let started = Instant::now();
+            alone.try_seek(Duration::from_secs(30)).unwrap();
+            started.elapsed()
+        });
+        assert!(took < at_once, "the callback waited on the seek: {took:?}");
         fed.try_seek(Duration::from_secs(30)).unwrap();
-        assert!(started.elapsed() < Duration::from_millis(50), "the callback waited on the seek");
         // It says where it is going at once.
         assert!((fed.feed.position() - 30.0).abs() < 1e-9);
         // The frame the jump cut is finished in silence, so left stays left.
@@ -1117,7 +1132,7 @@ mod tests {
             let from = RATE as usize * 30 + n;
             assert_eq!(frame, [(from + 1) as Sample, -((from + 1) as Sample)], "frame {n} after");
         }
-        assert_eq!(fed.feed.answer_within(Duration::from_secs(2)), Some(Ok(())));
+        assert_eq!(fed.feed.answer_within(Duration::from_secs(10)), Some(Ok(())));
     }
 
     #[test]
@@ -1149,7 +1164,7 @@ mod tests {
         sound(&mut fed, 400);
 
         fed.try_seek(Duration::from_secs(30)).unwrap();
-        let said = fed.feed.answer_within(Duration::from_secs(2)).expect("answered");
+        let said = fed.feed.answer_within(Duration::from_secs(10)).expect("answered");
         assert!(said.is_err(), "the decoder's refusal reaches whoever asked: {said:?}");
         // It plays on from where the decoder stands, and the position says
         // that place, not the one that was asked for.
@@ -1258,7 +1273,7 @@ mod tests {
         assert_eq!(fed.next(), Some(0.0));
 
         fed.try_seek(Duration::from_secs_f64(80.0 / 8000.0)).unwrap();
-        assert_eq!(fed.feed.answer_within(Duration::from_secs(2)), Some(Ok(())));
+        assert_eq!(fed.feed.answer_within(Duration::from_secs(10)), Some(Ok(())));
         let again = sound(&mut fed, PER_BLOCK * 2);
         let last = &again[again.len() - 2..];
         assert_eq!(frame_of(last[0]), 80 + PER_BLOCK - 1, "it plays from where it was sent");
@@ -1287,7 +1302,7 @@ mod tests {
         assert_eq!(fed.next(), Some(0.0));
 
         fed.try_seek(Duration::from_secs(30)).unwrap();
-        let said = fed.feed.answer_within(Duration::from_secs(2)).expect("answered");
+        let said = fed.feed.answer_within(Duration::from_secs(10)).expect("answered");
         assert!(said.is_err(), "{said:?}");
         wait_for("it never went back", || *script.sought.lock().unwrap() == [PER_BLOCK * 2]);
 

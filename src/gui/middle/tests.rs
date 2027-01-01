@@ -23,10 +23,10 @@ use crate::tui::app::{Capture, Effect, Entry, SonicSide, SonicView, Tab};
 use crate::tui::worker::{ApiCmd, Event, LibraryData, LibraryNode};
 
 /// Every part of the chrome egui's, the Library's frame among them, the
-/// room inside it where it has a face of its own (Files, the list rooms, and
-/// the walls and the album's page, on the session's own server), the scrim
-/// under a modal that dims the window, and the modal layer: the track sheet
-/// and its layers, and the empty queue's Recently played list.
+/// room inside it where it has a face of its own (Files, the list rooms, the
+/// walls and the album's page, and Search, whoever's server is browsed), the
+/// scrim under a modal that dims the window, and the modal layer: the track
+/// sheet and its layers, and the empty queue's Recently played list.
 pub(crate) const FRAME: Faces =
     Faces { strip: true, bar: true, quick: true, middle: true, room: true, scrim: true, layers: true };
 
@@ -286,13 +286,13 @@ fn a_cells_room_inside_the_frame_is_drawn_and_claimed_as_before() {
 /// Files on the session's own server is a part of the frame where its room
 /// has an egui face: the room's columns from the row under the strip, where
 /// its line one reaches, to the bar; from the banner's row down under a pick,
-/// and wider with the queue folded. So are the six list rooms and the Albums
-/// room there. A peer's Files, its lists and its albums, every other room, and
-/// Files with the room's face off are none: the cells draw them. Claimed for
-/// a peer, egui would blank the read-only crumb and the copy marks it cannot
-/// draw yet.
+/// and wider with the queue folded. So are the six list rooms, the Albums
+/// room and Search there, and every one of them on a peer, their faces on.
+/// Every other room, and Files with the room's face off, are none, whoever's
+/// the server: the cells draw them. Guards a room of a peer's left out of the
+/// frame that its own server's is in.
 #[test]
-fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
+fn the_rooms_with_a_face_are_a_part_of_the_frame_on_the_own_server_and_on_a_peer() {
     let _en = in_locale("en");
     let room = |gui: &mut Gui| -> Option<Rect> {
         draw(gui);
@@ -309,16 +309,18 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
 
     for (index, up) in ROOMS.iter().enumerate() {
         gui.active = index;
-        let own = [FILES_NAV, ALBUMS_NAV].contains(&index) || LISTS.contains(&index);
+        let own = [FILES_NAV, ALBUMS_NAV, SEARCH_NAV].contains(&index) || LISTS.contains(&index);
         assert_eq!(room(&mut gui), own.then_some(ROOM), "{up:?}");
         gui.app.session.peer = Some((HOST.into(), 3));
-        assert_eq!(room(&mut gui), None, "a peer's {up:?}");
+        assert_eq!(room(&mut gui), own.then_some(ROOM), "a peer's {up:?}");
         gui.app.session.peer = None;
     }
     gui.active = FILES_NAV;
     assert_eq!(room(&mut gui), Some(ROOM));
     gui.chrome.forced = Some(Faces { room: false, ..FRAME });
     assert_eq!(room(&mut gui), None, "the room's face off");
+    gui.app.session.peer = Some((HOST.into(), 3));
+    assert_eq!(room(&mut gui), None, "and a peer's with it");
 }
 
 /// The six list rooms and the Albums room on the session's own server are a
@@ -329,9 +331,10 @@ fn files_on_the_own_server_is_a_part_of_the_frame_and_a_peers_is_not() {
 /// page's. With no session a room says what every room says then, wherever
 /// its drill was left: a list room by the lists' face, the Albums room by the
 /// wall's. One left nowhere, as a server switched while another screen stood
-/// leaves it, is the frame's too. A peer's, and any with the room's face off,
-/// are the cells'. Read by the drill alone, a wall or an album left behind in
-/// another room (Search, Playlists) would be drawn over it.
+/// leaves it, is the frame's too. A peer's are the same faces', and any with
+/// the room's face off are the cells'. Search is its own face's, whatever the
+/// Library's drill stands on. Read by the drill alone, a wall or an album left
+/// behind in another room (Search, Playlists) would be drawn over it.
 #[test]
 fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_drilled() {
     let _en = in_locale("en");
@@ -346,16 +349,18 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
             egui_view::RoomView::Lists(_) => Room::Lists,
             egui_view::RoomView::Wall(_) => Room::Wall,
             egui_view::RoomView::Album(_) => Room::Album,
+            egui_view::RoomView::Search(_) => Room::Search,
         });
         assert_eq!(drawn, face, "{what}: the view is its face's");
         face
     };
     // The same drill on a peer's session, with the room's face off, with no
-    // session, and in a room that has no face.
+    // session, in a room with a face of its own, and in one that has none.
     let elsewhere = |gui: &mut Gui, what: &str, offline: Room| {
         let up = gui.active;
+        let own = face_up(gui, what);
         gui.app.session.peer = Some((HOST.into(), 3));
-        assert_eq!(face_up(gui, what), None, "{what}: a peer's");
+        assert_eq!((face_up(gui, what), own.is_some()), (own, true), "{what}: a peer's, as one's own");
         gui.app.session.peer = None;
         gui.chrome.forced = Some(Faces { room: false, ..FRAME });
         assert_eq!(face_up(gui, what), None, "{what}: with the room's face off");
@@ -363,9 +368,9 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
         gui.app.connected = false;
         assert_eq!(face_up(gui, what), Some(offline), "{what}: no session");
         gui.app.connected = true;
-        for other in [SEARCH_NAV, PLAYLISTS_NAV] {
+        for (other, face) in [(SEARCH_NAV, Some(Room::Search)), (PLAYLISTS_NAV, None)] {
             gui.active = other;
-            assert_eq!(face_up(gui, what), None, "{what}: left behind in {}", ROOMS[other].label());
+            assert_eq!(face_up(gui, what), face, "{what}: left behind in {}", ROOMS[other].label());
         }
         gui.active = up;
     };
@@ -429,6 +434,90 @@ fn the_list_rooms_and_the_albums_room_are_a_part_of_the_frame_wherever_they_are_
     }
 }
 
+/// In the running window Search is egui's, with no test asking for it
+/// ([`ChromeUi::forced`]): as soon as the window's panel stands, with a session
+/// and without one, on the session's own server and on a peer's. Guards a room
+/// every test sees in egui and nobody else does.
+///
+/// [`ChromeUi::forced`]: crate::gui::chrome::ChromeUi
+#[test]
+fn search_is_egui_in_the_window_and_so_is_a_peers() {
+    let mut gui = frame_gui(0);
+    gui.act(Act::Nav(SEARCH_NAV));
+    // As the window's own panel leaves them.
+    (gui.faces, gui.chrome.forced) = (FRAME, None);
+    assert_eq!(face_of(&gui), Some(Room::Search));
+    gui.app.connected = false;
+    assert_eq!(face_of(&gui), Some(Room::Search), "no session");
+    gui.app.connected = true;
+    gui.app.session.peer = Some((HOST.into(), 3));
+    assert_eq!(face_of(&gui), Some(Room::Search), "a peer's");
+    gui.app.connected = false;
+    assert_eq!(face_of(&gui), Some(Room::Search), "a peer's that does not answer");
+}
+
+/// In the running window each of a peer's rooms has the face it has on the
+/// session's own server, with no test asking for it ([`ChromeUi::forced`]),
+/// with a session and without one: Files, Search, every list room, a genre's
+/// songs, both walls and an album's page of either. The rooms nobody's face
+/// draws are the cells' there too, and with the room's face off so is every
+/// one. Guards a room of a peer's that every test sees in egui and nobody else
+/// does.
+///
+/// [`ChromeUi::forced`]: crate::gui::chrome::ChromeUi
+#[test]
+fn a_peers_rooms_are_egui_in_the_window_as_ones_own_are() {
+    // The face with the faces as the window's own panel leaves them, on the
+    // session's own server and on a peer's, and there with the room's off.
+    let faces_of = |gui: &mut Gui| -> [Option<Room>; 3] {
+        let (forced, faces) = (gui.chrome.forced.take(), gui.faces);
+        gui.faces = FRAME;
+        let own = face_of(gui);
+        gui.app.session.peer = Some((HOST.into(), 3));
+        let peers = face_of(gui);
+        gui.faces.room = false;
+        let off = face_of(gui);
+        gui.app.session.peer = None;
+        (gui.chrome.forced, gui.faces) = (forced, faces);
+        [own, peers, off]
+    };
+    let mut gui = frame_gui(0);
+    for (index, room) in ROOMS.iter().enumerate() {
+        gui.active = index;
+        for connected in [true, false] {
+            gui.app.connected = connected;
+            let face = match index {
+                FILES_NAV => Some(Room::Files),
+                SEARCH_NAV => Some(Room::Search),
+                ALBUMS_NAV => Some(Room::Wall),
+                _ => LISTS.contains(&index).then_some(Room::Lists),
+            };
+            assert_eq!(faces_of(&mut gui), [face, face, None], "{}, connected: {connected}", room.label());
+        }
+    }
+
+    // Down each drill of the Library rooms.
+    let album = || LibraryData::Albums(vec![Album { name: Some("Dummy".into()), artist: Some("Artist 00".into()), ..Default::default() }]);
+    let on_both = |gui: &mut Gui, face: Room| assert_eq!(faces_of(gui), [Some(face), Some(face), None]);
+    let mut gui = list_gui(GENRES_NAV, listed(GENRES_NAV));
+    gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+    land(&mut gui, songs(3));
+    on_both(&mut gui, Room::Lists);
+    for nav in [ALBUMS_NAV, ARTISTS_NAV] {
+        let mut gui = frame_gui(0);
+        gui.act(Act::Nav(nav));
+        if nav == ARTISTS_NAV {
+            land(&mut gui, listed(nav));
+            gui.act(Act::PaneRow(List::Library, 1, RowVerb::Open));
+        }
+        land(&mut gui, album());
+        on_both(&mut gui, Room::Wall);
+        gui.act(Act::AlbCell(0));
+        land(&mut gui, songs(3));
+        on_both(&mut gui, Room::Album);
+    }
+}
+
 /// Where egui draws Files, the cells draw nothing in the room's columns and
 /// register nothing there, no press, right press or scroll bar, though its
 /// list overflows; the room neither opened nor closed in cells, so nothing of
@@ -464,11 +553,11 @@ fn where_egui_draws_files_the_cells_draw_and_register_nothing_in_its_columns() {
 
 /// With the room's face off and the frame's on, which only a test asks for
 /// now (the window turns both on together), Files is the cells' inside the
-/// egui frame, as a peer's Files is and as it was before the frame had a
-/// room: drawn from column 17, its rows' presses and a song's right press
-/// registered, a row lower under a pick's banner; no room part, no slot, no
-/// view, the chrome claiming the nav and the queue alone. It is the oracle
-/// the room's controls are held to (`chrome::tests`).
+/// egui frame, as it was before the frame had a room: drawn from column 17,
+/// its rows' presses and a song's right press registered, a row lower under a
+/// pick's banner; no room part, no slot, no view, the chrome claiming the nav
+/// and the queue alone. It is the oracle the room's controls are held to
+/// (`chrome::tests`).
 #[test]
 fn with_the_room_off_files_is_the_cells_inside_the_frame() {
     let _en = in_locale("en");
@@ -825,12 +914,13 @@ fn a_rooms_word_that_ends_before_the_queues_rule_is_whole() {
     gui.app.connected = true;
     gui.app.session.server_id = gui.config.servers[1].url.clone();
     let rows = draw(&mut gui);
-    let remove = registered(&gui, &Act::SrvRemove(1));
+    let act = Act::SrvRemove(gui.config.servers[1].url.clone());
+    let remove = registered(&gui, &act);
     assert!(remove.right() > 64 && remove.right() <= QUEUE.x, "the word ends in the air: {remove:?}");
     let word: String = rows[usize::from(remove.y)].chars().skip(usize::from(remove.x)).take(usize::from(remove.width)).collect();
     assert_eq!(word, "remove");
     for at in remove.positions() {
-        assert!(!gui.chrome.claims.holds(at) && gui.ui.hit(at) == Some(Act::SrvRemove(1)), "the room's at {at:?}");
+        assert!(!gui.chrome.claims.holds(at) && gui.ui.hit(at).as_ref() == Some(&act), "the room's at {at:?}");
     }
 }
 
@@ -847,7 +937,7 @@ fn a_rooms_words_that_run_under_the_queue_lie_under_it() {
     }
     let mut gui = servers_gui();
     draw(&mut gui);
-    let remove = registered(&gui, &Act::SrvRemove(1));
+    let remove = registered(&gui, &Act::SrvRemove(gui.config.servers[1].url.clone()));
     let over = remove.intersection(QUEUE);
     assert!(over.right() > 70, "the word reaches the songs' columns: {remove:?}");
     for at in over.positions() {

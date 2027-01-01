@@ -1,15 +1,14 @@
 //! The GUI player — the mouse-first surface the Windows/macOS installers
-//! launch in the branded terminal window (`mstream-player gui`).
+//! launch (`mstream-player gui`), and what a bare `mstream-player` opens.
 //!
 //! Built the wizard's way: the kit's fixed palette and OSC 11 ground lease,
 //! a `Surface` per frame, every action clickable AND keyed. Underneath it is
-//! the SAME `App` and worker pair as the classic TUI — the GUI is a second
-//! front end on the proven state machine (the wasm shell and the replay
-//! harness are the other two), so queueing, crossfade announcements,
-//! track-end advance and session handling are shared, not re-implemented.
-//! Mouse clicks translate to the App's own actions (select the row, then
+//! the `App` state machine and its worker pair (`crate::tui`), written for
+//! the terminal player this one replaced: queueing, crossfade announcements,
+//! track-end advance and session handling live there, not here. Mouse
+//! clicks translate to the App's own actions (select the row, then
 //! `Activate`), which keeps `handle_action`'s follow-up work — waveform
-//! prefetch, the crossfade announcement — running exactly as the TUI's.
+//! prefetch, the crossfade announcement — running.
 //!
 //! The shell: the left nav's rooms (each a module of its own under this
 //! one), the live queue panel, both bottom bars against real playback, and
@@ -51,6 +50,7 @@ mod opener;
 pub(crate) mod peer_recs;
 mod playlists;
 mod queue;
+mod search;
 mod servers;
 mod server_log;
 mod sonic;
@@ -59,6 +59,8 @@ mod strip;
 mod torrent;
 mod torrent_meta;
 mod vizwin;
+#[cfg(test)]
+mod wide_words;
 mod ytdl;
 mod ytdl_here;
 mod ytdl_sheets;
@@ -83,18 +85,20 @@ use rust_i18n::t;
 
 use crate::config::{self, Config};
 use crate::kit::{
-    GroundGuard, ListView, POINTER_RESET, Surface, dim, input_display_composing, scroll_list,
-    set_pointer_shape,
+    GroundGuard, ListView, POINTER_RESET, Surface, dim, input_display_composing, set_pointer_shape,
 };
 use crate::kit::pace::{Expecting, REDRAW_ANYWAY};
 use crate::kit::theme::{self, legacy_conhost, th};
-use crate::tui::app::{
-    Action, App, Effect, Entry, MessageKind, SEARCH_CLASSES, SearchClass, SearchNode, Tab,
-};
+use crate::tui::app::{Action, App, Effect, Entry, MessageKind, Tab};
+// What the shell's tests ask of the Search room.
+#[cfg(test)]
+use crate::tui::app::{SEARCH_CLASSES, SearchClass, SearchNode};
 use crate::tui::worker::{AudioCmd, Event};
 use crate::tui::{self, worker};
 
 use bar::{BarView, Now};
+#[cfg(test)]
+use search::class_label;
 // The strip's geometry, which the shell's tests measure.
 #[cfg(test)]
 use strip::{TOP_KEYS, top_rects, top_strip_end};
@@ -142,6 +146,10 @@ pub(crate) enum Act {
     Chip(usize),
     /// The query card: start (or resume) editing the search text.
     EditQuery,
+    /// The way back on Search's place line: one step out of a class, an
+    /// artist or an album, as `h` goes. Its own, since the other rooms' ways
+    /// back (`LibBack`, `BarBack`) go by their own tabs' drills.
+    SearchBack,
     /// A screen: the Library, Stats, Admin or the MP3 Player from their
     /// top-bar tabs, Now Playing from `0` — it has no tab.
     Screen(Screen),
@@ -299,21 +307,24 @@ pub(crate) enum Act {
     SrvAdd,
     SrvCloseDrop,
     /// Room rows: select, and the selected row's action words. Switch is
-    /// also what a dropdown row means.
+    /// also what a dropdown row means. The verbs carry the server's identity
+    /// and no place in the list, which a session that is saved between the
+    /// draw and the press gives to another server (contract clause 4). An
+    /// identity may be dumped: it is an address or a public key, no code.
     SrvRow(usize),
-    SrvSwitch(usize),
-    SrvEdit(usize),
-    SrvDefault(usize),
-    SrvQr(usize),
+    SrvSwitch(String),
+    SrvEdit(String),
+    SrvDefault(String),
+    SrvQr(String),
     /// Opens the remove confirmation — for a saved server, and for a
     /// peer's record once its parent stopped listing it, where the word
     /// is Forget (contract clause 25); the bool answers it.
-    SrvRemove(usize),
+    SrvRemove(String),
     SrvConfirm(bool),
     /// A federated peer's verbs: park it, offer it again (contract clauses
     /// 23–24).
-    SrvHide(usize),
-    SrvShow(usize),
+    SrvHide(String),
+    SrvShow(String),
     /// The form's fields, checkboxes and buttons.
     FormFocus(usize),
     FormToggle(usize),
@@ -540,21 +551,6 @@ const TORRENT_NAV: usize = 14;
 const YOUTUBE_NAV: usize = 15;
 const PEER_RECS_NAV: usize = 16;
 
-/// A class's slot in [`SEARCH_CLASSES`] — the chip order.
-fn class_idx(class: SearchClass) -> usize {
-    SEARCH_CLASSES.iter().position(|c| *c == class).unwrap_or(0)
-}
-
-fn class_label(class: SearchClass) -> String {
-    match class {
-        SearchClass::Artists => t!("gui.class.artists").to_string(),
-        SearchClass::Albums => t!("gui.class.albums").to_string(),
-        SearchClass::Titles => t!("gui.class.titles").to_string(),
-        SearchClass::Files => t!("gui.class.files").to_string(),
-        SearchClass::Lyrics => t!("gui.class.lyrics").to_string(),
-    }
-}
-
 // ── Settings rows ───────────────────────────────────────────────────────────
 
 /// The Settings room's rows, by index: the crossfade group — the same
@@ -600,10 +596,11 @@ pub(crate) struct Faces {
     pub quick: bool,
     pub middle: bool,
     /// The room up has an egui face of its own inside the frame where it is
-    /// one that has (on the session's own server: Files, src/gui/files.rs,
-    /// the six list rooms, src/gui/library.rs, and the walls and the album's
-    /// page, src/gui/albums.rs): the cells mark its slot and draw nothing
-    /// there. Never without `middle`.
+    /// one that has (Files, src/gui/files.rs; the six list rooms,
+    /// src/gui/library.rs; the walls and the album's page,
+    /// src/gui/albums.rs; and Search, src/gui/search.rs), whoever's server is
+    /// browsed: the cells mark its slot and draw nothing there. Never without
+    /// `middle`.
     #[cfg_attr(not(feature = "window"), allow(dead_code))]
     pub room: bool,
     /// The scrim over the whole window, strip and bar included, while a
@@ -619,6 +616,17 @@ pub(crate) struct Faces {
     pub layers: bool,
 }
 
+/// The note line's two hands, the shell's and the App's: what each said last.
+/// The App writes its own from hundreds of places that know of no other, so
+/// a frame looks at which of them has changed.
+#[derive(Default)]
+struct Heard {
+    note: Option<(String, bool)>,
+    message: Option<(String, MessageKind)>,
+    /// The App's is the newer.
+    apps: bool,
+}
+
 pub(crate) struct Gui {
     /// The shared player state machine — the same App the TUI drives.
     app: App,
@@ -628,15 +636,29 @@ pub(crate) struct Gui {
     /// A config that failed to LOAD is never written back — the wizard and
     /// player rule, kept here too.
     config_ok: bool,
+    /// Why it failed, for what is asked to be kept and is not.
+    config_fault: Option<String>,
     ui: Surface<Act>,
     /// Index into [`NAV`].
     active: usize,
+    /// The session (`App::session_gen`) the Library's room was last asked
+    /// under; `None` for one opened with no session up. Of whichever room is
+    /// up, not of one by name: a pick shows Files over the room that asked
+    /// for it, and coming home from it is no arrival ([`Gui::settle_room`]).
+    room_gen: Option<u64>,
     /// The Settings keyboard cursor: None is stowed (the kit's resting
     /// state — ↓ picks it up, Esc stows it).
     cursor: Option<usize>,
     queue_open: bool,
+    /// The two notes as the last frame had them, and which is the newer.
+    heard: Heard,
+    /// When a key or a button was last pressed, but for the press that picked a
+    /// server: a sign-in that opens by itself waits for the hands to rest
+    /// ([`servers::settle`]).
+    pressed_at: Option<Instant>,
     /// One line above the bar: (text, is_error). Gui-local; the App's own
-    /// message shows when this is empty.
+    /// message shows when this is empty, or when it is the newer
+    /// ([`Gui::hear`]).
     note: Option<(String, bool)>,
     /// `MSTREAM_GUI_DEMO=1`: a fixed track shown while the App is idle.
     demo: Option<Now>,
@@ -645,10 +667,13 @@ pub(crate) struct Gui {
     /// keyboard move reveals, the wheel scrolls freely).
     files_view: ListView,
     search_view: ListView,
-    /// The chip cursor among the five class chips, and which classes the
-    /// menu shows — the search params. The server answers every class in
-    /// one reply, so the choice is instant and free to change.
+    /// The chips' hand among the five class chips, where it is and whether it
+    /// is up (the kit's list-cursor law, the chips' own: ← → and `t` bring it
+    /// up, Esc and a press stow it), and which classes the menu shows — the
+    /// search params. The server answers every class in one reply, so the
+    /// choice is instant and free to change.
     chip: usize,
+    chip_held: bool,
     classes_on: [bool; 5],
     /// The queue panel's viewport, and the playing track last seen — the
     /// panel reveals the playing row only when the TRACK changes (a row
@@ -755,9 +780,6 @@ impl Gui {
         // The tests assert the modern glyphs whatever console runs them.
         #[cfg(test)]
         crate::kit::theme::pin_modern_terminal();
-        // No connect screen here: the servers surfaces are this shell's own,
-        // and the transport keeps working while a session is down.
-        app.connect_screen = false;
         // Play from is this shell's (the room's sheet, quick config): Start
         // goes to its home.
         app.dj_shows_play_from = true;
@@ -779,16 +801,21 @@ impl Gui {
             pending: Vec::new(),
             config,
             config_ok,
+            config_fault: None,
             ui,
             active: FILES_NAV,
+            room_gen: None,
             cursor: None,
             queue_open: true,
+            heard: Heard::default(),
+            pressed_at: None,
             note: None,
             demo: None,
             demo_paused: false,
             files_view: ListView::default(),
             search_view: ListView::default(),
             chip: 0,
+            chip_held: false,
             classes_on: [true; 5],
             queue_view: ListView::default(),
             last_playing: None,
@@ -845,7 +872,16 @@ impl Gui {
         dj::follow(self);
     }
 
+    /// Hand `action` to the App. Search's box takes keys only while Search is
+    /// the room up, and the App asks an open one before anything else. `Nav`
+    /// ends the typing as it leaves; the ways to another room that are no nav
+    /// row (a pick's way home, the Seeds sheet's Add song, the App leaving
+    /// its full-screen view) have it ended here, before the first action the
+    /// box would have taken unseen.
     fn forward(&mut self, action: Action) {
+        if self.active != SEARCH_NAV {
+            search::end_edit(self);
+        }
         let effects = self.app.handle_action(action);
         self.pend(effects);
         self.sync_screen();
@@ -855,6 +891,12 @@ impl Gui {
     /// puts the browser up, the sonic tab opens on the browser screen — and
     /// this shell's screen must follow, else the keys drive a pane nobody
     /// can see (now-playing contract, the states).
+    ///
+    /// Auto DJ's first song is asked for from no room of its own, so the room
+    /// that is up stays up, or under the tab in front. Arming puts the App on
+    /// Files, as it does for every pick, and the room's filter, its count and
+    /// its way back are read off the App's pane: so the App comes back to the
+    /// room's.
     fn sync_screen(&mut self) {
         if self.screen == Screen::NowPlaying && !self.app.fullscreen {
             now::leave(self);
@@ -865,6 +907,8 @@ impl Gui {
                 Tab::Search => SEARCH_NAV,
                 _ => self.active,
             };
+        } else if self.app.capture == Some(crate::tui::app::Capture::DjSeed) && self.browse_room_active() {
+            self.app.tab = self.browse_tab();
         }
     }
 
@@ -878,20 +922,64 @@ impl Gui {
         // landing lets it go (peer-recs build plan D32).
         let room_pick = peer_recs::picking(&self.app);
         self.forward(action);
-        if self.app.capture.is_none() {
-            match armed {
-                Some(crate::tui::app::Capture::Sonic(_)) => {
-                    self.active = SONIC_NAV;
-                    self.app.tab = Tab::SonicPath;
-                }
-                Some(crate::tui::app::Capture::TasteSeed) if room_pick => peer_recs::returned(self),
-                Some(crate::tui::app::Capture::TasteSeed) => discover::returned(self),
-                // Add song's pick: back to the Seeds sheet over the Auto DJ
-                // room (auto-dj clause 65).
-                Some(crate::tui::app::Capture::Seeds(list)) => dj::seeds_returned(self, list),
-                _ => {}
-            }
+        if self.app.capture.is_none()
+            && let Some(armed) = armed
+        {
+            self.pick_home(armed, room_pick);
         }
+    }
+
+    /// Where a pick that is gone, answered or let go, leads: home to the room
+    /// that asked, whatever screen it was on. Never while it still stands.
+    /// `room_pick` tells the Peer recs room's seed pick from Discover's,
+    /// read before the pick went.
+    fn pick_home(&mut self, pick: crate::tui::app::Capture, room_pick: bool) {
+        use crate::tui::app::Capture;
+        match pick {
+            Capture::Sonic(_) => {
+                // Home to the Library by the screens' own door, so the screen
+                // the pick was let go on goes with it: the MP3 Player tab's
+                // page (mp3-player-screen clause 8), the Stats page, the
+                // Admin room and its log — and the App's full-screen flag
+                // follows.
+                self.act(Act::Screen(Screen::Library));
+                self.active = SONIC_NAV;
+                self.app.tab = Tab::SonicPath;
+            }
+            Capture::TasteSeed if room_pick => peer_recs::returned(self),
+            Capture::TasteSeed => discover::returned(self),
+            // Add song's: the Seeds sheet over the Auto DJ room (auto-dj
+            // clause 65).
+            Capture::Seeds(list) => dj::seeds_returned(self, list),
+            // The DJ's first song was asked from no room of its own.
+            Capture::DjSeed => {}
+        }
+    }
+
+    /// Let an armed pick go outright, whatever is being typed over it: an
+    /// open prompt (Search's box, a filter, the full-screen view's word
+    /// field) takes a Cancel each, and the pick the last. True once none
+    /// stands. Never a Cancel with no pick to let go. The bound is for a
+    /// prompt no Cancel closes; the App has none.
+    fn let_pick_go(&mut self) -> bool {
+        for _ in 0..8 {
+            if self.app.capture.is_none() {
+                break;
+            }
+            self.cancel();
+        }
+        self.app.capture.is_none()
+    }
+
+    /// One Cancel with a pick armed. A filter being typed is the room's that
+    /// is up, whatever pane the App is on: on another's, the Cancel would
+    /// empty that one's filter and leave the room narrowed. By `active`,
+    /// which the room keeps under another screen.
+    fn cancel(&mut self) {
+        if self.app.filtering {
+            self.app.tab = self.browse_tab();
+        }
+        self.forward(Action::Cancel);
     }
 
     /// Settings changes persist as they happen — a GUI that loses a choice
@@ -910,7 +998,7 @@ impl Gui {
         let mut config = match config::load() {
             Ok(config) => config,
             Err(e) => {
-                self.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
+                self.note = Some((servers::could_not_save(&e), true));
                 return;
             }
         };
@@ -921,9 +1009,7 @@ impl Gui {
         config.gui.genre_source = self.config.gui.genre_source.clone();
         match config::save(&config) {
             Ok(()) => self.config = config,
-            Err(e) => {
-                self.note = Some((t!("note.settings_save_failed", err = e).to_string(), true));
-            }
+            Err(e) => self.note = Some((servers::could_not_save(&e), true)),
         }
     }
 
@@ -1005,6 +1091,12 @@ impl Gui {
             ROW_HINTS => self.set_key_hints(!self.config.gui.key_hints),
             _ => {}
         }
+        // A setting that goes with the player when it closes says so.
+        if matches!(row, ROW_BLEND | ROW_GAPLESS | ROW_BLEND_SKIPS | ROW_PAUSE_FADE | ROW_RESUME | ROW_HINTS)
+            && let Some(words) = servers::unsaved(self)
+        {
+            self.note = Some((words, true));
+        }
     }
 
     /// Show or hide the keyboard's names — the footer line and the tails
@@ -1027,11 +1119,15 @@ impl Gui {
 
     /// Everything a click or key resolved to. Returns true to quit.
     pub(super) fn act(&mut self, act: Act) -> bool {
+        self.app.rows_in_use();
         // The MP3 Player tab's write cannot be left (mp3-player-screen
         // contract, clause 9): whatever asks — a key, a click, a room's own
         // way to another room — the screen stays while the page writes.
         if device::writing(self) && matches!(act, Act::Screen(_) | Act::Nav(_) | Act::CaptureCancel) {
             return false;
+        }
+        if search::acts_on_the_list(&act) {
+            search::end_edit(self);
         }
         if actions::act(self, &act) {
             return false;
@@ -1063,6 +1159,9 @@ impl Gui {
         if playlists::act(self, &act) {
             return false;
         }
+        if search::act(self, &act) {
+            return false;
+        }
         if torrent::act(self, &act) {
             return false;
         }
@@ -1074,46 +1173,16 @@ impl Gui {
         }
         match act {
             Act::CaptureCancel => {
-                // The banner's [X] is Esc: a sonic pick let go goes home to
-                // the room that asked (sonic-path contract, clause 12).
-                let sonic = matches!(self.app.capture, Some(crate::tui::app::Capture::Sonic(_)));
-                let taste = self.app.capture == Some(crate::tui::app::Capture::TasteSeed);
-                // Whose seed pick it is, read before the Cancel lets it go.
-                let room_pick = peer_recs::picking(&self.app);
-                let seeds = match self.app.capture {
-                    Some(crate::tui::app::Capture::Seeds(list)) => Some(list),
-                    _ => None,
-                };
-                self.forward(Action::Cancel);
-                // Add song's pick (auto-dj clause 65) is let go outright: a
-                // filter or a Search query being typed takes the first
-                // Cancel and the pick still stands, so it goes once more —
-                // and home to the Seeds sheet only once it is gone.
-                if let Some(list) = seeds {
-                    if self.app.capture.is_some() {
-                        self.forward(Action::Cancel);
-                    }
-                    if self.app.capture.is_none() {
-                        dj::seeds_returned(self, list);
-                    }
-                }
-                if sonic {
-                    // Home to the Library by the screens' own door, so the
-                    // screen the [X] was pressed on goes with it: the MP3
-                    // Player tab's page (mp3-player-screen clause 8), the
-                    // Stats page, the Admin room and its log — and the App's
-                    // full-screen flag follows.
-                    self.act(Act::Screen(Screen::Library));
-                    self.active = SONIC_NAV;
-                    self.app.tab = Tab::SonicPath;
-                }
-                // The Discover room's pick goes home the same way
-                // (discovery-page clause 14), and the Peer recs room's to
-                // the Peer recs room (peer-recs build plan D32).
-                if taste && room_pick {
-                    peer_recs::returned(self);
-                } else if taste {
-                    discover::returned(self);
+                // The banner's [X] lets any pick go in one press, the prompt
+                // open over it too, and home to the room that asked
+                // (sonic-path contract, clause 12; discovery-page clause 14;
+                // peer-recs build plan D32; auto-dj clause 65) only once it
+                // is gone. Whose it is is read before it goes.
+                let (pick, room_pick) = (self.app.capture, peer_recs::picking(&self.app));
+                if self.let_pick_go()
+                    && let Some(pick) = pick
+                {
+                    self.pick_home(pick, room_pick);
                 }
             }
             Act::Screen(screen) => {
@@ -1159,10 +1228,23 @@ impl Gui {
                 } else if screen != Screen::Device {
                     device::close(self);
                 }
+                // Back on Search it is arrived at as by its nav row: a
+                // session changed under another screen, or a search that
+                // failed there, opened no box behind it.
+                if screen == Screen::Library && was != Screen::Library && self.active == SEARCH_NAV && self.app.connected {
+                    self.room_gen = Some(self.app.session_gen());
+                    search::arrive(self);
+                }
             }
             Act::VizWindow => vizwin::toggle(self),
             Act::QuitSync(yes) => device::quit_answer(self, yes),
             Act::Nav(i) => {
+                // A room the session has not: its row is not drawn, and its
+                // key is as dead, whatever screen it was pressed on
+                // (library-shell clause 3).
+                if !nav::shown(self, i) {
+                    return false;
+                }
                 // The room already up, chosen again: the Library rooms ask
                 // the server afresh (below).
                 let again = i == self.active && self.screen == Screen::Library;
@@ -1178,40 +1260,12 @@ impl Gui {
                 stats::close(self);
                 admin::close(self);
                 device::close(self);
-                // The gated room: with the flag gone the row isn't drawn,
-                // and its digit must be as dead as the row (contract §1).
-                if i == SONIC_NAV && !self.app.capabilities.discovery_path {
-                    return false;
-                }
-                // The Discover room rides its own gate, and hides for a peer
-                // as the play lists do: a guest has no history there
-                // (discovery-page clause 1). `G` is as dead as the row.
-                if i == DISCOVER_NAV && !discover::gate(&self.app) {
-                    return false;
-                }
-                // The Peer recs room likewise (peer-recs contract §1.1): `R`
-                // is as dead as its row.
-                if i == PEER_RECS_NAV && !peer_recs::gate(&self.app) {
-                    return false;
-                }
-                // Add from YouTube rides its room's gates (add-from-youtube
-                // clause 1): no row, and no way in while it is absent.
-                if i == YOUTUBE_NAV && !ytdl::available(self) {
-                    return false;
-                }
-                // A peer has no playlists to offer (contract clause 26), no
-                // play counts of its guest's either (library-rooms clause
-                // 23), and no ratings (clause 37): the rows are not drawn,
-                // and their digits are as dead.
-                if matches!(i, PLAYLISTS_NAV | LAST_PLAYED_NAV | MOST_PLAYED_NAV | RATED_NAV)
-                    && self.app.session.peer.is_some()
-                {
-                    return false;
-                }
                 // A filter describes the list it was typed against —
                 // leaving the room closes the prompt and lets the value
-                // go (browser-top-bar clause 24, the nav half).
+                // go (browser-top-bar clause 24, the nav half). A search
+                // being typed ends with its room too.
                 if i != self.active {
+                    search::end_edit(self);
                     self.app.filtering = false;
                     self.app.files.clear_filter();
                     self.app.library.clear_filter();
@@ -1219,12 +1273,15 @@ impl Gui {
                     // list-cursor law); the Library rooms' `open` and the
                     // Auto DJ room's stow their own.
                     self.files_view.stow();
-                    self.search_view.stow();
+                    search::stow_hands(self);
                     self.playlists.list.stow();
                     self.playlists.tracks.stow();
                     self.albums.wall.stow();
                 }
                 self.active = i;
+                // Every room below asks as it opens, where a session is up to
+                // ask; with none, the one that comes asks for it.
+                self.room_gen = self.app.connected.then(|| self.app.session_gen());
                 // The mood Filters' modal goes with any move to a room, its
                 // draft unapplied (library-rooms clause 32).
                 self.moods.draft = None;
@@ -1244,6 +1301,11 @@ impl Gui {
                 if i != DISCOVER_NAV {
                     discover::close_all(self);
                 }
+                // The album that waits for the server of an "Open on" is the
+                // Albums room's (discovery-page clause 103).
+                if i != ALBUMS_NAV {
+                    self.discover.open_on = None;
+                }
                 // Leaving the Peer recs room ends its visit: the bar's modals
                 // close, the clip ends, the poll stops (peer-recs contract
                 // §1.8). Not while its seed pick stands: the pick's Files
@@ -1255,8 +1317,13 @@ impl Gui {
                 // room is a Settings sub-view, not a place to come back to.
                 self.servers.drop_open = false;
                 self.settings_room = None;
-                // The shell's own note was about the room being left.
-                self.note = None;
+                // The shell's own note was about the room being left. Nobody has
+                // left one that goes with the last session, and the note may be
+                // what the new one's answer has just had the line say.
+                let gone = self.app.connected && was.is_some_and(|room| !nav::shown(self, room));
+                if !gone {
+                    self.note = None;
+                }
                 // The Library rooms open their root list fresh on every
                 // visit (library-rooms contract, entry point 1) — Artists
                 // and Genres from the session's copy once they have one, a
@@ -1279,13 +1346,10 @@ impl Gui {
                 // the rows fit it (auto-dj contract, clause 50). Re-entering
                 // it lets an Add song pick left standing go, and opens the
                 // room without the sheet (clause 65, the sonic room's clause
-                // 13): a Search query edit may take the first Cancel.
+                // 13).
                 if i == DJ_NAV {
-                    for _ in 0..2 {
-                        if !matches!(self.app.capture, Some(crate::tui::app::Capture::Seeds(_))) {
-                            break;
-                        }
-                        self.forward(Action::Cancel);
+                    if matches!(self.app.capture, Some(crate::tui::app::Capture::Seeds(_))) {
+                        self.let_pick_go();
                     }
                     self.dj.seeds_back = None;
                     dj::open_room(self);
@@ -1322,14 +1386,8 @@ impl Gui {
                         self.app.tab = Tab::Library;
                     }
                 }
-                // A fresh visit to Search opens straight into the query box;
-                // coming back to results leaves them standing.
                 if i == SEARCH_NAV && self.app.connected {
-                    if self.app.search_hits.is_none() {
-                        self.forward(Action::StartSearch);
-                    } else {
-                        self.app.tab = Tab::Search;
-                    }
+                    search::arrive(self);
                 }
                 // The sonic room keeps the App's tab honest for the shared
                 // machinery (capture answers check the pane in focus) — and
@@ -1375,12 +1433,14 @@ impl Gui {
                 }
                 // Playlists: a fresh visit fetches the list; a return finds
                 // it (or a drilled playlist) standing — the albums pattern.
+                // One that did not come is asked for again: an empty one
+                // brings its `..` all the same.
                 if i == PLAYLISTS_NAV && self.app.connected {
                     let holding = matches!(
                         self.app.library_node(),
                         crate::tui::worker::LibraryNode::Playlists
                             | crate::tui::worker::LibraryNode::Playlist(_)
-                    );
+                    ) && (self.app.library.loading || !self.app.library.entries.is_empty());
                     if holding {
                         self.app.tab = Tab::Library;
                     } else {
@@ -1520,22 +1580,17 @@ impl Gui {
                 let effects = self.app.remove_queue_row(i);
                 self.pend(effects);
             }
-            Act::Chip(i) => {
-                self.chip = i;
-                self.classes_on[i] = !self.classes_on[i];
-            }
-            Act::EditQuery => {
-                if self.app.connected {
-                    self.forward(Action::StartSearch);
-                }
-            }
             // Activation is the TUI's Enter: toggles flip, the blend steps
             // up, radios choose.
             Act::Row(i) => self.adjust_row(i, 1),
-            Act::BlendDown => self.adjust_blend(-1),
-            Act::BlendUp => self.adjust_blend(1),
-            Act::NowTab(index) => self.forward(Action::SelectNowTab(index)),
+            Act::BlendDown => self.adjust_row(ROW_BLEND, -1),
+            Act::BlendUp => self.adjust_row(ROW_BLEND, 1),
+            Act::NowTab(index) => {
+                now::shut_modes(self);
+                self.forward(Action::SelectNowTab(index));
+            }
             Act::NowTabStep(delta) => {
+                now::shut_modes(self);
                 self.forward(if delta < 0 { Action::NowTabPrev } else { Action::NowTabNext })
             }
             Act::NowSeek(column) => {
@@ -1594,25 +1649,60 @@ impl Gui {
         }
     }
 
-    /// The note to show and its tone: the shell's own first (dim, or the
-    /// gold for an error), else the App's words in their kind's — busy in
-    /// the accent and a landing in the ok green among them (the kit's
-    /// Status line; discovery-page clause 118).
+    /// A key or a button was pressed. What opens by itself waits for the hands
+    /// ([`servers::settle`]); and a note of the shell's that a newer one of the
+    /// App's covers is done with: what this press says is news then, in the
+    /// same words too. While a sign-in waits its words take that place, and are
+    /// no news: as such they would cover the answer to the press. Why the session
+    /// is to leave its server is not done with until it has.
+    fn pressed(&mut self) {
+        self.pressed_at = Some(Instant::now());
+        if self.heard.apps && self.app.message.is_some() && !servers::says_why_it_leaves(self) {
+            self.note = servers::waits(self).map(|words| (words, false));
+            self.heard.note = self.note.clone();
+        }
+    }
+
+    /// Once a frame: which of the two notes is the newer. The shell's where
+    /// both came since the last one, for what brings both is an answer that
+    /// the shell says something of itself. And why the session is to leave its
+    /// server stays over what that server answers until it has.
+    fn hear(&mut self) {
+        let message = self.app.message.as_ref();
+        if self.note != self.heard.note {
+            self.heard.apps = false;
+        } else if message.map(|m| (m.text.as_str(), m.kind)) != self.heard.message.as_ref().map(|(text, kind)| (text.as_str(), *kind)) {
+            self.heard.apps = !message.is_some_and(|m| servers::why_stays_over(self, &m.text));
+        } else {
+            return;
+        }
+        self.heard.message = message.map(|m| (m.text.clone(), m.kind));
+        self.heard.note = self.note.clone();
+    }
+
+    /// The note to show and its tone, the newer of the two where both stand:
+    /// the shell's own (dim, or the gold for an error), or the App's words in
+    /// their kind's — busy in the accent and a landing in the ok green among
+    /// them (the kit's Status line; discovery-page clause 118). An error
+    /// leads with "! " here, for every face; what is kept stays bare.
     fn note(&self) -> Option<(String, bar::NoteTone)> {
         use bar::NoteTone;
-        if let Some((text, is_err)) = self.note.clone() {
-            return Some((text, if is_err { NoteTone::Error } else { NoteTone::Dim }));
-        }
-        self.app.message.as_ref().map(|m| {
-            let tone = match m.kind {
-                MessageKind::Error => NoteTone::Error,
-                MessageKind::Info => NoteTone::Dim,
-                MessageKind::Busy => NoteTone::Busy,
-                MessageKind::Success => NoteTone::Success,
-                MessageKind::Plain => NoteTone::Plain,
-            };
-            (m.text.clone(), tone)
-        })
+        let covered = self.heard.apps && self.app.message.is_some();
+        let (text, tone) = match self.note.clone().filter(|_| !covered) {
+            Some((text, is_err)) => (text, if is_err { NoteTone::Error } else { NoteTone::Dim }),
+            None => {
+                let m = self.app.message.as_ref()?;
+                let tone = match m.kind {
+                    MessageKind::Error => NoteTone::Error,
+                    MessageKind::Info => NoteTone::Dim,
+                    MessageKind::Busy => NoteTone::Busy,
+                    MessageKind::Success => NoteTone::Success,
+                    MessageKind::Plain => NoteTone::Plain,
+                };
+                (m.text.clone(), tone)
+            }
+        };
+        Some((if tone == NoteTone::Error { crate::kit::warned(&text) } else { text }, tone))
     }
 
     /// [`Gui::note`] in its colour, as the cells draw it.
@@ -1645,6 +1735,13 @@ fn demo_now() -> Now {
         key: Some("8A".to_string()),
         bpm: Some(120),
     }
+}
+
+/// Whether the tips' row says what waits: the Stats page and the MP3 Player
+/// tab have no line for notes. Not over the warning of a write, nor over the
+/// keys of a window of the GUI's that is up.
+fn page_says_it(gui: &Gui) -> bool {
+    matches!(gui.screen, Screen::Stats | Screen::Device) && !device::writing(gui) && !gui.modal_open()
 }
 
 // ── Drawing ─────────────────────────────────────────────────────────────────
@@ -1831,8 +1928,12 @@ fn clip_lead(text: &str, max: usize) -> String {
         kept += w;
         cut = i;
     }
-    let mark = if legacy_conhost() { '»' } else { '…' };
-    format!("{mark}{}", &text[cut..])
+    format!("{}{}", cut_mark(), &text[cut..])
+}
+
+/// The mark where a line was cut at its head.
+fn cut_mark() -> char {
+    if legacy_conhost() { '»' } else { '…' }
 }
 
 /// One frame. Public to the crate so render tests can drive it.
@@ -1845,6 +1946,7 @@ pub(crate) fn render(frame: &mut Frame, gui: &mut Gui) {
 
 fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     gui.ui.begin_frame();
+    gui.hear();
     gui.faces = Faces::default();
     #[cfg(feature = "window")]
     {
@@ -1986,7 +2088,7 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
                     | NavId::Rated
                     | NavId::LastPlayed
                     | NavId::MostPlayed => library::draw(frame, gui, content),
-                    NavId::Search => draw_search(frame, gui, content),
+                    NavId::Search => search::draw(frame, gui, content),
                     NavId::Settings => draw_settings(frame, gui, content),
                     NavId::Sonic => sonic::draw(frame, gui, content),
                     NavId::Playlists => playlists::draw(frame, gui, content),
@@ -2059,9 +2161,9 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
         }
     }
 
-    // The note rides the bar's bottom row (gui's own first, else the App's
-    // words); the keyboard tips, when shown, take the very last row. The
-    // Now Playing screen has no bar and draws its note on its own row.
+    // The note rides the bar's bottom row (the newer of the shell's and the
+    // App's, `Gui::note`); the keyboard tips, when shown, take the very last
+    // row. The Now Playing screen has no bar and draws its note on its own row.
     if matches!(gui.screen, Screen::Library | Screen::Admin)
         && !gui.faces.bar
         && let Some((text, style)) = gui.note_words()
@@ -2077,14 +2179,18 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     // any screen (clause 57).
     let tips = if device::quit_gate_open(gui) {
         std::borrow::Cow::from(device::quit_tips())
+    } else if let Some(waits) = servers::waits(gui).filter(|_| page_says_it(gui)) {
+        std::borrow::Cow::from(waits)
     } else if gui.screen == Screen::Device && (device::writing(gui) || !gui.modal_open()) {
         std::borrow::Cow::from(device::tips(gui))
+    } else if let Some(tip) = field_tips(gui) {
+        tip
     } else if let Some(tip) = actions::tips(gui) {
         std::borrow::Cow::from(tip)
     } else if let Some(tip) = dj::tips(gui) {
         std::borrow::Cow::from(tip)
     } else if gui.servers.modal_open() {
-        t!("gui.tips.form")
+        servers::tips(gui)
     } else if gui.torrent.modal_open() {
         std::borrow::Cow::from(torrent::tips(gui))
     } else if ytdl::modal_open(gui) {
@@ -2101,16 +2207,18 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
         std::borrow::Cow::from(peer_recs::tips(gui))
     } else if playlists::modal_open(gui) {
         std::borrow::Cow::from(playlists::tips(gui))
-    } else if matches!(gui.app.capture, Some(crate::tui::app::Capture::Sonic(_))) {
-        t!("gui.tips.sonic_pick")
-    } else if gui.app.capture == Some(crate::tui::app::Capture::TasteSeed) {
-        t!("gui.tips.discover_pick")
+    } else if let Some(pick) = gui.app.capture.filter(|_| gui.screen == Screen::Library) {
+        // Enter answers a pick in the Library alone: elsewhere the screen's
+        // own line stands.
+        pick_keys(pick)
     } else if gui.screen == Screen::NowPlaying {
-        t!("gui.tips.now")
+        // The digits pick the tabs that stand, and Lyrics and Similar come
+        // and go.
+        t!("gui.tips.now", n = gui.app.now_tabs().len())
     } else if gui.screen == Screen::Stats {
-        std::borrow::Cow::from(stats::tips(gui))
+        under_a_pick(gui, stats::tips(gui), usize::from(area.width.saturating_sub(2)))
     } else if gui.screen == Screen::Admin {
-        std::borrow::Cow::from(admin::tips(gui))
+        under_a_pick(gui, admin::tips(gui), usize::from(area.width.saturating_sub(2)))
     } else if gui.in_settings_room(SettingsRoom::Servers) {
         // The bundled server's row has no remove key to name; a peer's row
         // has its own verbs.
@@ -2126,9 +2234,10 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
     } else {
         let room = match gui.active {
             SETTINGS_NAV if gui.cursor.is_some() => t!("gui.tips.rows"),
-            FILES_NAV if gui.app.filtering => t!("gui.tips.filter"),
             // Stowed, the line says how to pick the cursor up and names
-            // only what works without a row (the kit's list-cursor law).
+            // only what works without a row (the kit's list-cursor law). With
+            // no session no room shows a row, and its keys rest.
+            FILES_NAV | SEARCH_NAV if !gui.app.connected => t!("gui.tips.base"),
             FILES_NAV if gui.files_view.held => t!("gui.tips.files"),
             FILES_NAV => t!("gui.tips.files_stowed"),
             // A room that offers the mood Filters names `o` where the line
@@ -2148,16 +2257,15 @@ fn draw_frame(frame: &mut Frame, gui: &mut Gui) {
                     moods::tips_tail(gui, t!("gui.tips.albums"), usize::from(area.width.saturating_sub(1)))
                 }
             }
-            SEARCH_NAV if gui.app.editing_query => t!("gui.tips.search_edit"),
             SEARCH_NAV if gui.search_view.held => t!("gui.tips.search"),
             SEARCH_NAV => t!("gui.tips.search_stowed"),
-            SONIC_NAV => std::borrow::Cow::from(sonic::tips(gui)),
+            SONIC_NAV if gui.app.connected => std::borrow::Cow::from(sonic::tips(gui)),
             DISCOVER_NAV if gui.app.connected => std::borrow::Cow::from(discover::tips(gui)),
             PEER_RECS_NAV if gui.app.connected => std::borrow::Cow::from(peer_recs::tips(gui)),
             PLAYLISTS_NAV if gui.app.connected => {
                 std::borrow::Cow::from(playlists::tips(gui))
             }
-            TORRENT_NAV => std::borrow::Cow::from(torrent::tips(gui)),
+            TORRENT_NAV if gui.app.connected => std::borrow::Cow::from(torrent::tips(gui)),
             YOUTUBE_NAV => std::borrow::Cow::from(ytdl::tips(gui)),
             _ => t!("gui.tips.base"),
         };
@@ -2345,6 +2453,67 @@ fn draw_card_cover(
     }
 }
 
+/// The tips of the field that takes the keys: Search's box, or a browse
+/// room's filter. They outrank the queue panel's and an armed pick's, as the
+/// field's keys do: with either named, the line offered `C` to clear a queue
+/// no `C` would reach. `None` where no field has the keys, or a modal does.
+///
+/// The filter's last part, that the arrows still move, is a list's: while a
+/// wall of albums is narrowed they move no card.
+fn field_tips(gui: &Gui) -> Option<std::borrow::Cow<'static, str>> {
+    if gui.screen != Screen::Library || !gui.app.connected || gui.modal_open() || keep_doors::window_open(gui) {
+        return None;
+    }
+    if search::box_open(gui) {
+        return Some(t!("gui.tips.search_edit"));
+    }
+    if !gui.app.filtering || !gui.browse_room() {
+        return None;
+    }
+    let line = t!("gui.tips.filter");
+    match line.rsplit_once(" · ") {
+        Some((field, _)) if gui.room_list().is_none() => Some(field.to_string().into()),
+        _ => Some(line),
+    }
+}
+
+/// The keys of an armed pick, as the Library's footer names them.
+fn pick_keys(pick: crate::tui::app::Capture) -> std::borrow::Cow<'static, str> {
+    use crate::tui::app::Capture;
+    match pick {
+        Capture::Sonic(_) => t!("gui.tips.sonic_pick"),
+        Capture::TasteSeed => t!("gui.tips.discover_pick"),
+        Capture::DjSeed => t!("gui.tips.dj_pick"),
+        Capture::Seeds(_) => t!("gui.tips.dj_seed_pick"),
+    }
+}
+
+/// The Stats or the Admin tab's `line` while Esc lets a pick go there: the
+/// part that says what Esc does gives way to the pick's own, or goes where
+/// the line would pass `cells`. The part is found by its key, for it is not
+/// always the last. As it is with no pick, or while something above the pick
+/// has Esc.
+fn under_a_pick(gui: &Gui, line: String, cells: usize) -> std::borrow::Cow<'static, str> {
+    let Some(pick) = gui.app.capture.filter(|_| !gui.esc_is_above()) else {
+        return line.into();
+    };
+    let key = |part: &str| part.split(' ').next().unwrap_or_default().to_string();
+    let keys = pick_keys(pick);
+    let ours = keys.rsplit(" · ").next().unwrap_or_default();
+    // The key's name is the language's, but one room's line in French says
+    // Esc all the same.
+    let esc = key(ours);
+    let told = |mut ours: Option<&str>| {
+        let parts = line.split(" · ").filter_map(|part| {
+            let named = key(part);
+            if named == esc || named == "Esc" { ours.take() } else { Some(part) }
+        });
+        parts.collect::<Vec<_>>().join(" · ")
+    };
+    let whole = told(Some(ours));
+    if crate::kit::width(&whole) <= cells { whole.into() } else { told(None).into() }
+}
+
 /// The words of an armed pick (sonic-path clause 4, auto-dj clause 4) —
 /// with the "· Esc cancels" tail cut while the keyboard's names are
 /// hidden, and on the MP3 Player tab, whose Esc is the page's
@@ -2445,7 +2614,7 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
     // affordance.
     if !filter.is_empty() {
         let chip = format!("/ {}", bar::clip(&filter, 24));
-        let rect = Rect { x: content.x, y, width: chip.chars().count() as u16, height: 1 };
+        let rect = Rect { x: content.x, y, width: crate::kit::width(&chip) as u16, height: 1 };
         let hover = gui.ui.hovers(rect);
         put(
             frame,
@@ -2458,7 +2627,7 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
         close(frame, gui, rect.right() + 1);
     } else {
         let label = format!("/ {}", t!("gui.bar.filter"));
-        let rect = Rect { x: content.x, y, width: label.chars().count() as u16, height: 1 };
+        let rect = Rect { x: content.x, y, width: crate::kit::width(&label) as u16, height: 1 };
         let hover = gui.ui.hovers(rect);
         put(frame, content.x, y, &label, if hover { bright_bold() } else { dim() });
         gui.ui.click(rect, Act::BarFilter);
@@ -2478,15 +2647,18 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
         (format!("{shuffle_glyph}{}", t!("gui.shuffle_word")), Act::BarShuffle),
     ];
     let sep = " · ";
+    // In cells, not letters: a Japanese or a Chinese one takes two, and each
+    // verb was drawn over the end of the one before it.
+    let cells = |text: &str| crate::kit::width(text) as u16;
     let width_of = |verbs: &[(String, Act)]| -> u16 {
-        let labels: u16 = verbs.iter().map(|(l, _)| l.chars().count() as u16).sum();
-        labels + sep.chars().count() as u16 * verbs.len().saturating_sub(1) as u16
+        let labels: u16 = verbs.iter().map(|(l, _)| cells(l)).sum();
+        labels + cells(sep) * verbs.len().saturating_sub(1) as u16
     };
     let left_edge = content.x
         + if filter.is_empty() {
-            3 + t!("gui.bar.filter").chars().count() as u16
+            3 + cells(&t!("gui.bar.filter"))
         } else {
-            3 + bar::clip(&filter, 24).chars().count() as u16 + 5
+            3 + cells(&bar::clip(&filter, 24)) + 5
         };
     while verbs.len() > 1 && content.right().saturating_sub(left_edge + 2) < width_of(&verbs) {
         verbs.pop();
@@ -2495,9 +2667,9 @@ fn draw_bar_controls(frame: &mut Frame, gui: &mut Gui, content: Rect, y: u16) {
     for (i, (label, act)) in verbs.iter().enumerate() {
         if i > 0 {
             put(frame, vx, y, sep, dim());
-            vx += sep.chars().count() as u16;
+            vx += cells(sep);
         }
-        let rect = Rect { x: vx, y, width: label.chars().count() as u16, height: 1 };
+        let rect = Rect { x: vx, y, width: cells(label), height: 1 };
         let hover = gui.ui.hovers(rect);
         let accent_verb = matches!(act, Act::BarPlay);
         let style = match (hover, accent_verb) {
@@ -2560,11 +2732,35 @@ fn draw_marked_rows(
     pane: List,
     queue_plus: bool,
 ) {
-    draw_worded_rows(frame, ui, playing, rows, marks, list, selected, pane, queue_plus, None);
+    draw_worded_rows(frame, ui, playing, rows, marks, list, selected, pane, queue_plus, Words::Label);
 }
 
-/// [`draw_marked_rows`] whose songs read as `album` says them, on an album's
-/// page; by their labels everywhere else.
+/// What a list's rows say.
+#[derive(Clone, Copy)]
+enum Words<'a> {
+    /// Their labels.
+    Label,
+    /// The songs of an album, as its page says them; any other row its label.
+    Album(&'a albums::SongWords),
+    /// What Search says of each, by the row's place among the rows drawn.
+    Said(&'a [search::RowSaid<'a>]),
+}
+
+/// `name` from (`x`, `y`) in its `style`, and after it " · " and `aside` in
+/// the style of what stands `back`, the two cut as one line in `room` cells.
+/// Cut inside the name, the line is the name's alone.
+fn put_named(frame: &mut Frame, (x, y): (u16, u16), room: usize, (name, style): (&str, Style), (aside, back): (Option<&str>, Style)) {
+    let words = match aside {
+        Some(aside) => format!("{name} · {aside}"),
+        None => name.to_string(),
+    };
+    let shown = bar::clip(&words, room);
+    let name = if shown.starts_with(name) { name } else { &*shown };
+    put(frame, x, y, name, style);
+    put(frame, x + crate::kit::width(name) as u16, y, &shown[name.len()..], back);
+}
+
+/// [`draw_marked_rows`] whose rows say what `words` has for them.
 #[allow(clippy::too_many_arguments)]
 fn draw_worded_rows(
     frame: &mut Frame,
@@ -2576,7 +2772,7 @@ fn draw_worded_rows(
     selected: Option<usize>,
     pane: List,
     queue_plus: bool,
-    album: Option<&albums::SongWords>,
+    words: Words,
 ) {
     let tab = pane.tab().unwrap_or(Tab::Files);
     let row_act = |i: usize| Act::PaneRow(pane, i, RowVerb::Open);
@@ -2588,11 +2784,21 @@ fn draw_worded_rows(
         let y = list.y + row as u16;
         let rect = Rect { x: list.x, y, width: list.width, height: 1 };
         let hover = ui.hovers(rect);
+        // Search's box asks the server: what it found stands until the answer.
+        if pane != List::Search {
+            ui.note_narrowed(rect);
+        }
         let is_sel = *index == selected.unwrap_or(usize::MAX);
         if is_sel {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
         let name_width = list.width as usize - 10;
+        // What the verbs under the pointer leave of it.
+        let beside_verbs = name_width.saturating_sub(12);
+        let said = match words {
+            Words::Said(said) => said.get(row),
+            _ => None,
+        };
         match entry {
             Entry::Track { label, track } => {
                 let is_playing = playing == Some(track.filepath.as_str());
@@ -2608,9 +2814,13 @@ fn draw_worded_rows(
                 } else if let Some(mark) = marks.get(row).copied().flatten() {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
-                let words = |frame: &mut Frame, room: usize| match album {
-                    Some(album) => album.put(frame, (list.x + 2, y), room, track, style, is_sel),
-                    None => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                let put_words = |frame: &mut Frame, verbs: bool| {
+                    let room = if verbs { beside_verbs } else { name_width };
+                    match (words, said) {
+                        (Words::Album(album), _) => album.put(frame, (list.x + 2, y), (room, verbs), track, style, is_sel),
+                        (_, Some(said)) => said.put(frame, (list.x + 2, y), verbs, (name_width, beside_verbs), style, is_sel),
+                        _ => put(frame, list.x + 2, y, &bar::clip(label, room), style),
+                    }
                 };
                 // A right click opens the row's sheet (track-actions
                 // contract, entry point 1).
@@ -2625,7 +2835,7 @@ fn draw_worded_rows(
                         ("[+]", queue_act(*index), t!("gui.files.queue_tip")),
                         (if legacy_conhost() { "[.]" } else { "[⋯]" }, more_act(*index), t!("gui.act.more_tip")),
                     ];
-                    words(frame, name_width.saturating_sub(12));
+                    put_words(frame, true);
                     ui.click(rect, row_act(*index));
                     let mut x = rect.right() - 3;
                     for (glyph, act, tip) in verbs.into_iter().rev() {
@@ -2638,7 +2848,7 @@ fn draw_worded_rows(
                         x = x.saturating_sub(4);
                     }
                 } else {
-                    words(frame, name_width);
+                    put_words(frame, false);
                     let time = track.metadata.duration.map(bar::fmt_time).unwrap_or_default();
                     let tstyle = if is_sel { sel() } else { dim() };
                     put(frame, rect.right() - 1 - time.chars().count() as u16, y, &time, tstyle);
@@ -2652,198 +2862,43 @@ fn draw_worded_rows(
                     (false, false) if matches!(other, Entry::Parent) => dim(),
                     (false, false) => Style::default(),
                 };
-                // A drill row's trailing count or year — "Ambient (12)",
-                // "Dummy (1994)" — reads dim (library-rooms contract, clause 2).
-                let label = other.label();
-                let (main, suffix) = match (matches!(other, Entry::Node { .. }), label.rfind(" (")) {
-                    (true, Some(at)) if label.ends_with(')') => (&label[..at], &label[at..]),
-                    _ => (label, ""),
-                };
-                let shown = bar::clip(main, name_width.saturating_sub(suffix.chars().count()));
-                put(frame, list.x + 2, y, &shown, style);
+                if let Some(said) = said {
+                    said.put(frame, (list.x + 2, y), false, (name_width, beside_verbs), style, is_sel);
+                } else {
+                    // A drill row's trailing count or year — "Ambient (12)",
+                    // "Dummy (1994)" — reads dim (library-rooms contract, clause 2).
+                    let label = other.label();
+                    let (main, suffix) = match (matches!(other, Entry::Node { .. }), label.rfind(" (")) {
+                        (true, Some(at)) if label.ends_with(')') => (&label[..at], &label[at..]),
+                        _ => (label, ""),
+                    };
+                    // In cells, not characters: a Japanese name's glyphs take
+                    // two each, and its count stood over the end of it.
+                    let shown = bar::clip(main, name_width.saturating_sub(crate::kit::width(suffix)));
+                    put(frame, list.x + 2, y, &shown, style);
+                    if !suffix.is_empty() {
+                        let sstyle = if is_sel { sel() } else { dim() };
+                        put(frame, list.x + 2 + crate::kit::width(&shown) as u16, y, suffix, sstyle);
+                    }
+                }
                 if let (Entry::Dir { .. }, Some(mark)) = (other, marks.get(row).copied().flatten()) {
                     keep_doors::draw_lead_mark(frame, ui, list.x, y, mark, is_sel);
                 }
-                if !suffix.is_empty() {
-                    let sstyle = if is_sel { sel() } else { dim() };
-                    put(frame, list.x + 2 + shown.chars().count() as u16, y, suffix, sstyle);
-                }
                 // Drill rows carry a dim right-hand column — a hit count,
                 // a closeness — the kit table's detail spot.
-                let detail = match other {
-                    Entry::Search { detail, .. }
-                    | Entry::Discover { detail, .. }
-                    | Entry::Setting { detail, .. }
-                    | Entry::Sonic { detail, .. } => Some(detail.as_str()),
+                let detail = said.and_then(|said| said.detail.as_deref()).or(match other {
+                    Entry::Search { detail, .. } | Entry::Sonic { detail, .. } => Some(detail.as_str()),
                     _ => None,
-                };
+                });
                 if let Some(detail) = detail.filter(|d| !d.is_empty()) {
                     let shown = bar::clip(detail, 14);
                     let dstyle = if is_sel { sel() } else { dim() };
-                    put(frame, rect.right() - 1 - shown.chars().count() as u16, y, &shown, dstyle);
+                    put(frame, rect.right() - 1 - crate::kit::width(&shown) as u16, y, &shown, dstyle);
                 }
                 ui.click(rect, row_act(*index));
             }
         }
     }
-}
-
-/// Search: the query card, the five class chips (the search params — the
-/// server answers every class at once, so the choice is instant), and the
-/// App's Search pane beneath: the class menu with hit counts, then
-/// whatever a drill opened — artists into albums into tracks, all through
-/// the shared state machine.
-fn draw_search(frame: &mut Frame, gui: &mut Gui, content: Rect) {
-    if !gui.app.connected {
-        servers::draw_disconnected(frame, gui, content, 0);
-        return;
-    }
-
-    // The query card: a kit input — accent border and caret while it takes
-    // keys, dim at rest, one click to wake it.
-    let editing = gui.app.editing_query;
-    let card = Rect { x: content.x, y: content.y, width: content.width, height: 3 };
-    let card_hover = gui.ui.hovers(card);
-    let border = if editing {
-        Style::default().fg(th().accent)
-    } else if card_hover {
-        Style::default().fg(th().bright)
-    } else {
-        dim()
-    };
-    let block = ratatui::widgets::Block::default()
-        .borders(ratatui::widgets::Borders::ALL)
-        .border_type(ratatui::widgets::BorderType::Rounded)
-        .border_style(border);
-    let inner = block.inner(card);
-    frame.render_widget(block, card);
-    let field = inner.width.saturating_sub(2) as usize;
-    if editing {
-        let cursor = gui.app.query.chars().count();
-        text_field(frame, &mut gui.ui, inner.x + 1, inner.y, &gui.app.query, cursor, field as u16, Style::default());
-    } else if gui.app.query.is_empty() {
-        put(frame, inner.x + 1, inner.y, &t!("gui.search.placeholder"), dim());
-    } else {
-        put(frame, inner.x + 1, inner.y, &bar::clip(&gui.app.query, field), Style::default());
-    }
-    gui.ui.click(card, Act::EditQuery);
-    gui.ui.tip_keyed(card, t!("gui.search.edit_tip").to_string());
-
-    // The class chips: toggle words wearing their state (the bar's toggle
-    // grammar), the chip cursor as the one selection bg.
-    let mut x = content.x;
-    let chips_y = content.y + 3;
-    for (i, class) in SEARCH_CLASSES.iter().enumerate() {
-        let label = class_label(*class);
-        let rect = Rect { x, y: chips_y, width: label.chars().count() as u16, height: 1 };
-        let hover = gui.ui.hovers(rect);
-        let style = if gui.chip == i && gui.cursor.is_none() && !editing {
-            sel().add_modifier(Modifier::BOLD)
-        } else if hover {
-            bright_bold()
-        } else if gui.classes_on[i] {
-            Style::default().fg(th().ok).add_modifier(Modifier::BOLD)
-        } else {
-            dim()
-        };
-        put(frame, x, chips_y, &label, style);
-        gui.ui.click(rect, Act::Chip(i));
-        x += rect.width + 2;
-    }
-
-    // The summary (the App's own words) — or the busy line while the
-    // reply is out.
-    if let Some(summary) = gui.app.search_summary.clone() {
-        put(frame, content.x, chips_y + 1, &bar::clip(&summary, content.width as usize), dim());
-    }
-
-    if gui.app.search_hits.is_none() {
-        return;
-    }
-
-    // The pane, class-filtered at the MENU level only: a chip turned off
-    // hides its class row; inside a drill every row shows. Rows pair with
-    // their pane index, so clicks land on the right entry either way.
-    let entries = &gui.app.search.entries;
-    let at_menu = entries.iter().all(|e| matches!(e, Entry::Search { .. }));
-    let visible_rows: Vec<(usize, &Entry)> = entries
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| match e {
-            Entry::Search { node: SearchNode::Class(c), .. } if at_menu => {
-                gui.classes_on[class_idx(*c)]
-            }
-            _ => true,
-        })
-        .collect();
-
-    let list = Rect {
-        x: content.x,
-        y: chips_y + 3,
-        width: content.width - 2,
-        height: content.height.saturating_sub(6 + 2),
-    };
-    if visible_rows.is_empty() {
-        put(frame, list.x, list.y, &t!("gui.files.empty"), dim());
-        return;
-    }
-    let selected = gui.app.search.state.selected();
-    let sel_pos = selected.and_then(|sel| visible_rows.iter().position(|(i, _)| *i == sel));
-    let (first, visible) = gui.search_view.window(visible_rows.len(), sel_pos, list.height as usize);
-    let shown = gui.search_view.shown(selected);
-    // A connected server's song hits wear their songs' copies (the user's
-    // 2026-10-27 call): asked for the hits on screen, by the query they
-    // answer — never while it is being typed.
-    let total = visible_rows.len();
-    let indices: Vec<usize> = visible_rows[first..first + visible].iter().map(|(i, _)| *i).collect();
-    if gui.app.session.peer.is_some() && !gui.app.editing_query {
-        // The block of hits that holds those on screen.
-        let near: Vec<usize> = visible_rows[keep_doors::near(first, visible, total)].iter().map(|(i, _)| *i).collect();
-        search_marks(gui, &near);
-    }
-    let entries = &gui.app.search.entries;
-    let rows: Vec<(usize, &Entry)> = indices.iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
-    let marks = keep_doors::row_marks(&gui.app, &rows, false);
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
-    draw_marked_rows(
-        frame,
-        &mut gui.ui,
-        playing,
-        &rows,
-        &marks,
-        list,
-        shown,
-        List::Search,
-        gui.app.capture.is_none(),
-    );
-    scroll_list(
-        frame,
-        &mut gui.ui,
-        Rect { x: content.right() - 1, y: list.y, width: 1, height: list.height },
-        total,
-        visible,
-        first,
-        Act::ScrollBy(List::Search, -1),
-        Act::ScrollBy(List::Search, 1),
-        |first| Act::ScrollTo(List::Search, first),
-    );
-}
-
-/// Search's marks on a connected server, asked of the App's holder (the
-/// user's 2026-10-27 call): the song hits on screen or near — the pane's
-/// rows at `indices` — by the query on the card.
-fn search_marks(gui: &mut Gui, indices: &[usize]) {
-    fn rows_of<'a>(app: &'a App, indices: &[usize]) -> Vec<(usize, &'a Entry)> {
-        indices.iter().filter_map(|&i| app.search.entries.get(i).map(|e| (i, e))).collect()
-    }
-    let query = gui.app.query.clone();
-    let rows_sig = keep_doors::sig(|h| {
-        use std::hash::Hash;
-        query.hash(h);
-        keep_doors::hash_rows(&rows_of(&gui.app, indices), h);
-    });
-    let page = crate::tui::app::keep::MarksPage::Search(query);
-    keep_doors::ask(gui, page, keep_doors::Own::None, rows_sig, |app| keep_doors::list_rows(&rows_of(app, indices), false));
 }
 
 fn draw_settings(frame: &mut Frame, gui: &mut Gui, content: Rect) {
@@ -2858,16 +2913,18 @@ fn draw_settings(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     put(frame, content.x, content.y + 13, &t!("gui.set.display_group"), dim());
 
     // The blend row's label pads to a column in cells (a translation may be
-    // wider than the English), and its - and + cells are placed off that
-    // same width below, so the drawn glyphs and their hit cells agree.
+    // wider than the English), its value to four (off is a word), and its -
+    // and + cells are placed off those same widths below, so the drawn
+    // glyphs and their hit cells agree.
     let blend_name = t!("gui.set.blend").to_string();
     let blend_w = crate::kit::width(&blend_name).max(14);
+    let blend = fmt_blend(gui.app.crossfade);
     let rows: [(String, String); SET_ROWS] = [
         (
             format!(
-                "{blend_name}{} -  {:>4}  +",
+                "{blend_name}{} -  {}{blend}  +",
                 " ".repeat(blend_w - crate::kit::width(&blend_name)),
-                fmt_blend(gui.app.crossfade)
+                " ".repeat(4usize.saturating_sub(crate::kit::width(&blend)))
             ),
             t!("gui.set.blend_desc").to_string(),
         ),
@@ -2976,6 +3033,7 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
         return true;
     }
+    gui.app.rows_in_use();
     // The quit's gate during a sync holds every key but Ctrl+C (clause 57).
     if device::quit_gate_open(gui) {
         device::quit_gate_key(gui, key);
@@ -2987,10 +3045,19 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if gui.screen == Screen::Device && device::writing(gui) {
         return device::handle_key(gui, key);
     }
-    // Auto DJ's chooser owns the keyboard while it is up, and Esc leaves the
-    // opening-song road; then the servers surfaces: an open modal owns the
-    // keyboard outright, the room takes its row keys, and everything else
-    // falls through untouched.
+    // The mini player draws no window. One left up, or a dialog of the
+    // page's, waits for the room to be drawn in, and no key answers it unseen:
+    // the keys that work are the player's (mini-player contract, clause 9).
+    if gui.hides_a_window() {
+        return match key.code {
+            KeyCode::Char('q') => true,
+            KeyCode::Char(' ' | 'p' | 'n' | '-' | '+' | '=') => transport_key(gui, key.code).unwrap_or(false),
+            _ => false,
+        };
+    }
+    // Auto DJ's chooser owns the keyboard while it is up; then the servers
+    // surfaces: an open modal owns the keyboard outright, the room takes its
+    // row keys, and everything else falls through untouched.
     if let Some(quit) = actions::handle_key(gui, key) {
         return quit;
     }
@@ -3023,6 +3090,18 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     {
         return quit;
     }
+    // A pick armed in the Library goes with the user to the other screens,
+    // its banner too, and the first Esc is the pick's there as well: let go
+    // as the banner's [X] lets it go, home to the room that asked. What
+    // stands on top closes first. The DJ's first song was asked from no
+    // room, so its screen stays up and the next Esc is the screen's own.
+    if key.code == KeyCode::Esc
+        && gui.screen != Screen::Library
+        && gui.app.capture.is_some()
+        && !gui.esc_is_above()
+    {
+        return gui.act(Act::CaptureCancel);
+    }
     // The Now Playing screen has no rooms and no queue panel: the TUI's
     // view has its own queue tab, and the screen's keys are the view's.
     if gui.screen == Screen::NowPlaying {
@@ -3042,12 +3121,17 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
     if gui.screen == Screen::Device {
         return device::handle_key(gui, key);
     }
-    let browse = gui.browse_room()
-        && gui.app.connected
+    let free = gui.app.connected
         && !actions::modal_open(gui)
         && !dj::modal_open(gui)
         && !sonic::modal_open(gui)
         && !playlists::modal_open(gui);
+    // Search's box while it is taking text: ahead of the queue panel, whose
+    // `C` clears the queue, and of an armed pick's Esc. One Esc, one layer.
+    if free && let Some(quit) = search::box_key(gui, key) {
+        return quit;
+    }
+    let browse = gui.browse_room() && free;
     // The bar's filter owns the keyboard while it is taking text (the
     // App's prompt claims the editing keys; the arrows fall through so
     // the narrowed list can be walked mid-thought). This gate outranks
@@ -3111,53 +3195,22 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
             _ => {}
         }
     }
-    // A taste room's window list or seeds modal drawn over a standing pick
-    // takes Esc first: the modal closes, and the next Esc lets the pick go
-    // (one Esc, one layer). Its room's keys come below, and the bar's own
-    // keys own every key while a modal is up.
-    let bar_modal = gui.screen == Screen::Library
-        && ((gui.active == DISCOVER_NAV && discover::taste_bar::modal_open(&gui.discover.bar))
-            || peer_recs::modal_open(gui));
-    // An armed pick is the loudest thing on screen after the filter: Esc
+    // An armed pick is the loudest thing on screen after the fields and the
+    // windows (the rooms' own dialogs and lists have their keys below): Esc
     // stops picking before it stows a cursor or climbs a level, and goes
     // home to the room that asked — the App's own Cancel contract,
-    // followed on this surface too.
+    // followed on this surface too (sonic-path clause 12, discovery-page
+    // clause 14, peer-recs build plan D32, auto-dj clause 65). Once it is
+    // gone: a Cancel some other prompt took ended that prompt, and the pick
+    // still stands (one Esc, one layer).
     if key.code == KeyCode::Esc
-        && !bar_modal
-        && matches!(gui.app.capture, Some(crate::tui::app::Capture::Sonic(_)))
+        && !gui.esc_is_above()
+        && let Some(pick) = gui.app.capture
     {
-        gui.forward(Action::Cancel);
-        gui.active = SONIC_NAV;
-        gui.app.tab = Tab::SonicPath;
-        return false;
-    }
-    // The Discover room's pick likewise goes home (discovery-page clause
-    // 14).
-    if key.code == KeyCode::Esc
-        && !bar_modal
-        && gui.app.capture == Some(crate::tui::app::Capture::TasteSeed)
-    {
-        // The Peer recs room's pick goes home to it (peer-recs build plan
-        // D32), read before the Cancel lets it go.
         let room_pick = peer_recs::picking(&gui.app);
-        gui.forward(Action::Cancel);
-        if room_pick {
-            peer_recs::returned(gui);
-        } else {
-            discover::returned(gui);
-        }
-        return false;
-    }
-    // Auto DJ's seed pick goes home to the Seeds sheet (auto-dj clause 65)
-    // — once it is gone: a Cancel a Search query edit took only ended that
-    // edit, and the pick still stands (one Esc, one layer).
-    if key.code == KeyCode::Esc
-        && !bar_modal
-        && let Some(crate::tui::app::Capture::Seeds(list)) = gui.app.capture
-    {
-        gui.forward(Action::Cancel);
+        gui.cancel();
         if gui.app.capture.is_none() {
-            dj::seeds_returned(gui, list);
+            gui.pick_home(pick, room_pick);
         }
         return false;
     }
@@ -3183,29 +3236,16 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         return quit;
     }
     let settings = gui.active == SETTINGS_NAV;
-    let files = gui.active == FILES_NAV;
-    let search = gui.active == SEARCH_NAV;
-    // The query box owns the keyboard while it is taking text — q, the
-    // digits and the transport letters are all just letters here.
-    if search && gui.app.editing_query {
-        match key.code {
-            KeyCode::Enter => {
-                // The query typed is the list walked (the kit's list-cursor
-                // law): the hits arrive with the cursor up on the first.
-                gui.forward(Action::Submit);
-                gui.search_view.pick_up();
-            }
-            KeyCode::Esc => gui.forward(Action::Cancel),
-            KeyCode::Backspace => gui.forward(Action::Backspace),
-            KeyCode::Char(c) => gui.forward(Action::Input(c)),
-            _ => {}
-        }
-        return false;
-    }
+    // With no session Files shows no row for a key to work (the list rooms'
+    // rule): the rows kept for the same server's return are out of sight.
+    let files = gui.active == FILES_NAV && gui.app.connected;
     // Keep a copy's `c` in the browse rooms — the held row or card, else
     // the page's own subject (keep-a-copy spec §4.9) — and `C`, the Copies
     // list (the user's 2026-10-27 decision).
     if let Some(quit) = keep_doors::room_key(gui, key) {
+        return quit;
+    }
+    if let Some(quit) = search::handle_key(gui, key) {
         return quit;
     }
     match key.code {
@@ -3238,8 +3278,12 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         // `/` is the search key everywhere, the TUI's own habit: land on
         // Search with the query box open.
         KeyCode::Char('/') => {
-            gui.active = SEARCH_NAV;
-            gui.cursor = None;
+            // By the nav's own door, so the room left is left whole. With
+            // Search up already the box alone: the door would clear a note
+            // about the search.
+            if gui.active != SEARCH_NAV {
+                gui.act(Act::Nav(SEARCH_NAV));
+            }
             return gui.act(Act::EditQuery);
         }
         KeyCode::Down if settings => {
@@ -3281,25 +3325,6 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         // Add from YouTube's door: `y`, under every word its spot shows and
         // where the word gave way — no letter on screen (TermFiles F1).
         KeyCode::Char('y') if files && ytdl_here::door_live(gui) => ytdl_here::open(gui),
-        // Search browsing: the same pane keys as Files, plus the chip
-        // cursor on ←/→ and `t` to flip the class under it.
-        KeyCode::Down if search => gui.walk(List::Search, Action::Down),
-        KeyCode::Up if search => gui.walk(List::Search, Action::Up),
-        KeyCode::Enter if search => gui.row_verb(List::Search, Action::Activate),
-        KeyCode::Char('h') | KeyCode::Backspace if search => {
-            gui.seat(List::Search);
-            gui.forward(Action::Back);
-        }
-        KeyCode::Char('a') if search => gui.row_verb(List::Search, Action::AddToQueue),
-        KeyCode::Char('N') if search => gui.row_verb(List::Search, Action::AddNext),
-        KeyCode::Char('P') if search => gui.row_verb(List::Search, Action::PlayNow),
-        KeyCode::Esc if search && gui.search_view.held => gui.search_view.stow(),
-        KeyCode::Left if search => gui.chip = gui.chip.saturating_sub(1),
-        KeyCode::Right if search => gui.chip = (gui.chip + 1).min(SEARCH_CLASSES.len() - 1),
-        KeyCode::Char('t') if search => {
-            let chip = gui.chip;
-            return gui.act(Act::Chip(chip));
-        }
         KeyCode::Esc => gui.cursor = None,
         KeyCode::Left => {
             if let Some(row) = gui.cursor.filter(|_| settings) {
@@ -3339,8 +3364,8 @@ fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
 
 /// The transport's letters as the Library binds them — Space, `p`, `n`,
 /// `s`, `r`, `A`, `-`, `+` and `=` — for a screen that takes them outside
-/// the Library's own tail (the Admin tab's hallway). `None` when `code` is
-/// none of them; else whether to quit.
+/// the Library's own tail (the Admin tab's hallway, the mini player over a
+/// window). `None` when `code` is none of them; else whether to quit.
 fn transport_key(gui: &mut Gui, code: KeyCode) -> Option<bool> {
     let act = match code {
         KeyCode::Char(' ') => Act::PlayPause,
@@ -3507,7 +3532,13 @@ where
     while let Ok(ev) = ctx.channels.event_rx.try_recv() {
         // The servers layer looks first: session answers that would
         // land on the TUI's connect screen open the GUI's form instead.
-        servers::observe(gui, &ev);
+        // One that it keeps is news to nobody after it.
+        if !servers::observe(gui, &ev) {
+            ctx.dirty = true;
+            continue;
+        }
+        // A pasted code's, taken, is like any other from here on.
+        let ev = ev.undialled();
         torrent::observe(gui, &ev);
         ytdl::observe(gui, &ev);
         // A random pick that lands while results are up owes them a
@@ -3516,6 +3547,8 @@ where
         let sonic_random = matches!(ev, Event::SonicRandom { .. });
         let connected = matches!(ev, Event::Connected { .. });
         let was_results = gui.app.sonic.view == crate::tui::app::SonicView::Results;
+        // A room's list still on its way as the session ends comes to nothing.
+        let waited = gui.app.connected && gui.app.library.loading;
         // A status that says what the last one said changes nothing on
         // screen: paused or stopped, the audio thread repeats itself every
         // tick. Nor does a Peer recs clip's report that leaves the room
@@ -3523,22 +3556,37 @@ where
         // tick, and its bar moves a cell in a tenth of the clip.
         let repeat = matches!(&ev, Event::Status(status) if *status == gui.app.status);
         let clip = matches!(ev, Event::Aside(_)).then(|| peer_recs::clip_face(gui));
-        let effects = gui.app.apply_event(ev);
+        // A folder that another ask's failure had put back, there after all:
+        // it opens at its top, as by a press.
+        let place = matches!(ev, Event::Listing { .. }).then(|| gui.files_place());
+        let effects = servers::app_hears(gui, ev);
+        if place.is_some_and(|was| was != gui.files_place()) {
+            gui.files_view.reveal = true;
+        }
         let repeat = repeat || clip.is_some_and(|was| was == peer_recs::clip_face(gui));
         ctx.dirty |= !repeat || !effects.is_empty();
         gui.pend(effects);
         if sonic_random {
             sonic::random_landed(gui, was_results);
         }
+        // The room has not been asked then: it asks as a session is up again,
+        // the same server's too, whose number is the one it was asked under.
+        if waited && !gui.app.connected {
+            gui.room_gen = None;
+        }
         // A room open through a switch or a late connect asked the old
         // server, or none: it asks this one now.
-        if connected {
-            gui.reopen_room();
+        if connected && gui.app.connected {
             stats::reopen(gui);
             admin::reopen(gui);
             dj::reopen(gui);
+            gui.reopen_room();
         }
     }
+    // A session that came under another screen, or none before it: the room
+    // asks as the Library is up again, whatever brought it back, before its
+    // old rows are drawn.
+    ctx.dirty |= gui.settle_room();
     // The Peer recs room settles what the fold changed under it, before
     // anything is drawn: a gate gone mid-visit yields to Files in this
     // frame, and a room pick's refusal is worded once (peer-recs build plan
@@ -3547,6 +3595,7 @@ where
     peer_recs::settle(gui);
     ctx.dirty |= settled != (gui.active, gui.note.clone());
     ctx.dirty |= servers::poll(gui);
+    ctx.dirty |= servers::hand_over(gui);
     ctx.dirty |= torrent::poll(gui);
     // Add from YouTube's lookups and folder checks, and its job tracker's
     // turn: answers in, polls and the POSTs that are due out, its news.
@@ -3559,16 +3608,24 @@ where
         control::pump(gui, rx);
         ctx.dirty = true;
     }
+    // Last, whatever came or was let go above: a sign-in that waits opens
+    // where nothing stands in its way.
+    ctx.dirty |= servers::settle(gui);
 
     // A SaveSession about to be dispatched writes the config behind
     // this copy's back — a Quick Connect add mints a whole new entry
     // there. Reload after, so the dropdown and the room list it.
     let saving = saves_config(&gui.pending);
+    // A parent's list may name the server that is browsed no longer: what it
+    // is called and whose it is, from before the list is folded in.
+    let lists = gui.pending.iter().any(|e| matches!(e, Effect::SavePeers { .. }));
+    let browsed = if lists { servers::browsed_peer(gui) } else { None };
     if gui.pending.iter().any(tui::awaits_answer) {
         ctx.asked.arm();
     }
     let ch = &ctx.channels;
-    tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+    let unsaved = tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+    ctx.dirty |= say_unsaved(gui, unsaved);
     ctx.saver.tick(&gui.app);
     // A stowed ← →'s debounce that this tick ends is news though nothing
     // goes out: it may draw the tab's kept answer, or take `↻ asking…`
@@ -3581,8 +3638,20 @@ where
         gui.flush_prefs();
     }
     if saving && let Ok(fresh) = config::load() {
+        let renumbered = config::renumbered(&gui.config.servers, &fresh.servers);
         gui.config = fresh;
         refresh_book(gui);
+        // One added again under another number is followed there by all that
+        // is kept of it (multi-server contract, clause 22).
+        for (was, now) in &renumbered {
+            servers::light_follows(gui, was, now);
+            let effects = gui.app.renumbered(was, now);
+            gui.pend(effects);
+            gui.save_soon();
+        }
+        if let Some(was) = browsed {
+            servers::no_longer_listed(gui, was);
+        }
         ctx.dirty = true;
     }
     if !ctx.gate || ctx.dirty || host.must_draw() || moving(gui) || ctx.drawn.elapsed() >= REDRAW_ANYWAY {
@@ -3667,6 +3736,7 @@ where
 fn input(gui: &mut Gui, ctx: &mut Ctx, event: TermEvent) -> Flow {
     match event {
         TermEvent::Key(key) if key.kind == KeyEventKind::Press => {
+            gui.pressed();
             gui.ui.dismiss_tooltip();
             // The chrome's tooltips likewise keep away for the dwell.
             #[cfg(feature = "window")]
@@ -3692,6 +3762,9 @@ fn input(gui: &mut Gui, ctx: &mut Ctx, event: TermEvent) -> Flow {
             }
         }
         TermEvent::Mouse(mouse) => {
+            if matches!(mouse.kind, MouseEventKind::Down(_)) {
+                gui.pressed();
+            }
             let at = Position { x: mouse.column, y: mouse.row };
             // Apple Terminal's release echo — the second click pair its
             // physical release sends after every click — is dropped whole,
@@ -3848,10 +3921,15 @@ fn input(gui: &mut Gui, ctx: &mut Ctx, event: TermEvent) -> Flow {
         }
         // A paste, whole: bracketed paste is on only while Add from
         // YouTube's link field or Add torrent's room wants one (the window
-        // hands its clipboard over the same way, `Face::takes_paste`).
+        // hands its clipboard over the same way, `Face::takes_paste`). It is
+        // on where the mini player hides the field's window too, and what
+        // comes is dropped: typed out, it would be the player's keys.
         TermEvent::Paste(text) => {
             gui.ui.dismiss_tooltip();
             gui.ui.caret_touch();
+            if gui.hides_a_window() {
+                return Flow::Continue;
+            }
             if torrent::wants_paste(gui) {
                 torrent::paste(gui, &text);
             } else {
@@ -3898,6 +3976,15 @@ fn event_loop(
     }
 }
 
+/// Whether the Visualizer tab is on screen and its picture moves. Not in the
+/// mini player, which draws no screen: only a frame of the tab says that its
+/// picture came to rest, so with the window shrunk over it a paused tab was
+/// never still, and the loop kept thirty frames a second for a picture
+/// nobody saw, as long as the window stayed small.
+fn viz_moving(gui: &Gui) -> bool {
+    !gui.device.mini && gui.app.drawing_audio()
+}
+
 /// How long the pass waits for input before the next one.
 fn next_wait(gui: &Gui) -> Duration {
     // Effects this pass made after its dispatch go out at the top of the
@@ -3916,7 +4003,7 @@ fn next_wait(gui: &Gui) -> Duration {
     // caret wants its next frame ON the flip, not a poll tick after it.
     if gui.hot {
         HOT
-    } else if gui.app.drawing_audio() || vizwin::wants_frames(gui) {
+    } else if viz_moving(gui) || vizwin::wants_frames(gui) {
         // The visualizer tab, moving: the TUI's thirty frames a second —
         // and the visualizer window's feed, at the same pace, while it
         // has anything to say (silence, once settled, is said once).
@@ -3942,7 +4029,7 @@ fn next_wait(gui: &Gui) -> Duration {
 /// its footer counts the seconds (mp3-player-screen contract, clause 57).
 fn moving(gui: &mut Gui) -> bool {
     gui.hot
-        || gui.app.drawing_audio()
+        || viz_moving(gui)
         || gui.ui.stale()
         || stats::stale(gui)
         || matches!(gui.screen, Screen::Admin | Screen::Device)
@@ -4170,21 +4257,17 @@ impl Gui {
     }
 
     /// A session (re)connected: the active room opens on the new server —
-    /// its opener ran against the old one, or before any — and a peer's
-    /// hidden rooms yield to Files (library-rooms clause 23, playlists
-    /// clause 26).
+    /// its opener ran against the old one, or before any — and one the
+    /// session has not yields to Files (library-shell clause 3). Under
+    /// another screen it waits for the Library ([`Gui::settle_room`]).
     fn reopen_room(&mut self) {
         if self.screen != Screen::Library || !self.app.connected {
             return;
         }
+        // Asked now, by whichever way out below.
+        self.room_gen = Some(self.app.session_gen());
         // The mood Filters' draft was the old session's room's.
         self.moods.draft = None;
-        if self.app.session.peer.is_some()
-            && matches!(self.active, PLAYLISTS_NAV | LAST_PLAYED_NAV | MOST_PLAYED_NAV | RATED_NAV)
-        {
-            self.act(Act::Nav(FILES_NAV));
-            return;
-        }
         // The Discover room asks the new server — or yields to Files when
         // the row went with the ping or the session is a peer's
         // (discovery-page clause 1).
@@ -4198,6 +4281,15 @@ impl Gui {
             peer_recs::reopen(self);
             return;
         }
+        // Any other room whose row went with the session yields to Files as
+        // well: a peer's four (library-rooms clauses 23 and 37), and the
+        // sonic room, whose menu would stand over Files. Add YouTube yields
+        // by itself, once what hangs over it is let go (`ytdl::poll`).
+        if self.active != YOUTUBE_NAV && !nav::shown(self, self.active) {
+            self.sonic.menu = None;
+            self.act(Act::Nav(FILES_NAV));
+            return;
+        }
         if let Some(root) = library::root_of(self.active) {
             library::open(self, root);
         } else if self.active == ALBUMS_NAV {
@@ -4206,8 +4298,10 @@ impl Gui {
             let effects = self.app.open_library_node(node, true);
             self.pend(effects);
             // The Discover room's "Open on {server}": the album, once that
-            // server's session answers (discovery-page clause 103).
-            if let Some(node) = self.discover.open_on.take().filter(|_| self.app.session.peer.is_some()) {
+            // server's session answers (discovery-page clause 103). As any
+            // other's comes up, it is waited for no longer.
+            let waits = self.discover.open_on.take();
+            if let Some((_, node)) = waits.filter(|(id, _)| config::same_server(id, &self.app.session.server_id)) {
                 self.albums.wall.held = false;
                 self.albums.wall.tracks.scroll = 0;
                 self.albums.wall.tracks.stow();
@@ -4217,7 +4311,25 @@ impl Gui {
         } else if self.active == PLAYLISTS_NAV {
             let effects = self.app.open_library_node(crate::tui::worker::LibraryNode::Playlists, true);
             self.pend(effects);
+        } else if self.active == SEARCH_NAV {
+            search::arrive(self);
         }
+    }
+
+    /// The room asks the server it stands on, by whatever door the Library
+    /// came back: where the session is not the one the room was asked under,
+    /// it is opened anew. `Connected` finds no room under Stats or Now
+    /// Playing, and what brings the Library back opens none. A session that
+    /// came back to the same server opens none twice, for its number stands,
+    /// but for a room whose list was still on its way as the last one ended:
+    /// that has no number. True when the room was opened.
+    fn settle_room(&mut self) -> bool {
+        let stands = self.screen != Screen::Library || !self.app.connected;
+        if stands || self.room_gen == Some(self.app.session_gen()) {
+            return false;
+        }
+        self.reopen_room();
+        true
     }
 
     /// Whether the screen keeps its tips line under the bar — the bar and
@@ -4241,8 +4353,16 @@ impl Gui {
         self.modal_but_the_gate() || device::quit_gate_open(self)
     }
 
-    /// Whether any modal but the quit's gate is up. The gate lays no guard:
-    /// what is under it still takes its presses.
+    /// Whether something stands over the room's header line and takes the
+    /// press from the words on it: a modal, the quit's gate among them, or
+    /// the server menu. Such a word (Keep a copy's, the YouTube door's)
+    /// stays drawn, at rest, so the line does not jump as these come and go.
+    fn line_dead(&self) -> bool {
+        self.modal_open() || self.servers.drop_open
+    }
+
+    /// Whether any modal but the quit's gate is up. The gate's guard is its
+    /// own box's: what stands beside the box still takes its presses.
     fn modal_but_the_gate(&self) -> bool {
         actions::modal_open(self)
             || dj::modal_open(self)
@@ -4256,10 +4376,119 @@ impl Gui {
             || ytdl::modal_open(self)
     }
 
+    /// Whether a window of the GUI's is up on a screen where it hears the
+    /// keys: [`Gui::modal_but_the_gate`], but Playlists', Sonic path's,
+    /// Discover's own and Keep a copy's are the Library's, and Discover's own
+    /// are its room's. One left standing where it is not drawn holds no key,
+    /// and counted there it would leave Esc doing nothing.
+    fn window_here(&self) -> bool {
+        actions::modal_open(self)
+            || dj::modal_open(self)
+            || peer_recs::modal_open(self)
+            || moods::is_open(self)
+            || self.servers.modal_open()
+            || self.torrent.modal_open()
+            || ytdl::modal_open(self)
+            || (self.screen == Screen::Library
+                && (sonic::modal_open(self)
+                    || playlists::modal_open(self)
+                    || keep_doors::window_open(self)
+                    || (self.active == DISCOVER_NAV && discover::modal_open(self))))
+    }
+
+    /// Whether a modal of the page or the room the screen hosts is up: the
+    /// Stats page's, the Admin room's, the MP3 Player page's, each on its
+    /// own screen.
+    fn page_modal_up(&self) -> bool {
+        match self.screen {
+            Screen::Library | Screen::NowPlaying => false,
+            Screen::Stats => stats::modal_up(self),
+            Screen::Admin => admin::modal_up(&self.admin),
+            Screen::Device => device::modal_up(self),
+        }
+    }
+
+    /// Whether a window may open that nobody has just asked for (multi-server
+    /// contract, clause 8): there is none up that hears the keys, no menu of
+    /// the servers, no gate before the quit, no dialog of the page's and no
+    /// picker lent to Now Playing; no write on the MP3 Player tab has the
+    /// keys; and it would be drawn, as in the mini player it is not.
+    fn free_for_a_window(&self) -> bool {
+        !(self.window_here()
+            || self.servers.drop_open
+            || device::quit_gate_open(self)
+            || self.page_modal_up()
+            || self.lent_picker_up()
+            || device::writing(self)
+            || self.device.mini)
+    }
+
+    /// Whether one of Auto DJ's pickers is up on Now Playing, which borrows
+    /// them: no window of the GUI's, and it has the keys.
+    fn lent_picker_up(&self) -> bool {
+        let panel = &self.app.dj_panel;
+        self.screen == Screen::NowPlaying && (panel.sources.is_some() || panel.genres.is_some())
+    }
+
+    /// Whether a window is up, or a dialog of the page's, that the mini player
+    /// does not draw. It waits for the room to be drawn in, and neither a key
+    /// nor a paste goes to it unseen (mini-player contract, clause 9).
+    fn hides_a_window(&self) -> bool {
+        self.device.mini && (self.window_here() || self.page_modal_up() || self.lent_picker_up())
+    }
+
+    /// Whether the field with the keys has words in it: a window that opens
+    /// by itself would take the next ones. The last frame's caret tells that a
+    /// field has them, and not the mode, which can outlast the session whose
+    /// rows were being narrowed. A field of the page's, on Admin and on the MP3
+    /// Player tab, gives its place and not its words, and Now Playing's word
+    /// field only the words.
+    fn typing_words(&self) -> bool {
+        if self.screen == Screen::NowPlaying {
+            return self.app.dj_keyword.as_ref().is_some_and(|word| !word.is_empty());
+        }
+        if self.ui.caret_at().is_none() {
+            return false;
+        }
+        match (self.screen, self.active) {
+            (Screen::Library, SEARCH_NAV) => search::box_open(self) && !self.app.query.is_empty(),
+            (Screen::Library, YOUTUBE_NAV) => !self.ytdl.draft.link.value().is_empty(),
+            (Screen::Library, TORRENT_NAV) => !self.torrent.magnet.value().is_empty(),
+            (Screen::Library, _) => {
+                self.app.filtering && self.browse_room() && !self.app.pane_for(self.browse_tab()).filter.is_empty()
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether the screen's own has Esc before an armed pick: Now Playing's
+    /// word field and the pickers lent to it, a modal of the page's, a field
+    /// of an Admin room's, and the MP3 Player tab always, whose Esc is the
+    /// page's (mp3-player-screen contract, clause 12). Not a row merely
+    /// selected on Stats or in a room, nor the log's highlight: nothing is
+    /// open there, and the pick goes first.
+    fn page_has_esc(&self) -> bool {
+        match self.screen {
+            Screen::Library => false,
+            Screen::NowPlaying => now::mode_up(self),
+            Screen::Stats => self.page_modal_up(),
+            Screen::Admin => self.page_modal_up() || admin::holds_keys(&self.admin),
+            Screen::Device => true,
+        }
+    }
+
+    /// Whether something stands above an armed pick and takes Esc first (one
+    /// Esc, one layer): a window, the server menu, or the screen's own. Both
+    /// places that let a pick go on Esc ask this, the Library's and the other
+    /// screens', and no list of their own.
+    fn esc_is_above(&self) -> bool {
+        self.window_here() || self.servers.drop_open || self.page_has_esc()
+    }
+
     /// Whether a modal is up that dims the whole window beneath it, strip
     /// and bar included (the Library's ruling 2; D-S3-3): every modal of the
     /// GUI's drawn this frame, on whichever screen it stands, but the quit's
-    /// gate, which lays no catcher, and the lists that hang from a control
+    /// gate, which holds no more than its box, and the lists that hang from a control
     /// (Recently played, First song's, a tile's, the taste menus, a YouTube
     /// song's), which hang over the window at rest as the server menu and
     /// quick config do (Q-S3-3 b). Each family's helper keeps the gate its
@@ -4275,6 +4504,16 @@ impl Gui {
             || self.servers.modal_open()
             || self.torrent.modal_open()
             || ytdl::dims(self)
+    }
+
+    /// What stands over the page that the screen hosts and egui draws, as
+    /// each of the three hosts tells it before its pass
+    /// (`studio::note_above`). The window dims for the GUI's own modals
+    /// alone: counted in, a modal of the page's would lose the scrim that it
+    /// lays itself.
+    #[cfg(feature = "window")]
+    fn above_the_page(&self) -> window::studio::Above {
+        window::studio::Above { window_dims: self.dims_the_window(), dialog: self.modal_open() }
     }
 
     /// Which App tab the active browse room's pane rides — the bar's acts
@@ -4299,19 +4538,24 @@ impl Gui {
 
     /// Whether the active room wears the browse bar at all.
     fn browse_room(&self) -> bool {
-        self.screen == Screen::Library
-            && matches!(
-                self.active,
-                FILES_NAV
-                    | ALBUMS_NAV
-                    | ARTISTS_NAV
-                    | GENRES_NAV
-                    | RECENT_NAV
-                    | RATED_NAV
-                    | PLAYLISTS_NAV
-                    | LAST_PLAYED_NAV
-                    | MOST_PLAYED_NAV
-            )
+        self.screen == Screen::Library && self.browse_room_active()
+    }
+
+    /// Whether the active room is one that wears the browse bar, on screen or
+    /// under another tab.
+    fn browse_room_active(&self) -> bool {
+        matches!(
+            self.active,
+            FILES_NAV
+                | ALBUMS_NAV
+                | ARTISTS_NAV
+                | GENRES_NAV
+                | RECENT_NAV
+                | RATED_NAV
+                | PLAYLISTS_NAV
+                | LAST_PLAYED_NAV
+                | MOST_PLAYED_NAV
+        )
     }
 
     /// The wheel scrolls the view under the pointer, never the selection
@@ -4362,6 +4606,10 @@ impl Gui {
                 self.act(Act::ScrollBy(List::Picker, delta));
                 return;
             }
+        }
+        // The Quick Connect page's servers found.
+        if servers::wheel_found(self, delta) {
+            return;
         }
         // Add torrent's typed picker scrolls its suggestions under the
         // wheel, a modal like the DJ's layers.
@@ -4517,6 +4765,9 @@ pub fn run(
     // wizard's ordering, for the wizard's reasons.
     let claim = theme::acquire_ground();
     let ground_guard = GroundGuard;
+    // Before the page is up, not after: the engine runs already, and what it
+    // has to say of the sound card would stay on the page.
+    crate::console::claim_terminal();
     // ratatui's init, with each frame written whole and shown at once —
     // a resize's clear never painted on its own (`kit::frames`).
     let mut terminal = crate::kit::frames::init();
@@ -4524,7 +4775,6 @@ pub fn run(
     // strangely makes its mess on the alternate screen, which restore
     // throws away.
     gui.app.graphics = crate::tui::graphics::Graphics::probe();
-    crate::console::claim_terminal();
     let mouse_on = execute!(std::io::stdout(), EnableMouseCapture).is_ok();
     if let Some(seq) = claim {
         let _ = execute!(std::io::stdout(), ratatui::crossterm::style::Print(seq));
@@ -4580,9 +4830,9 @@ fn start(
     // server — then the GUI's read of what is on disk (the [gui] section,
     // and the save guard).
     let start = tui::startup(server, token, bundled);
-    let (config, config_ok) = match config::load() {
-        Ok(config) => (config, true),
-        Err(_) => (Config::default(), false),
+    let (config, config_fault) = match config::load() {
+        Ok(config) => (config, None),
+        Err(e) => (Config::default(), Some(e)),
     };
     let (event_tx, event_rx) = std::sync::mpsc::channel();
     let (audio_tx, tap) = worker::spawn_audio(event_tx.clone());
@@ -4596,7 +4846,8 @@ fn start(
     app.tap = Some(tap);
     let pending = app.start();
 
-    let mut gui = Gui::new(config, config_ok, app);
+    let mut gui = Gui::new(config, config_fault.is_none(), app);
+    gui.config_fault = config_fault;
     gui.pending = pending;
     // The SD card transfer's worker is the GUI's, for the whole session
     // (mp3-player-screen contract, clause 55).
@@ -4608,6 +4859,14 @@ fn start(
         torrent::arrive(&mut gui, &arg);
     }
     (gui, Channels { event_rx, audio_tx, api_tx, event_tx, control })
+}
+
+/// What could not be saved goes to the bar. Of the sign-in to a server just
+/// added it says so already, in words that the line has room for.
+fn say_unsaved(gui: &mut Gui, unsaved: Option<String>) -> bool {
+    let Some(words) = unsaved.filter(|_| !servers::says_unkept(gui)) else { return false };
+    gui.note = Some((words, true));
+    true
 }
 
 /// The player's teardown that owes nothing to a terminal, after whatever
@@ -4622,7 +4881,9 @@ fn finish(gui: &mut Gui, ctx: &Ctx) {
     let _ = ctx.channels.audio_tx.send(AudioCmd::Shutdown);
     // The player prefs, the session and the last path persist the TUI's own
     // way; the GUI's bar choice rides its own section afterwards.
-    tui::remember(&gui.app);
+    if let Err(fault) = tui::remember(&gui.app) {
+        eprintln!("warning: settings not saved, and the file left as it is — {fault}");
+    }
     gui.save_now();
 }
 
@@ -4674,8 +4935,11 @@ impl window::face::Face for GuiFace {
         self.ctx.dirty = true;
         let flow = input(&mut self.gui, &mut self.ctx, event);
         // The quit gate's yes in a window: it closes now, and its teardown
-        // waits for the sync's next save (clause 57).
-        if device::quit_waiting(&self.gui) {
+        // waits for the sync's next save (clause 57). [`input`] writes the
+        // queue before every quit of its own and knows nothing of this one,
+        // and the window takes any quit from here as written.
+        if flow == Flow::Continue && device::quit_waiting(&self.gui) {
+            self.ctx.saver.flush(&self.gui.app);
             return Flow::Quit;
         }
         flow
@@ -4689,6 +4953,14 @@ impl window::face::Face for GuiFace {
     /// wants the clipboard whole, caret or not.
     fn takes_paste(&self) -> bool {
         ytdl::wants_paste(&self.gui) || torrent::wants_paste(&self.gui)
+    }
+
+    /// Under the open server menu too, which closes at the first key: typed, the
+    /// letters would take it from under the press. (Auto DJ's genres take a press
+    /// by their names, and note no rows.)
+    fn lets_go(&self, at: (f32, f32)) -> bool {
+        let gui = &self.gui;
+        gui.servers.drop_open || gui.ui.narrowed().is_some_and(|rows| rows.holds(at))
     }
 
     /// A composition that changes is news for the next pass, as an input
@@ -4737,7 +5009,8 @@ impl window::face::Face for GuiFace {
         let gui = &mut self.gui;
         let saving = saves_config(&gui.pending);
         let ch = &self.ctx.channels;
-        tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+        let unsaved = tui::dispatch(&gui.app, &mut gui.pending, &ch.audio_tx, &ch.api_tx, &ch.event_tx);
+        say_unsaved(gui, unsaved);
         if saving && let Ok(fresh) = config::load() {
             gui.config = fresh;
             refresh_book(gui);
@@ -4780,6 +5053,7 @@ impl window::face::Face for GuiFace {
 mod tests {
     use super::*;
     use crate::api::types::{Track, TrackMetadata};
+    use crate::tui::worker::ApiCmd;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -4787,6 +5061,82 @@ mod tests {
         let mut gui = Gui::new(Config::default(), false, App::new(None, None, None));
         gui.demo = Some(demo_now());
         gui
+    }
+
+    /// "Saved office" stood until a room was picked on the left, over every
+    /// playback error and every key's answer that came after it.
+    #[test]
+    fn the_newest_note_is_the_one_that_shows() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = test_gui();
+        let says = |gui: &mut Gui, there: &str, not: &str| {
+            let screen = draw(gui).join("\n");
+            assert!(screen.contains(there) && !screen.contains(not), "{there:?}, and not {not:?}:\n{screen}");
+        };
+        let app = |text: &str, kind| Some(crate::tui::app::Message { text: text.into(), kind });
+        gui.app.message = app("repeat: one", MessageKind::Info);
+        draw(&mut gui);
+        gui.note = Some(("Saved office".into(), false));
+        says(&mut gui, "Saved office", "repeat: one");
+        gui.app.message = app("no such song", MessageKind::Error);
+        for _ in 0..2 {
+            says(&mut gui, "no such song", "Saved office");
+        }
+        gui.note = Some(("Queue saved".into(), false));
+        says(&mut gui, "Queue saved", "no such song");
+        // With one of them gone the other has the line.
+        gui.app.message = app("asking the attic", MessageKind::Info);
+        says(&mut gui, "asking the attic", "Queue saved");
+        gui.app.message = None;
+        says(&mut gui, "Queue saved", "asking the attic");
+        // Of one answer the shell's own words stand.
+        (gui.app.message, gui.note) = (app("no answer", MessageKind::Error), Some(("reaching attic".into(), false)));
+        says(&mut gui, "reaching attic", "no answer");
+        gui.note = None;
+        says(&mut gui, "no answer", "reaching attic");
+        // Said twice, the shell's stood behind the App's the second time, for
+        // they were the same words. A press is done with what it had covered.
+        for time in ["once", "again"] {
+            gui.pressed();
+            gui.note = Some(("Queue saved".into(), false));
+            says(&mut gui, "Queue saved", "no such song");
+            gui.pressed();
+            says(&mut gui, "Queue saved", "no such song");
+            gui.app.message = app("no such song", MessageKind::Error);
+            says(&mut gui, "no such song", "Queue saved");
+            gui.app.message = app(&format!("said {time}"), MessageKind::Info);
+            says(&mut gui, time, "Queue saved");
+        }
+    }
+
+    /// A failure leads with one "! ", the shell's and the App's alike, in the
+    /// bar and on Now Playing. No other news does: a landing would read as a
+    /// warning. What is kept has no mark, for a note is told by its words when
+    /// it is to go or to stay.
+    #[test]
+    fn a_failures_note_leads_with_its_mark_and_no_other_news_does() {
+        let _en = crate::setup::tests::in_locale("en");
+        let words = "no such song";
+        for screen in [Screen::Library, Screen::NowPlaying] {
+            let mut gui = test_gui();
+            gui.act(Act::Screen(screen));
+            let says = |gui: &mut Gui, fails: bool, what: &str| {
+                let row = draw(gui).into_iter().find(|row| row.contains(words)).unwrap_or_else(|| panic!("{screen:?}, {what}: said"));
+                assert_eq!(row.matches("! ").count(), usize::from(fails), "{screen:?}, {what}: {row:?}");
+                assert_eq!(row.contains(&format!("! {words}")), fails, "{screen:?}, {what}: {row:?}");
+            };
+            for fails in [true, false] {
+                (gui.app.message, gui.note) = (None, Some((words.into(), fails)));
+                says(&mut gui, fails, "the shell's");
+                assert_eq!(gui.note, Some((words.to_string(), fails)), "kept bare");
+            }
+            gui.note = None;
+            for kind in [MessageKind::Error, MessageKind::Info, MessageKind::Busy, MessageKind::Success, MessageKind::Plain] {
+                gui.app.message = Some(crate::tui::app::Message { text: words.into(), kind });
+                says(&mut gui, kind == MessageKind::Error, &format!("{kind:?}"));
+                assert_eq!(gui.app.message.as_ref().map(|m| m.text.as_str()), Some(words), "kept bare");
+            }
+        }
     }
 
     /// A held key's steps are written once they rest, not once a step; a
@@ -5133,8 +5483,8 @@ mod tests {
             title: vec![SearchTrack {
                 name: "Moonstruck".into(),
                 filepath: "m/a.mp3".into(),
-                album_art_file: None,
                 metadata: TrackMetadata { duration: Some(224.0), ..TrackMetadata::default() },
+                ..Default::default()
             }],
             files: Vec::new(),
             lyrics: Vec::new(),
@@ -5190,15 +5540,23 @@ mod tests {
         for c in "abc".chars() {
             handle_key(&mut gui, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
         }
-        gui.ui.caret_touch();
-        let on = draw(&mut gui);
+        // Drawn again where this thread stood still past the half second that
+        // the frame was to show.
+        let drawn_within = |gui: &mut Gui, left: u64, set: fn(&mut Gui)| loop {
+            let from = Instant::now();
+            set(gui);
+            let rows = draw(gui);
+            if from.elapsed() < Duration::from_millis(left) {
+                break rows;
+            }
+        };
+        let on = drawn_within(&mut gui, 500, |gui| gui.ui.caret_touch());
         let y = on.iter().position(|r| r.contains("abc▏"));
         assert!(y.is_some(), "the caret right after the text:\n{}", on.join("\n"));
         let y = y.unwrap();
         assert!(gui.ui.caret_next_flip().is_some(), "the loop times its next frame to the flip");
         // Half a second on: then the cell empties and the line stands still.
-        gui.ui.caret_backdate(std::time::Duration::from_millis(550));
-        let off = draw(&mut gui);
+        let off = drawn_within(&mut gui, 450, |gui| gui.ui.caret_backdate(Duration::from_millis(550)));
         assert!(!off[y].contains('▏'), "{}", off[y]);
         assert_eq!(off[y], on[y].replace('▏', " "), "only the caret's cell changed");
         // Esc hands the keyboard back: no caret, and nothing to time.
@@ -5206,6 +5564,25 @@ mod tests {
         let gone = draw(&mut gui);
         assert!(!gone.iter().any(|r| r.contains('▏')));
         assert!(gui.ui.caret_next_flip().is_none());
+    }
+
+    /// Enter on a blank box asks nothing, so it hands no list to the arrows:
+    /// it lit a row of the last search, as if that had just been asked.
+    /// Enter on words picks the cursor up for the hits to come.
+    #[test]
+    fn a_blank_enter_in_search_lights_no_row_and_one_that_asked_does() {
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        let mut gui = searched_gui();
+        assert!(gui.search_view.held, "the search asked: its hits came with the cursor up");
+        press(&mut gui, KeyCode::Esc);
+        assert!(!gui.search_view.held);
+        press(&mut gui, KeyCode::Char('/'));
+        for _ in "moon".chars() {
+            press(&mut gui, KeyCode::Backspace);
+        }
+        press(&mut gui, KeyCode::Enter);
+        assert!(!gui.app.editing_query && !gui.search_view.held, "nothing was asked");
+        assert_eq!(gui.app.query, "moon", "and the box names the rows under it");
     }
 
     #[test]
@@ -5422,7 +5799,7 @@ mod tests {
             ctx.gate = gate;
             let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
             frame(&mut terminal, &mut gui, &mut ctx, &mut NoHost).unwrap();
-            gui.pend(vec![Effect::Api(worker::ApiCmd::Browse("lib".into()))]);
+            gui.pend(vec![gui.app.ask_folder("lib".into())]);
             let wait = frame(&mut terminal, &mut gui, &mut ctx, &mut NoHost).unwrap();
             if gate {
                 assert!(wait <= crate::kit::pace::BRISK, "the terminal: brisk, not {wait:?}");
@@ -5536,6 +5913,59 @@ mod tests {
         assert!(!drew(&mut face), "the same composition: no news");
         face.set_composition("");
         assert!(drew(&mut face), "the composition gone: the next pass draws");
+    }
+
+    /// Letters still being composed were typed before every press, and in a
+    /// filter they moved the rows from under it: in Korean, whose last syllable is
+    /// composed until the next one is begun, a press on the playlist found opened
+    /// the one that came to stand there. A press on a row that they narrow lets
+    /// them go, its verbs among it; any other press types them first. So in every
+    /// room with a filter, drawn in cells.
+    #[cfg(feature = "window")]
+    #[test]
+    fn a_press_on_a_row_they_narrow_lets_go_of_letters_still_composed() {
+        use crate::gui::window::face::Face;
+        use crate::kit::middle_of;
+        let _en = crate::setup::tests::in_locale("en");
+        let playlists = || {
+            let mut gui = test_gui();
+            gui.app.connected = true;
+            gui.act(Act::Nav(PLAYLISTS_NAV));
+            let name = |name: &str| Entry::Node { label: name.into(), node: crate::tui::worker::LibraryNode::Playlist(name.into()) };
+            gui.app.library.set(vec![Entry::Parent, name("Road trip"), name("Sunday morning")]);
+            gui
+        };
+        for (what, gui, row) in [
+            ("Files", browsing_gui(), Act::PaneRow(List::Files, 2, RowVerb::Open)),
+            ("the playlists", playlists(), Act::PlRow(2)),
+        ] {
+            let ctx = quiet_ctx(&gui);
+            let mut face = GuiFace { gui, ctx };
+            draw(&mut face.gui);
+            let of = |gui: &Gui, act: &Act| {
+                let rect = gui.ui.clicks.iter().find(|(_, had)| had == act).map(|(rect, _)| *rect);
+                rect.unwrap_or_else(|| panic!("{what}: {act:?} is drawn"))
+            };
+            let (at, nav) = (of(&face.gui, &row), of(&face.gui, &Act::Nav(SEARCH_NAV)));
+            assert!(!face.lets_go(middle_of(at.as_position())), "{what}: no field narrows them");
+            handle_key(&mut face.gui, KeyEvent::new(KeyCode::Char('f'), KeyModifiers::NONE));
+            draw(&mut face.gui);
+            let at = of(&face.gui, &row);
+            let ends = [at.as_position(), Position { x: at.right() - 1, y: at.y }];
+            assert!(ends.iter().all(|at| face.lets_go(middle_of(*at))), "{what}: a row, and where its verbs stand");
+            let caret = face.caret_at().expect("the filter's caret");
+            for (elsewhere, at) in [("the field", caret), ("the nav", nav.as_position()), ("under the rows", Position { x: at.x, y: 24 })] {
+                assert!(!face.lets_go(middle_of(at)), "{what}: {elsewhere}");
+            }
+            // The menu closes at the first letter typed.
+            face.gui.servers.drop_open = true;
+            assert!(face.lets_go(middle_of(nav.as_position())), "{what}: with the server menu open");
+        }
+        // Search's box asks the server: what it found stands until the answer.
+        let mut gui = searched_gui();
+        gui.app.editing_query = true;
+        draw(&mut gui);
+        assert_eq!((gui.ui.caret_at().is_some(), gui.ui.narrowed()), (true, None));
     }
 
     /// The GUI as the window's face answers the host's reads from the Gui
@@ -6082,6 +6512,69 @@ mod tests {
         assert!(!stats::pointer(&mut gui, at(MouseEventKind::Up(left), 30, 0)));
     }
 
+    /// The Stats tab on its log, sixty plays long: its bar stands at the
+    /// page's right edge. The page was given them, and asks no server for any.
+    fn stats_log_gui() -> Gui {
+        use crate::admin::stats::{Loaded, Page};
+        let mut gui = browsing_gui();
+        gui.app.session.server = "http://host.invalid:3000".into();
+        gui.app.session.server_id = "http://host.invalid:3000".into();
+        gui.act(Act::Screen(Screen::Stats));
+        let client = crate::api::Client::new("http://host.invalid:3000").unwrap();
+        let mut page = Page::new(client, None, None).hosted();
+        page.tab = crate::admin::stats::Tab::Recent;
+        let (summary, series, hours, top, history) = Default::default();
+        page.data = Some(Loaded { periods: None, summary, previous: None, series, hours, top, history });
+        let play = crate::api::types::HistoryItem { started_at: "2026-12-01T10:00:00.000Z".into(), ..Default::default() };
+        page.history = vec![play; 60];
+        gui.stats.page = Some(page);
+        gui
+    }
+
+    /// The page was not told that the pointer had gone, to a dialog that came
+    /// up over it or straight up to the top bar: the play it had been on
+    /// stayed lit, and the hand stood.
+    #[test]
+    fn a_play_on_the_stats_page_rests_as_the_pointer_goes_to_a_dialog_or_to_the_top_bar() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = stats_log_gui();
+        let (up, down) = bar_ends(&draw_buffer(&mut gui), 98);
+        let y = (up + down) / 2;
+        // The play's time is bright, and the pointer is a hand.
+        let lit = |gui: &mut Gui| (draw_buffer(gui)[(2, y)].fg == th().bright, stats::frame(gui).over);
+        assert_eq!(lit(&mut gui), (false, false), "at rest");
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, y);
+        assert_eq!(lit(&mut gui), (true, true), "under the pointer");
+
+        gui.act(Act::SrvAdd);
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, y + 1);
+        assert_eq!(lit(&mut gui), (false, false), "with the servers' form up");
+        gui.act(Act::FormCancel);
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, y);
+        assert_eq!(lit(&mut gui), (true, true), "the form gone, and the pointer on the play again");
+
+        pointer_at(&mut gui, MouseEventKind::Moved, 10, 0);
+        assert_eq!(lit(&mut gui), (false, false), "with the pointer on the top bar");
+    }
+
+    /// A dialog can come up by itself while an arrow of the log's bar is held.
+    /// The page did not hear the button let go under it, and the log went on
+    /// stepping.
+    #[test]
+    fn an_arrow_of_the_stats_pages_log_let_go_under_a_dialog_steps_no_further() {
+        use crate::admin::Screen as _;
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = stats_log_gui();
+        let (_, down) = bar_ends(&draw_buffer(&mut gui), 98);
+        press_at(&mut gui, 98, down);
+        assert!(gui.stats.page.as_mut().unwrap().ui().holding(), "the arrow is held");
+        gui.act(Act::SrvAdd);
+        draw_buffer(&mut gui);
+        release_at(&mut gui, 98, down);
+        past_the_hold_delay();
+        assert!(!stats::frame(&mut gui).stepped, "let go, it steps no further");
+    }
+
     /// A press the window's chrome takes runs the cells' preamble, as a
     /// press the input half hears does: one on a tab hands the keys back
     /// from the queue, its cursor stowed, and one inside the open queue
@@ -6349,6 +6842,25 @@ mod tests {
         assert_eq!(gui.app.now_tab(), NowTab::AutoDj);
     }
 
+    /// Now Playing's tips name as many tabs as stand: three without lyrics
+    /// or Similar, four with one of them, five with both. They named five
+    /// whatever stood, and the digits past the last tab did nothing.
+    #[test]
+    fn now_playings_tips_count_the_tabs_that_stand() {
+        let _en = crate::setup::tests::in_locale("en");
+        for (lyrics, similar, tabs) in [(false, false, 3), (true, false, 4), (false, true, 4), (true, true, 5)] {
+            let mut gui = browsing_gui();
+            gui.config.gui.key_hints = true;
+            let mut playing = track("music/a.mp3", "Night Drive", 252.0);
+            playing.metadata.has_lyrics = lyrics;
+            gui.app.now_playing = Some(playing);
+            gui.app.capabilities.discovery = similar;
+            gui.act(Act::Screen(Screen::NowPlaying));
+            let footer = draw(&mut gui).pop().expect("the footer's row");
+            assert!(footer.trim_start().starts_with(&format!("1-{tabs} tabs")), "lyrics {lyrics}, Similar {similar}: {footer}");
+        }
+    }
+
     #[test]
     fn the_demo_seat_yields_to_real_playback() {
         let mut gui = test_gui();
@@ -6458,6 +6970,43 @@ mod tests {
         gui.act(Act::ToggleQueue);
         assert!(!gui.queue_open);
         assert_eq!(gui.app.focus, crate::tui::app::Focus::Browser, "the fold hands the keys back");
+    }
+
+    /// With no session Files shows no row, so no key of it works one, the
+    /// cursor held or stowed, and the tips name none: the list rooms' rule.
+    /// Enter replaced the queue with songs nobody saw. The same server back,
+    /// the keys work the rows that were kept.
+    #[test]
+    fn with_no_session_no_key_works_a_files_row_nobody_sees() {
+        let _en = crate::setup::tests::in_locale("en");
+        for held in [false, true] {
+            let mut gui = long_files_gui();
+            let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+            if held {
+                press(&mut gui, KeyCode::Down);
+                press(&mut gui, KeyCode::Down);
+            }
+            gui.app.connected = false;
+            gui.config.gui.key_hints = true;
+            gui.ui.key_hints = true;
+            let stands = |gui: &Gui| {
+                let view = &gui.files_view;
+                (gui.files_place(), gui.app.files.state.selected(), view.held, view.reveal, gui.app.queue.items.len())
+            };
+            let before = stands(&gui);
+            let chars = ['h', 'a', 'N', 'P', 'm', 'c'].map(KeyCode::Char);
+            let walks = [KeyCode::Down, KeyCode::Up, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Enter, KeyCode::Backspace];
+            for code in walks.into_iter().chain(chars) {
+                assert!(!press(&mut gui, code));
+                assert_eq!(stands(&gui), before, "held {held}: {code:?}");
+                assert!(gui.pending.is_empty() && !gui.modal_open(), "held {held}: {code:?} asks and opens nothing");
+            }
+            let tips = draw(&mut gui).last().expect("the tips line").trim().to_string();
+            assert_eq!(tips, t!("gui.tips.base"), "held {held}");
+            gui.app.connected = true;
+            press(&mut gui, KeyCode::Down);
+            assert!(gui.files_view.held, "held {held}: the same server back");
+        }
     }
 
     #[test]
@@ -6615,6 +7164,38 @@ mod tests {
         assert!(gui.dims_the_window(), "the sheet is up");
         assert!(lit(&mut gui, &mut terminal), "with the sheet left up the mini player's play lights all the same");
         assert_eq!(gui.ui.pointer, Some(play), "and the pointer is still the pointer after the frame");
+    }
+
+    /// The mini player idles, whatever screen waits behind it: with the
+    /// window shrunk over the Visualizer tab the loop takes its ordinary
+    /// wait and skips the passes that find nothing, playing or paused. The
+    /// tab is still only once a frame of it says so, and none is drawn here:
+    /// a pause under the mini player left thirty frames a second for good.
+    /// Grown back, the tab moves at its own pace again.
+    #[test]
+    fn the_mini_player_idles_over_the_visualizer_tab() {
+        use crate::tui::app::NowTab;
+        let mut gui = test_gui();
+        gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+        gui.app.status = crate::player::PlayerStatus { playing: true, position: 47.0, duration: 252.0, ..Default::default() };
+        gui.act(Act::Screen(Screen::NowPlaying));
+        gui.act(Act::NowTab(2));
+        assert_eq!(gui.app.now_tab(), NowTab::Visualizer);
+        // The pace after a frame at that size, and whether the loop draws
+        // with nothing happening.
+        let paced = |gui: &mut Gui, w: u16, h: u16| {
+            draw_sized(gui, w, h);
+            gui.pending.clear();
+            (next_wait(gui), moving(gui))
+        };
+        let (moves, idles) = ((Duration::from_millis(33), true), (POLL, false));
+        assert_eq!(paced(&mut gui, 100, 30), moves, "the tab on screen, a song playing");
+        assert_eq!(paced(&mut gui, 70, 20), idles, "the mini player over it");
+        assert_eq!(paced(&mut gui, 100, 30), moves, "grown back");
+        gui.app.status.playing = false;
+        gui.app.status.paused = true;
+        assert_eq!(paced(&mut gui, 70, 20), idles, "paused under the mini player");
+        assert!(gui.app.drawing_audio(), "the picture has not said that it is still");
     }
 
     #[test]
@@ -6783,7 +7364,7 @@ mod tests {
         assert!(lines[2].contains("Files ▸ music"), "got: {:?}", lines[2]);
         gui.act(Act::BarBack);
         assert!(
-            gui.pending.iter().any(|e| matches!(e, Effect::Api(worker::ApiCmd::Browse(_)))),
+            gui.pending.iter().any(|e| matches!(e, Effect::Api(worker::ApiCmd::Browse { .. }))),
             "back asks for the parent listing: {:?}",
             gui.pending
         );
@@ -6874,7 +7455,7 @@ mod tests {
             assert_eq!(gui.app.path, "music/Folder 30");
             let inner = (0..40).map(|i| DirEntry { name: format!("Inner {i:02}") }).collect();
             let listing = DirListing { path: "/music/Folder 30".into(), directories: inner, files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            let effects = gui.app.apply_event(gui.app.listed(listing));
             gui.pend(effects);
         };
 
@@ -6958,7 +7539,7 @@ mod tests {
             assert_eq!(gui.app.path, "music/Ambient");
             let drift = vec![DirEntry { name: "Drift".into() }];
             let listing = DirListing { path: "/music/Ambient".into(), directories: drift, files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            let effects = gui.app.apply_event(gui.app.listed(listing));
             gui.pend(effects);
         };
 
@@ -7070,7 +7651,7 @@ mod tests {
         let land = |gui: &mut Gui| {
             let path = format!("/{}", gui.app.path);
             let listing = DirListing { path, directories: vec![DirEntry { name: "Drift".into() }], files: vec![] };
-            let effects = gui.app.apply_event(Event::Listing(Box::new(listing)));
+            let effects = gui.app.apply_event(gui.app.listed(listing));
             gui.pend(effects);
         };
 
@@ -7125,14 +7706,11 @@ mod tests {
         assert_eq!(gui.app.files.filter, "amb");
         // The narrowed list holds the one folder; Enter opens it.
         handle_key(&mut gui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        let effects = gui.app.apply_event(Event::Listing(Box::new(
-            crate::api::types::DirListing {
-                path: "/music/Ambient".into(),
-                directories: vec![],
-                files: vec![],
-                ..Default::default()
-            },
-        )));
+        let effects = gui.app.apply_event(gui.app.listed(crate::api::types::DirListing {
+            path: "/music/Ambient".into(),
+            directories: vec![],
+            files: vec![],
+        }));
         gui.pend(effects);
         assert!(
             gui.app.files.filter.is_empty(),
@@ -7766,9 +8344,15 @@ mod tests {
     /// One pass of the loop's frame half with `events` in from the workers,
     /// as their answers come: the frame it drew.
     fn frame_with(gui: &mut Gui, events: Vec<Event>) -> Vec<String> {
+        pass_with(gui, events).0
+    }
+
+    /// [`frame_with`], and what the pass sent the API worker: what the
+    /// presses before it left to send, and what it asked itself.
+    fn pass_with(gui: &mut Gui, events: Vec<Event>) -> (Vec<String>, Vec<ApiCmd>) {
         let (event_tx, event_rx) = std::sync::mpsc::channel();
         let (audio_tx, _audio_rx) = std::sync::mpsc::channel();
-        let (api_tx, _api_rx) = std::sync::mpsc::channel();
+        let (api_tx, api_rx) = std::sync::mpsc::channel();
         for event in events {
             event_tx.send(event).unwrap();
         }
@@ -7776,7 +8360,103 @@ mod tests {
         let mut terminal = Terminal::new(IoTest(TestBackend::new(100, 30))).unwrap();
         frame(&mut terminal, gui, &mut ctx, &mut NoHost).unwrap();
         let buffer = terminal.backend().0.buffer();
-        (0..30).map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect()
+        let rows = (0..30).map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
+        (rows, api_rx.try_iter().collect())
+    }
+
+    /// A sign-in or a choice of the Auto DJ that could not be saved was printed
+    /// where the terminal stood, across the picture, and beside the window into
+    /// a console that is mostly not there.
+    #[test]
+    fn what_could_not_be_saved_is_said_in_the_bar_and_printed_nowhere() {
+        let _en = crate::setup::tests::in_locale("en");
+        let scratch = config::testing::Scratch::new("gui-unsaved-effects");
+        std::fs::write(scratch.dir.join("config.toml"), "servers = what\n").unwrap();
+        let fault = config::load().map(|_| ()).expect_err("it does not load");
+        let why = fault.lines().next().unwrap();
+        assert!(fault.lines().count() > 1, "{fault}");
+        let server = "http://attic.local:3000".to_string();
+        for (effect, words) in [
+            (Effect::SaveSession, rust_i18n::t!("note.session_save_failed", err = why)),
+            (Effect::SaveDjLibrary { server, overrides: Default::default() }, rust_i18n::t!("note.settings_save_failed", err = why)),
+        ] {
+            let mut gui = test_gui();
+            gui.pending.push(effect);
+            let rows = frame_with(&mut gui, Vec::new());
+            assert_eq!(gui.note, Some((words.to_string(), true)));
+            // As much of it as the line holds, behind its mark.
+            let line = crate::kit::warned(&words);
+            let line = bar::clip(&line, bar::note_width(100).into());
+            assert!(rows.iter().any(|row| row.contains(&*line)), "{line}: {rows:#?}");
+        }
+    }
+
+    /// A folder asked for twice: the first ask fails, which puts the rows of
+    /// before back, and the folder opened from them is there a moment after.
+    /// No press had it scrolled to its top, and its first rows and the cursor
+    /// were out of view.
+    #[test]
+    fn a_folder_that_comes_late_opens_at_its_top() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = browsing_gui();
+        let generation = gui.app.session_gen();
+        let listing = |path: &str, name: &str| {
+            let directories = (0..60).map(|i| DirEntry { name: format!("{name} {i:02}") }).collect();
+            let listing = Box::new(DirListing { path: path.into(), directories, files: vec![] });
+            Event::Listing { asked: path.into(), listing, generation }
+        };
+        gui.queue_open = false;
+        gui.app.path = "music".into();
+        frame_with(&mut gui, vec![listing("music", "Folder")]);
+        gui.app.files.state.select(gui.app.files.entries.iter().position(|e| e.label() == "Folder 50"));
+        gui.files_view.pick_up();
+        frame_with(&mut gui, Vec::new());
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(gui.app.path, "music/Folder 50");
+        let ask = Box::new(ApiCmd::Browse { path: "music/Folder 50".into(), generation });
+        let rows = frame_with(&mut gui, vec![Event::Failed { ask, why: "no answer".into() }]);
+        assert!(gui.app.path == "music" && rows.iter().any(|row| row.contains("Folder 50")), "{rows:#?}");
+        let rows = frame_with(&mut gui, vec![listing("music/Folder 50", "Inner")]);
+        assert!(rows.iter().any(|row| row.contains("Inner 00")), "{rows:#?}");
+    }
+
+    /// The rows put back were in use, their cursor lit by a key or their
+    /// songs played, and the folder left took their place all the same.
+    #[test]
+    fn a_folder_that_comes_late_takes_no_place_of_rows_in_use() {
+        use crate::api::types::{DirEntry, DirListing};
+        let _en = crate::setup::tests::in_locale("en");
+        let generation = browsing_gui().app.session_gen();
+        let listing = |path: &str| {
+            let directories = (0..5).map(|i| DirEntry { name: format!("Folder {i}") }).collect();
+            let listing = Box::new(DirListing { path: path.into(), directories, files: vec![] });
+            Event::Listing { asked: path.into(), listing, generation }
+        };
+        for used in [None, Some(Err(KeyCode::Down)), Some(Ok(Act::BarPlay)), Some(Ok(Act::BarQueueAll))] {
+            let mut gui = browsing_gui();
+            gui.app.path = "music".into();
+            frame_with(&mut gui, vec![listing("music")]);
+            let row = gui.app.files.entries.iter().position(|e| e.label() == "Folder 3").unwrap();
+            gui.act(Act::PaneRow(List::Files, row, RowVerb::Open));
+            assert_eq!(gui.app.path, "music/Folder 3");
+            let ask = Box::new(ApiCmd::Browse { path: "music/Folder 3".into(), generation });
+            frame_with(&mut gui, vec![Event::Failed { ask, why: "no answer".into() }]);
+            assert_eq!(gui.app.path, "music");
+            let what = format!("{used:?}");
+            let stays = used.is_some();
+            match used {
+                Some(Err(key)) => {
+                    handle_key(&mut gui, KeyEvent::new(key, KeyModifiers::NONE));
+                }
+                Some(Ok(act)) => {
+                    gui.act(act);
+                }
+                None => {}
+            }
+            frame_with(&mut gui, vec![listing("music/Folder 3")]);
+            assert_eq!(gui.app.path, if stays { "music" } else { "music/Folder 3" }, "{what}");
+        }
     }
 
     fn nav_lists(rows: &[String], label: &str) -> bool {
@@ -8044,7 +8724,7 @@ mod tests {
     /// any room; Add from YouTube's sheets and Add torrent's; the servers'
     /// form, on Admin too, its remove confirm and the QR. Not the chrome's
     /// popups, the server menu and quick config; not the quit's gate, which
-    /// lays no catcher; not the lists that hang from a control (Q-S3-3 b),
+    /// holds no more than its box; not the lists that hang from a control (Q-S3-3 b),
     /// though each holds the pointer; and not a modal left standing where it
     /// is not drawn: Based on with Files the room, the Copies list off the
     /// Library. A scrim under a menu, none under a dialog, or one under a
@@ -8138,7 +8818,7 @@ mod tests {
                 seat(gui, Screen::Admin, FILES_NAV);
                 gui.act(Act::SrvAdd);
             }, true),
-            ("a server's remove confirm", |gui| gui.servers.confirm = Some(0), true),
+            ("a server's remove confirm", |gui| gui.servers.confirm = Some("http://host:3000".into()), true),
             ("a server's QR", |gui| {
                 gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
             }, true),
@@ -8487,8 +9167,8 @@ mod tests {
 
     /// A server switch whose `Connected` lands while another screen is up
     /// closes the visit and reopens nothing there: back on the Library the
-    /// drawn room opens a fresh visit on the new server, and its controls
-    /// work (peer-recs contract §1.1.8).
+    /// room opens a fresh visit on the new server before it is drawn, and its
+    /// controls work (peer-recs contract §1.1.8).
     #[test]
     fn a_switch_landed_off_the_library_reopens_the_room_on_return() {
         use crate::api::peer_recs_door::PeerRecsCmd;
@@ -8501,6 +9181,7 @@ mod tests {
         gui.reopen_room();
         gui.pending.clear();
         gui.act(Act::Screen(Screen::Library));
+        assert!(gui.settle_room(), "the room is the last server's");
         draw(&mut gui);
         let asks = door(&gui.pending);
         assert!(asks.iter().any(|c| matches!(c, PeerRecsCmd::Taste { .. })), "a taste ask: {asks:?}");
@@ -8519,8 +9200,259 @@ mod tests {
         gui.act(Act::Screen(Screen::NowPlaying));
         draw(&mut gui);
         gui.act(Act::Screen(Screen::Library));
+        assert!(!gui.settle_room(), "the same session");
         draw(&mut gui);
         assert_eq!(gui.app.peer_recs_visit(), visit, "the visit is kept");
+    }
+
+    /// Two servers nobody answers for: what a test asks of one goes nowhere.
+    const ATTIC: &str = "http://attic.invalid:3000";
+    const OFFICE: &str = "http://office.invalid:3000";
+
+    /// The session goes to the server `host`, or to the peer `peer` of it, as
+    /// a switch takes it there, and what it hears as it is up: a server with
+    /// every room but Add YouTube's. It lists peers, so that the pass which
+    /// hears it asks for them and writes no settings.
+    fn switched(gui: &mut Gui, host: &str, peer: Option<i64>) -> Event {
+        let id = peer.map_or(host.to_string(), |row| config::peer_identity(host, row));
+        let session = crate::tui::app::Session {
+            server: host.into(),
+            server_id: id.clone(),
+            peer: peer.map(|row| (host.to_string(), row)),
+            ..Default::default()
+        };
+        let _ = gui.app.adopt_server(session, None);
+        up_on(host, id)
+    }
+
+    /// The server `host` answers for the session filed under `id`.
+    fn up_on(host: &str, id: String) -> Event {
+        let ping = crate::api::types::Ping {
+            discovery: true,
+            discovery_path: true,
+            discovery_p2p: true,
+            discovery_taste: 3,
+            discovery_p2p_peers: 1,
+            federation_browse: true,
+            ..Default::default()
+        };
+        Event::Connected { server: host.into(), id, username: None, token: None, ping: Box::new(ping) }
+    }
+
+    /// How many times `room` asks for its own list in what a pass sent.
+    fn asks_of(room: usize, sent: &[ApiCmd]) -> usize {
+        use crate::api::peer_recs_door::PeerRecsCmd;
+        use crate::tui::worker::TastePart;
+        let asks = |cmd: &&ApiCmd| match cmd {
+            ApiCmd::Taste { part, .. } => room == DISCOVER_NAV && *part == TastePart::Main,
+            ApiCmd::PeerRecs { cmd, .. } => room == PEER_RECS_NAV && matches!(cmd, PeerRecsCmd::Taste { .. }),
+            ApiCmd::Library { .. } => !matches!(room, DISCOVER_NAV | PEER_RECS_NAV),
+            _ => false,
+        };
+        sent.iter().filter(asks).count()
+    }
+
+    /// A room left under Stats or Now Playing asks the server the session
+    /// went to meanwhile as the Library comes back, by its tab or by the
+    /// room's own key, exactly once, with a pick armed there or none; and
+    /// asks nothing where the same server came back.
+    /// It stood empty, "Nothing here yet", until its nav row was pressed, for
+    /// a session that lands while no room is up opens none.
+    #[test]
+    fn a_room_asks_the_server_it_comes_back_to_and_asks_it_once() {
+        let _en = crate::setup::tests::in_locale("en");
+        let rooms = [
+            ALBUMS_NAV, ARTISTS_NAV, GENRES_NAV, RECENT_NAV, RATED_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV,
+            PLAYLISTS_NAV, DISCOVER_NAV, PEER_RECS_NAV,
+        ];
+        for (room, away) in rooms.into_iter().zip([Screen::Stats, Screen::NowPlaying].into_iter().cycle()) {
+            let what = format!("{:?} from under {away:?}", NAV[room]);
+            let mut gui = test_gui();
+            let up = switched(&mut gui, ATTIC, None);
+            pass_with(&mut gui, vec![up]);
+            gui.act(Act::Nav(room));
+            let (_, sent) = pass_with(&mut gui, Vec::new());
+            assert_eq!(asks_of(room, &sent), 1, "{what}: opened by its row: {sent:?}");
+
+            let library = Act::Screen(Screen::Library);
+            for (host, pick, back) in [
+                (OFFICE, None, library.clone()),
+                (ATTIC, None, Act::Nav(room)),
+                (OFFICE, Some(crate::tui::app::Capture::DjSeed), library.clone()),
+            ] {
+                gui.act(Act::Screen(away));
+                let up = switched(&mut gui, host, None);
+                let (_, sent) = pass_with(&mut gui, vec![up]);
+                assert_eq!(asks_of(room, &sent), 0, "{what}: no room is up: {sent:?}");
+                gui.app.capture = pick;
+                gui.act(back);
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 1, "{what}, {pick:?}: back on {host}: {sent:?}");
+                assert_eq!((gui.active, gui.app.capture), (room, pick), "{what}: the room and the pick stand");
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 0, "{what}, {pick:?}: once: {sent:?}");
+            }
+
+            gui.act(Act::Screen(away));
+            let (_, sent) = pass_with(&mut gui, vec![up_on(OFFICE, OFFICE.into())]);
+            assert_eq!(asks_of(room, &sent), 0, "{what}: no room is up: {sent:?}");
+            gui.act(library);
+            let (_, sent) = pass_with(&mut gui, Vec::new());
+            assert_eq!(asks_of(room, &sent), 0, "{what}: the same server came back: {sent:?}");
+        }
+    }
+
+    /// A room whose list was still on its way as the sign-in ran out asks for
+    /// it anew as the Library comes back, though the same server does. The
+    /// number it had been asked under stood, so it counted as asked, and it
+    /// said "Nothing here yet" until another room had been opened. One whose
+    /// list had landed asks nothing.
+    #[test]
+    fn a_room_whose_list_the_lost_sign_in_took_asks_for_it_again() {
+        use crate::tui::worker::LibraryData;
+        let _en = crate::setup::tests::in_locale("en");
+        let lists = |room: usize| match room {
+            ARTISTS_NAV => LibraryData::Artists(vec!["Vela".into()]),
+            ALBUMS_NAV => LibraryData::Albums(Vec::new()),
+            _ => LibraryData::Playlists(Vec::new()),
+        };
+        for room in [ARTISTS_NAV, ALBUMS_NAV, PLAYLISTS_NAV] {
+            for landed in [false, true] {
+                let what = format!("{:?}, landed: {landed}", NAV[room]);
+                let mut gui = test_gui();
+                let up = switched(&mut gui, ATTIC, None);
+                pass_with(&mut gui, vec![up]);
+                gui.act(Act::Nav(room));
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 1, "{what}: opened by its row: {sent:?}");
+                let answer = sent.into_iter().find_map(|cmd| match cmd {
+                    ApiCmd::Library { node, dest, generation } => {
+                        Some(Event::Library { node, dest, data: lists(room), generation })
+                    }
+                    _ => None,
+                });
+                gui.act(Act::Screen(Screen::Stats));
+                pass_with(&mut gui, answer.into_iter().filter(|_| landed).collect());
+                assert_eq!(gui.app.library.loading, !landed, "{what}");
+
+                pass_with(&mut gui, vec![Event::Unauthorized { token: None }]);
+                let (_, sent) = pass_with(&mut gui, vec![up_on(ATTIC, ATTIC.into())]);
+                assert_eq!(asks_of(room, &sent), 0, "{what}: no room is up: {sent:?}");
+                gui.act(Act::Screen(Screen::Library));
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), usize::from(!landed), "{what}: the same server came back: {sent:?}");
+                let (_, sent) = pass_with(&mut gui, Vec::new());
+                assert_eq!(asks_of(room, &sent), 0, "{what}: once: {sent:?}");
+            }
+        }
+    }
+
+    /// Add torrent asks the server the session goes to, as the other rooms do:
+    /// with the room up as it lands; as the Library comes back, where it landed
+    /// under another screen; and the same server once more where its sign-in
+    /// had run out. It asked as the session was heard of, before the App was on
+    /// it, which asks nobody, and nothing asked after that: Add stayed off, and
+    /// said that torrents are unavailable on this server.
+    #[test]
+    fn add_torrent_asks_the_server_the_session_goes_to() {
+        use torrent::Gate;
+        let _en = crate::setup::tests::in_locale("en");
+        // The room asks from a thread of its own: this computer's own ports,
+        // where nothing listens.
+        const HERE: &str = "http://127.0.0.1:9";
+        const THERE: &str = "http://127.0.0.1:1";
+        let asked = |gui: &Gui| (gui.torrent.gate.clone(), gui.torrent.gate_for.clone());
+        let mut gui = test_gui();
+        let up = switched(&mut gui, HERE, None);
+        pass_with(&mut gui, vec![up]);
+        gui.act(Act::Nav(TORRENT_NAV));
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "opened by its row");
+
+        let up = switched(&mut gui, THERE, None);
+        pass_with(&mut gui, vec![up]);
+        assert_eq!(asked(&gui), (Gate::Pending, THERE.into()), "the next server, the room up");
+
+        gui.act(Act::Screen(Screen::Stats));
+        let up = switched(&mut gui, HERE, None);
+        pass_with(&mut gui, vec![up]);
+        assert_eq!(asked(&gui), (Gate::NotAsked, String::new()), "no room is up");
+        gui.act(Act::Screen(Screen::Library));
+        pass_with(&mut gui, Vec::new());
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "as the Library comes back");
+
+        pass_with(&mut gui, vec![Event::Unauthorized { token: None }]);
+        assert!(!gui.app.connected, "the sign-in had run out");
+        pass_with(&mut gui, vec![up_on(HERE, HERE.into())]);
+        assert_eq!(asked(&gui), (Gate::Pending, HERE.into()), "the same server, signed in to again");
+    }
+
+    /// A room the new session has not yields to Files as the Library comes
+    /// back, and with it up as the session lands: a peer has no playlists, no
+    /// play lists, no ratings, no sonic path and neither taste room. Files
+    /// asks nothing for it: its folder came with the session. The room stood
+    /// there with no row of its own; the sonic room did so with the Library
+    /// up too, and its menu would have stood over Files.
+    #[test]
+    fn a_room_the_session_has_not_yields_to_files_whichever_screen_was_up() {
+        let _en = crate::setup::tests::in_locale("en");
+        let rooms = [
+            PLAYLISTS_NAV, LAST_PLAYED_NAV, MOST_PLAYED_NAV, RATED_NAV, SONIC_NAV, DISCOVER_NAV, PEER_RECS_NAV,
+        ];
+        for room in rooms {
+            for away in [Screen::Library, Screen::NowPlaying] {
+                let what = format!("{:?} from under {away:?}", NAV[room]);
+                let mut gui = test_gui();
+                let up = switched(&mut gui, ATTIC, None);
+                pass_with(&mut gui, vec![up]);
+                gui.act(Act::Nav(room));
+                pass_with(&mut gui, Vec::new());
+                assert_eq!(gui.active, room, "{what}: the server has the room");
+                if room == SONIC_NAV {
+                    gui.act(Act::SonMenu(crate::tui::app::SonicSide::Start));
+                }
+                if away != Screen::Library {
+                    gui.act(Act::Screen(away));
+                }
+                let up = switched(&mut gui, ATTIC, Some(3));
+                pass_with(&mut gui, vec![up]);
+                if away != Screen::Library {
+                    assert_eq!((gui.screen, gui.active), (away, room), "{what}: the screen up stays up");
+                    gui.act(Act::Screen(Screen::Library));
+                    let (_, sent) = pass_with(&mut gui, Vec::new());
+                    let asked = asks_of(room, &sent) > 0 || sent.iter().any(|cmd| matches!(cmd, ApiCmd::Browse { .. }));
+                    assert!(!asked, "{what}: nothing is asked: {sent:?}");
+                }
+                assert_eq!((gui.screen, gui.active), (Screen::Library, FILES_NAV), "{what}: Files");
+                assert!(!gui.modal_open(), "{what}: nothing of the room's stands over Files");
+            }
+        }
+    }
+
+    /// Discover's pick shows Files over the room, and coming home from it is
+    /// no arrival: the room asks nothing, though the session it was asked
+    /// under is not the one the player started on. Told by the room's name,
+    /// the way home would have asked again and let the visit go.
+    #[test]
+    fn a_pick_from_discover_comes_home_to_the_room_as_it_was() {
+        use discover::taste_bar::BarRoom;
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = test_gui();
+        let up = switched(&mut gui, ATTIC, None);
+        pass_with(&mut gui, vec![up]);
+        gui.act(Act::Nav(DISCOVER_NAV));
+        pass_with(&mut gui, Vec::new()); // the first server's ask, sent
+        let up = switched(&mut gui, OFFICE, None);
+        let (_, sent) = pass_with(&mut gui, vec![up]);
+        assert_eq!(asks_of(DISCOVER_NAV, &sent), 1, "the room up asks the new server: {sent:?}");
+
+        <discover::Room as BarRoom>::choose_song(&mut gui);
+        assert_eq!(gui.active, FILES_NAV);
+        let (_, sent) = pass_with(&mut gui, Vec::new());
+        assert_eq!(asks_of(DISCOVER_NAV, &sent), 0, "Files stands over it: {sent:?}");
+        esc(&mut gui);
+        assert_eq!((gui.active, gui.app.capture), (DISCOVER_NAV, None), "home");
+        let (_, sent) = pass_with(&mut gui, Vec::new());
+        assert_eq!(asks_of(DISCOVER_NAV, &sent), 0, "not asked again: {sent:?}");
     }
 
     /// Esc with the room's window list or seeds modal up over a standing
@@ -8923,6 +9855,65 @@ mod tests {
         assert!(text.contains("Vela - Cassini IV"), "got:\n{text}");
     }
 
+    /// With no session the room shows the offline page, and nobody sees the path
+    /// under it, plotted before a sign-in ran out: no key works it, the cursor
+    /// held or stowed, and the tips name none. Enter put its songs in the queue.
+    /// A window left open over the room keeps its own keys.
+    #[test]
+    fn with_no_session_no_key_works_a_path_nobody_sees() {
+        use crate::tui::app::{SonicSide, SonicView};
+        let _en = crate::setup::tests::in_locale("en");
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        for (view, held) in [
+            (SonicView::Results, true),
+            (SonicView::Results, false),
+            (SonicView::Setup, true),
+            (SonicView::Setup, false),
+        ] {
+            let at = format!("{view:?}, held {held}");
+            let mut gui = sonic_gui();
+            gui.app.sonic.start = Some(track("lib/a.mp3", "A", 200.0));
+            gui.app.sonic.end = Some(track("lib/b.mp3", "B", 210.0));
+            gui.app.sonic.view = view;
+            gui.app.sonic.fetched = true;
+            gui.app.sonic.stops = vec![
+                stop("lib/a.mp3", "Vela", "Cassini IV", 0.0, 1.0),
+                stop("lib/b.mp3", "Boukman", "6AM", 1.0, 1.0),
+            ];
+            if held {
+                press(&mut gui, KeyCode::Down);
+                press(&mut gui, KeyCode::Down);
+            }
+            gui.app.connected = false;
+            gui.config.gui.key_hints = true;
+            gui.ui.key_hints = true;
+            let stands = |gui: &Gui| {
+                let path = &gui.app.sonic;
+                let ends = (path.start.is_some(), path.end.is_some());
+                let cursors = (gui.sonic.cursor, gui.sonic.rcursor);
+                (path.view, ends, path.length, path.stops.len(), cursors, gui.app.queue.items.len())
+            };
+            let before = stands(&gui);
+            let chars = ['a', 'x', 'b', 'e', 'E', 'r', 's', 'o'].map(KeyCode::Char);
+            let walks = [KeyCode::Enter, KeyCode::Down, KeyCode::Up, KeyCode::Left, KeyCode::Right, KeyCode::Esc];
+            for code in walks.into_iter().chain(chars) {
+                assert!(!press(&mut gui, code));
+                assert_eq!(stands(&gui), before, "{at}: {code:?}");
+                assert!(gui.pending.is_empty() && !gui.modal_open(), "{at}: {code:?} asks and opens nothing");
+            }
+            let tips = draw(&mut gui).last().expect("the tips line").trim().to_string();
+            assert_eq!(tips, t!("gui.tips.base"), "{at}");
+
+            gui.sonic.menu = Some(SonicSide::Start);
+            press(&mut gui, KeyCode::Down);
+            press(&mut gui, KeyCode::Esc);
+            assert_eq!((gui.sonic.menu, gui.sonic.menu_row), (None, 1), "{at}: the menu's own keys");
+            gui.app.sonic_playlist_name = Some("Night".into());
+            press(&mut gui, KeyCode::Char('s'));
+            assert_eq!(gui.app.sonic_playlist_name.as_deref(), Some("Nights"), "{at}: the name's own keys");
+        }
+    }
+
     #[test]
     fn the_failure_states_name_themselves_and_retry_where_it_helps() {
         let _en = crate::setup::tests::in_locale("en");
@@ -8943,13 +9934,39 @@ mod tests {
             Some("the server hasn't analyzed any music yet — a path needs the discovery scan to have run".into());
         let text = draw(&mut gui).join("\n");
         assert!(text.contains("hasn't analyzed any music"), "got:\n{text}");
+        assert!(!text.contains("! the server"), "a wait is no warning:\n{text}");
         assert!(text.contains("Retry"), "scan-pending is worth retrying:\n{text}");
 
         gui.app.sonic.empty = crate::tui::app::SonicEmpty::TurnedOff;
         gui.app.sonic.note = Some("sonic discovery has been switched off on this server".into());
         let text = draw(&mut gui).join("\n");
-        assert!(text.contains("switched off"), "got:\n{text}");
+        assert!(text.contains("! sonic discovery has been switched off"), "got:\n{text}");
         assert!(!text.contains("Retry"), "nothing to retry when the feature is gone:\n{text}");
+    }
+
+    /// A warning in the narrow room, the queue open, has its "! " before its
+    /// first row alone, and says its last word in a language with no blanks to
+    /// break at, though the room's own are in English as yet: wrapped by words
+    /// such a sentence would stand on one row, cut.
+    #[test]
+    fn a_road_that_cannot_be_plotted_warns_to_its_last_word() {
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = sonic_gui();
+        gui.queue_open = true;
+        gui.app.sonic.start = Some(track("lib/a.mp3", "A", 200.0));
+        gui.app.sonic.end = Some(track("lib/b.mp3", "B", 210.0));
+        gui.app.sonic.view = crate::tui::app::SonicView::Results;
+        gui.app.sonic.fetched = true;
+        gui.app.sonic.empty = crate::tui::app::SonicEmpty::NotAnalyzed;
+        let note = "開始の曲はまだ解析されていません。解析はサーバーが自分のペースで進めます。";
+        gui.app.sonic.note = Some(note.into());
+        // The room's 47 cells, a wide character two of them.
+        let rows: Vec<String> = draw(&mut gui).iter().map(|row| row.chars().skip(17).take(47).collect()).collect();
+        let screen = rows.join("\n");
+        let at = rows.iter().position(|row| row.starts_with("! ")).unwrap_or_else(|| panic!("no mark:\n{screen}"));
+        assert!(rows[at + 1].starts_with("  ") && !rows[at + 1].starts_with("   "), "in under the words:\n{screen}");
+        let said: String = [&rows[at], &rows[at + 1]].iter().flat_map(|row| row.split_whitespace()).collect();
+        assert_eq!(said, format!("!{note}"), "\n{screen}");
     }
 
     #[test]
@@ -9060,6 +10077,777 @@ mod tests {
         }
     }
 
+    /// What a table of picks or windows does to a Gui: arms one, opens one.
+    type Opens = fn(&mut Gui);
+
+    fn esc(gui: &mut Gui) {
+        handle_key(gui, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    }
+
+    /// The five picks a room can arm, and the room each goes home to: the
+    /// DJ's first song was asked from none.
+    fn five_picks() -> [(&'static str, Opens, Option<usize>); 5] {
+        use crate::tui::app::{Capture, SeedList, SonicSide};
+        use discover::taste_bar::BarRoom;
+        [
+            ("Sonic path's", |gui| {
+                gui.act(Act::SonBrowse(SonicSide::Start));
+            }, Some(SONIC_NAV)),
+            ("Discover's", |gui| <discover::Room as BarRoom>::choose_song(gui), Some(DISCOVER_NAV)),
+            ("Peer recs'", |gui| <peer_recs::Room as BarRoom>::choose_song(gui), Some(PEER_RECS_NAV)),
+            ("a seed list's", |gui| gui.app.capture = Some(Capture::Seeds(SeedList::LessLike)), Some(DJ_NAV)),
+            ("the DJ's first song", |gui| {
+                gui.act(Act::DjChoose(1));
+            }, None),
+        ]
+    }
+
+    /// A pick armed over Files.
+    fn picking(arm: Opens) -> (Gui, crate::tui::app::Capture) {
+        let mut gui = six_tools_gui();
+        arm(&mut gui);
+        gui.active = FILES_NAV;
+        let pick = gui.app.capture.expect("a pick is armed");
+        (gui, pick)
+    }
+
+    /// `screen` up by its own door, on a session no server answers for: the
+    /// Stats page and the Admin room open, and nothing a test does reaches
+    /// out.
+    fn go(gui: &mut Gui, screen: Screen) {
+        gui.app.session.server = "http://host.invalid:3000".into();
+        gui.app.session.server_id = "http://host.invalid:3000".into();
+        gui.act(Act::Screen(screen));
+    }
+
+    /// A key for a room the session has not does nothing, on whatever screen
+    /// it is pressed. With a peer's session up, Playlists' digit on the Stats
+    /// tab put the page away and showed the Library with nothing opened; on
+    /// the Admin tab the room and its log went the same way. A room that is
+    /// there still comes from both.
+    #[test]
+    fn a_key_for_a_room_that_is_not_there_leaves_the_screen_as_it_is() {
+        let _en = crate::setup::tests::in_locale("en");
+        let digit = |room: usize| KeyEvent::new(KeyCode::Char(char::from(b'1' + room as u8)), KeyModifiers::NONE);
+        for screen in [Screen::Stats, Screen::Admin] {
+            let mut gui = browsing_gui();
+            go(&mut gui, screen);
+            // A peer has no playlists, and this one plots no paths.
+            gui.app.session.peer = Some(("http://host.invalid:3000".into(), 3));
+            draw(&mut gui);
+            for room in [PLAYLISTS_NAV, SONIC_NAV] {
+                handle_key(&mut gui, digit(room));
+                assert_eq!((gui.screen, gui.active), (screen, FILES_NAV), "{screen:?}, room {room}: nothing moves");
+                let stands = match screen {
+                    Screen::Stats => gui.stats.page.is_some(),
+                    _ => gui.admin.room.is_some() && gui.admin.log.running(),
+                };
+                assert!(stands, "{screen:?}, room {room}: what the tab shows stands");
+            }
+            handle_key(&mut gui, digit(ALBUMS_NAV));
+            assert_eq!((gui.screen, gui.active), (Screen::Library, ALBUMS_NAV), "{screen:?}: a room that is there");
+        }
+    }
+
+    /// The windows that hear the keys on whichever screen they stand.
+    fn windows_of_every_screen() -> [(&'static str, Opens); 12] {
+        [
+            ("the track sheet", |gui| {
+                gui.app.now_playing = Some(track("music/a.mp3", "Night Drive", 252.0));
+                gui.act(Act::NowMore);
+            }),
+            ("the DJ's question", |gui| gui.app.dj_chooser = Some(Default::default())),
+            ("a DJ sheet", |gui| {
+                gui.active = DJ_NAV;
+                gui.act(Act::DjRowKey(dj::Row::Batch));
+            }),
+            ("the Seeds sheet", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Press(dj::quick::QStop::Seeds)));
+            }),
+            ("quick config", |gui| {
+                gui.act(Act::DjQuick(dj::QuickAct::Toggle));
+            }),
+            ("Recently played", |gui| {
+                gui.app.dj_server = Some("http://host:3000".into());
+                gui.act(Act::DjRecentOpen);
+            }),
+            ("Smart filters", |gui| {
+                gui.app.dj_info = Some(crate::tui::worker::DjServerInfo {
+                    version: Some("6.33.1".into()),
+                    discovery: true,
+                    discovery_ready: Some(true),
+                    libraries: vec!["Music".into()],
+                    mood_filters: true,
+                    auto_dj: Some(1),
+                });
+                moods::open_for_dj(gui, false);
+            }),
+            ("the servers' form", |gui| {
+                gui.act(Act::SrvAdd);
+            }),
+            ("a server's remove confirm", |gui| gui.servers.confirm = Some("http://host:3000".into())),
+            ("a server's QR", |gui| {
+                gui.servers.qr = Some(servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() });
+            }),
+            ("the server menu", |gui| gui.servers.drop_open = true),
+            ("Add torrent's question", |gui| {
+                let incoming = torrent::Incoming::Magnet("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567".into());
+                gui.torrent.chooser = Some(torrent::Chooser { incoming, row: None, dont_ask: false });
+            }),
+        ]
+    }
+
+    /// The windows that hear the keys on the Library alone, some of them
+    /// only over their own room.
+    fn windows_of_the_library() -> [(&'static str, Opens); 15] {
+        use crate::tui::app::SonicSide;
+        use crate::tui::app::keep::{KeepPin, KeepTarget};
+        use discover::taste_bar::Menu;
+        [
+            ("a playlist's name dialog", |gui| {
+                gui.act(Act::PlNew);
+            }),
+            ("a playlist's delete gate", |gui| gui.playlists.confirm = Some("Road trip".into())),
+            ("Sonic path's menu", |gui| gui.sonic.menu = Some(SonicSide::Start)),
+            ("Sonic path's save prompt", |gui| gui.app.sonic_playlist_name = Some("Departure".into())),
+            ("Keep a copy", |gui| {
+                let origin = crate::tui::app::Origin { server: "http://host:3000".into(), peer: Some(7) };
+                gui.app.keep_open_off(KeepTarget::Folder { origin, path: "music/Air".into(), name: "Air".into() });
+            }),
+            ("the Copies list", |gui| gui.discover.copies = Some(keep::CopiesUi::default())),
+            ("the mood filters", |gui| {
+                gui.app.capabilities.mood_filters = true;
+                gui.active = DISCOVER_NAV;
+                gui.act(Act::Mood(moods::MoodAct::Open { key: false }));
+            }),
+            ("Based on in Discover", |gui| {
+                gui.active = DISCOVER_NAV;
+                gui.discover.bar.seeds = Some(Default::default());
+            }),
+            ("Discover's window list", |gui| {
+                gui.active = DISCOVER_NAV;
+                gui.discover.bar.menu = Some(Menu::Window(1));
+            }),
+            ("a tile's list", |gui| {
+                gui.active = DISCOVER_NAV;
+                let key = (7, "Borrowed Tapes".into(), "Ada".into());
+                let pin = KeepPin::Tile { key, server: "Attic".into() };
+                gui.discover.tile_list = Some(discover::TileList { pin, cursor: None });
+            }),
+            ("Based on in Peer recs", |gui| {
+                gui.active = PEER_RECS_NAV;
+                gui.peer_recs.bar.seeds = Some(Default::default());
+            }),
+            ("Peer recs' window list", |gui| {
+                gui.active = PEER_RECS_NAV;
+                gui.peer_recs.bar.menu = Some(Menu::Window(1));
+            }),
+            ("YouTube's Edit tags", |gui| {
+                gui.active = YOUTUBE_NAV;
+                gui.ytdl.draft.tags_open = true;
+            }),
+            ("YouTube's Format sheet", |gui| {
+                gui.active = YOUTUBE_NAV;
+                gui.ytdl.formats = Some(ytdl::FormatSheet { cursor: 0, job: None });
+            }),
+            ("a YouTube song's list", |gui| {
+                gui.active = YOUTUBE_NAV;
+                gui.act(Act::Yt(ytdl::YtAct::More(0)));
+            }),
+        ]
+    }
+
+    /// Esc lets any armed pick go on Now Playing, Stats and Admin as on the
+    /// Library, and lands in the room that asked for it. It took the user to
+    /// the Library with the pick still armed, or handed the keys about on
+    /// Admin, while the banner on every one of them said that Esc cancels.
+    /// The DJ's first song was asked from no room: the screen stays up, and
+    /// the next Esc leaves it.
+    #[test]
+    fn esc_lets_a_pick_go_on_every_screen_and_lands_where_it_was_asked() {
+        let _en = crate::setup::tests::in_locale("en");
+        for screen in [Screen::NowPlaying, Screen::Stats, Screen::Admin] {
+            for (what, arm, home) in five_picks() {
+                let (mut gui, pick) = picking(arm);
+                go(&mut gui, screen);
+                draw(&mut gui);
+                assert_eq!(gui.app.capture, Some(pick), "{what} pick goes along to {screen:?}");
+                esc(&mut gui);
+                assert_eq!(gui.app.capture, None, "{what} pick on {screen:?}: Esc lets it go");
+                match home {
+                    Some(nav) => assert_eq!((gui.screen, gui.active), (Screen::Library, nav), "{what} pick on {screen:?}: home"),
+                    None => {
+                        assert_eq!(gui.screen, screen, "{what} pick: {screen:?} stays");
+                        esc(&mut gui);
+                        assert_eq!(gui.screen, Screen::Library, "{what} pick: the next Esc leaves {screen:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// With a pick armed, what a screen itself has open takes Esc first, and
+    /// the pick stands until the next: Now Playing's word field and the two
+    /// pickers lent to it, and the Stats page's period list. (An Admin
+    /// room's are in admin.rs.) The DJ's first song used to go from under
+    /// the period list, which stayed up.
+    #[test]
+    fn what_a_screen_has_open_takes_esc_before_a_pick() {
+        let _en = crate::setup::tests::in_locale("en");
+        let cases: [(&str, Screen, Opens); 4] = [
+            ("the word field", Screen::NowPlaying, |gui| gui.app.dj_keyword = Some(String::new())),
+            ("the sources picker", Screen::NowPlaying, |gui| gui.app.dj_panel.sources = Some(Default::default())),
+            ("the genres picker", Screen::NowPlaying, |gui| gui.app.dj_panel.genres = Some(Default::default())),
+            ("the period list", Screen::Stats, |gui| {
+                handle_key(gui, KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+            }),
+        ];
+        for (open, screen, opens) in cases {
+            for (what, arm, _) in five_picks() {
+                let (mut gui, pick) = picking(arm);
+                go(&mut gui, screen);
+                opens(&mut gui);
+                assert!(gui.page_has_esc(), "{open} is up");
+                esc(&mut gui);
+                assert!(!gui.page_has_esc(), "{open}, {what} pick: Esc closes it");
+                assert_eq!((gui.app.capture, gui.screen), (Some(pick), screen), "{open}, {what} pick: it stands");
+                esc(&mut gui);
+                assert_eq!(gui.app.capture, None, "{open}, {what} pick: the next Esc is the pick's");
+            }
+        }
+    }
+
+    /// Every window takes Esc before every pick, on each screen where it
+    /// hears the keys, and the next Esc is the pick's (one Esc, one layer).
+    /// Under a playlist's dialog, Sonic path's menu or a tile's list the
+    /// pick used to go and the window stay; the DJ's first song went from
+    /// under the servers' form, its menu and the torrent question too.
+    #[test]
+    fn every_window_takes_esc_before_every_pick() {
+        let _en = crate::setup::tests::in_locale("en");
+        let up = |gui: &Gui| gui.window_here() || gui.servers.drop_open;
+        let everywhere = [Screen::Library, Screen::NowPlaying, Screen::Stats, Screen::Admin, Screen::Device];
+        let shared = windows_of_every_screen().into_iter().map(|(window, opens)| (window, opens, &everywhere[..]));
+        let library = windows_of_the_library().into_iter().map(|(window, opens)| (window, opens, &everywhere[..1]));
+        for (window, opens, screens) in shared.chain(library) {
+            for &screen in screens {
+                for (what, arm, _) in five_picks() {
+                    let at = format!("{window} on {screen:?}, {what} pick");
+                    let (mut gui, pick) = picking(arm);
+                    opens(&mut gui);
+                    (gui.screen, gui.app.fullscreen) = (screen, screen == Screen::NowPlaying);
+                    assert!(up(&gui), "{at}: the window is up");
+                    esc(&mut gui);
+                    assert!(!up(&gui), "{at}: Esc closes the window");
+                    assert_eq!((gui.app.capture, gui.screen), (Some(pick), screen), "{at}: the pick stands");
+                    // The MP3 Player tab's Esc is its page's.
+                    if screen == Screen::Device {
+                        continue;
+                    }
+                    gui.active = FILES_NAV;
+                    esc(&mut gui);
+                    assert_eq!(gui.app.capture, None, "{at}: the next Esc is the pick's");
+                }
+            }
+        }
+    }
+
+    /// What has the keys as a window has and is none of the GUI's modals: a
+    /// page's own, and the pickers that Now Playing borrows of Auto DJ.
+    fn windows_that_are_no_modals() -> [(&'static str, Opens); 3] {
+        [
+            ("the Stats page's period list", |gui| {
+                go(gui, Screen::Stats);
+                handle_key(gui, KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+            }),
+            ("the sources picker", |gui| {
+                go(gui, Screen::NowPlaying);
+                gui.app.dj_panel.sources = Some(Default::default());
+            }),
+            ("the genres picker", |gui| {
+                go(gui, Screen::NowPlaying);
+                gui.app.dj_panel.genres = Some(Default::default());
+            }),
+        ]
+    }
+
+    /// With the window under the screens' size a window left up is drawn
+    /// nowhere, and had the keys all the same: a "y" removed a server that
+    /// nobody saw asked about, and Enter sent a form. So had a dialog of the
+    /// page's. The player's own keys work there, and nothing else does.
+    #[test]
+    fn no_key_answers_a_window_that_the_mini_player_hides() {
+        let _en = crate::setup::tests::in_locale("en");
+        let up = |gui: &Gui| gui.window_here() || gui.page_modal_up() || gui.lent_picker_up();
+        let press = |gui: &mut Gui, code: KeyCode| handle_key(gui, KeyEvent::new(code, KeyModifiers::NONE));
+        // The server menu is no window: any key closes it.
+        let shared = windows_of_every_screen().into_iter().filter(|(window, _)| *window != "the server menu");
+        for (window, opens) in shared.chain(windows_of_the_library()).chain(windows_that_are_no_modals()) {
+            let mut gui = six_tools_gui();
+            gui.active = FILES_NAV;
+            opens(&mut gui);
+            assert!(up(&gui), "{window} is up");
+            draw_sized(&mut gui, 70, 20);
+            for code in ['y', 'n', 'x', 'p', ' '].map(KeyCode::Char).into_iter().chain([KeyCode::Down, KeyCode::Backspace, KeyCode::Enter, KeyCode::Esc]) {
+                assert!(!press(&mut gui, code) && up(&gui), "{window}, {code:?}");
+            }
+            let volume = gui.app.volume;
+            press(&mut gui, KeyCode::Char('-'));
+            assert!(gui.app.volume < volume, "{window}: the player's own keys work");
+            assert!(press(&mut gui, KeyCode::Char('q')), "{window}: and q quits");
+            // Drawn again, it has its keys.
+            device::drawn_as_mini(&mut gui, false);
+            esc(&mut gui);
+            assert!(!up(&gui), "{window}: Esc closes it");
+        }
+    }
+
+    /// What comes by itself opens over no window that is up, on any screen: the
+    /// keys meant for the one went to the other. Nor under the quit's gate, nor
+    /// in the mini player, where nobody would see it.
+    #[test]
+    fn no_window_opens_by_itself_while_one_is_up() {
+        let _en = crate::setup::tests::in_locale("en");
+        for (window, opens) in windows_of_every_screen().into_iter().chain(windows_of_the_library()).chain(windows_that_are_no_modals()) {
+            let mut gui = six_tools_gui();
+            gui.active = FILES_NAV;
+            assert!(gui.free_for_a_window(), "{window} is to come");
+            opens(&mut gui);
+            assert!(!gui.free_for_a_window(), "{window} is up");
+            esc(&mut gui);
+            assert!(gui.free_for_a_window(), "{window} is closed");
+        }
+        let mut gui = six_tools_gui();
+        gui.active = FILES_NAV;
+        gui.device.quit_gate = true;
+        assert!(!gui.free_for_a_window(), "the quit's gate");
+        gui.device.quit_gate = false;
+        draw_sized(&mut gui, 70, 20);
+        assert!(!gui.free_for_a_window(), "the mini player");
+        draw(&mut gui);
+        assert!(gui.free_for_a_window(), "grown back");
+    }
+
+    /// A session that ran out as a word was being typed brought its sign-in up
+    /// over it, and the next letters went into the account's name. The sign-in
+    /// waits for the word, and the line at the bottom says so: in a room's
+    /// field, and in Now Playing's, which does not say where its caret is. A
+    /// field that has the keys and no word holds nothing back. Nor does the
+    /// form come between the two where a window that lay over the word closes:
+    /// under it, no field is known to have the keys.
+    #[test]
+    fn a_sign_in_waits_for_the_word_that_is_being_typed() {
+        let _en = crate::setup::tests::in_locale("en");
+        type Types = fn(&mut Gui, &str);
+        let fields: [(&str, Opens, Types); 2] = [
+            (
+                "YouTube's link",
+                |gui| {
+                    gui.act(Act::Nav(YOUTUBE_NAV));
+                },
+                |gui, words| gui.ytdl.draft.link = tui_input::Input::new(words.to_string()),
+            ),
+            (
+                "Now Playing's word",
+                |gui| {
+                    gui.act(Act::Screen(Screen::NowPlaying));
+                },
+                |gui, words| gui.app.dj_keyword = Some(words.to_string()),
+            ),
+        ];
+        for (field, opens, types) in fields {
+            for words in ["", "moon"] {
+                let mut gui = every_room_gui();
+                opens(&mut gui);
+                types(&mut gui, words);
+                draw(&mut gui);
+                let token = gui.app.session.token.clone();
+                frame_with(&mut gui, vec![Event::Unauthorized { token }]);
+                assert_eq!(gui.servers.form.is_some(), words.is_empty(), "{field}: {words:?}");
+                if words.is_empty() {
+                    continue;
+                }
+                frame_with(&mut gui, Vec::new());
+                assert!(gui.servers.form.is_none(), "{field}: it is there still, with no session");
+                assert_eq!(gui.note().map(|(text, _)| text).as_deref(), Some("this server needs a sign-in"), "{field}");
+                for up in [true, false, false] {
+                    let code = || servers::Qr { code: "ABCD-EFGH".into(), lines: Vec::new(), art: None, label: "Home".into() };
+                    gui.servers.qr = up.then(code);
+                    frame_with(&mut gui, Vec::new());
+                    assert!(gui.servers.form.is_none(), "{field}: under a code's window, and after it");
+                }
+                types(&mut gui, "");
+                frame_with(&mut gui, Vec::new());
+                assert!(gui.servers.form.is_some(), "{field}: the word is done with");
+            }
+        }
+    }
+
+    /// While a sign-in waited, every second press on repeat brought its words
+    /// back over the answer: the press was done with the note that the App's
+    /// had covered, and the same one, set again, was taken for a new one. As it
+    /// begins to wait it is news, whatever the App had said before.
+    #[test]
+    fn a_sign_in_that_waits_covers_no_answer() {
+        let _en = crate::setup::tests::in_locale("en");
+        let says = |gui: &Gui| gui.note().map(|(text, _)| text).unwrap_or_default();
+        let mut gui = every_room_gui();
+        gui.act(Act::Nav(YOUTUBE_NAV));
+        gui.ytdl.draft.link = tui_input::Input::new("moon".into());
+        gui.act(Act::Repeat);
+        frame_with(&mut gui, Vec::new());
+        assert_eq!(says(&gui), "repeat: all");
+        let refused = runs_out(&gui);
+        frame_with(&mut gui, vec![refused]);
+        assert!(gui.servers.form.is_none() && servers::waits(&gui).is_some(), "a link is being typed");
+        assert_eq!(says(&gui), "this server needs a sign-in");
+        for answer in ["repeat: one", "repeat: off", "repeat: all"] {
+            let on = |at: &Position| gui.ui.hit(*at) == Some(Act::Repeat);
+            let at = (0..30).flat_map(|y| (0..100).map(move |x| Position { x, y })).find(on).expect("repeat's button");
+            press_at(&mut gui, at.x, at.y);
+            release_at(&mut gui, at.x, at.y);
+            frame_with(&mut gui, Vec::new());
+            assert_eq!(says(&gui), answer);
+        }
+        // What the shell says twice is news twice, here as ever.
+        for _ in 0..2 {
+            gui.pressed();
+            gui.note = Some(("Queue saved".into(), false));
+            frame_with(&mut gui, Vec::new());
+            assert_eq!(says(&gui), "Queue saved");
+            gui.act(Act::Repeat);
+            frame_with(&mut gui, Vec::new());
+            assert!(says(&gui).starts_with("repeat"), "{}", says(&gui));
+        }
+    }
+
+    /// The session ran out: every request of it is refused.
+    fn runs_out(gui: &Gui) -> Event {
+        Event::Unauthorized { token: gui.app.session.token.clone() }
+    }
+
+    /// The word sent, or the window closed, more letters can be on their way
+    /// there all the same: they went into the account's name. The sign-in opens
+    /// once the hands have rested for a moment, and the pointer may move.
+    #[test]
+    fn a_sign_in_waits_until_the_hands_rest() {
+        let _en = crate::setup::tests::in_locale("en");
+        let hands: [(&str, Opens); 2] = [
+            ("a key", |gui| {
+                let mut ctx = quiet_ctx(gui);
+                input(gui, &mut ctx, TermEvent::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)));
+            }),
+            ("a press", |gui| press_at(gui, 50, 15)),
+        ];
+        for (what, by) in hands {
+            let mut gui = every_room_gui();
+            draw(&mut gui);
+            by(&mut gui);
+            let refused = runs_out(&gui);
+            frame_with(&mut gui, vec![refused]);
+            assert!(gui.servers.form.is_none(), "{what} a moment ago");
+            assert_eq!(gui.note().map(|(text, _)| text).as_deref(), Some("this server needs a sign-in"), "{what}");
+            gui.pressed_at = gui.pressed_at.map(|at| at - Duration::from_secs(1));
+            pointer_at(&mut gui, MouseEventKind::Moved, 40, 12);
+            frame_with(&mut gui, Vec::new());
+            assert!(gui.servers.form.is_some(), "{what}, and a second of rest");
+        }
+        // A server picked by the press before asks for it by that.
+        let mut gui = every_room_gui();
+        press_at(&mut gui, 50, 15);
+        gui.config.servers = vec![config::ServerEntry { url: "http://host.invalid:3000".into(), ..Default::default() }];
+        servers::switch_to(&mut gui, 0);
+        let (server, token) = (gui.app.session.server_id.clone(), gui.app.session.token.clone());
+        frame_with(&mut gui, vec![Event::NeedsLogin { server: server.clone(), id: server, token }]);
+        assert!(gui.servers.form.is_some(), "picked");
+    }
+
+    /// The Stats page and the MP3 Player tab have no line for what is said, and
+    /// nothing said there that a sign-in waits. The line of their keys says it.
+    #[test]
+    fn a_page_says_in_its_line_of_keys_that_a_sign_in_waits() {
+        let _en = crate::setup::tests::in_locale("en");
+        for screen in [Screen::Stats, Screen::Device] {
+            let mut gui = every_room_gui();
+            gui.config.gui.key_hints = true;
+            go(&mut gui, screen);
+            gui.pressed();
+            let refused = runs_out(&gui);
+            let last = frame_with(&mut gui, vec![refused]).pop().unwrap();
+            assert_eq!(last.trim(), "this server needs a sign-in", "{screen:?}");
+            gui.pressed_at = None;
+            let last = frame_with(&mut gui, Vec::new()).pop().unwrap();
+            assert!(gui.servers.form.is_some() && !last.contains("needs a sign-in"), "{screen:?}: {last}");
+        }
+    }
+
+    /// Any Connected had the page and the room that are up opened afresh, and
+    /// what stood on them went. Not one that nobody waits for: a server's that
+    /// was left before it answered, or a code's that was called off.
+    #[test]
+    fn an_answer_that_nobody_waits_for_leaves_the_page_as_it_is() {
+        let _en = crate::setup::tests::in_locale("en");
+        let answers = || {
+            let barn = || "http://barn.invalid:3000".to_string();
+            let left = || Event::Connected { server: barn(), id: barn(), username: None, token: None, ping: Box::default() };
+            vec![left(), Event::Dialled { dial: 7, answer: Box::new(left()) }]
+        };
+        for screen in [Screen::Stats, Screen::Admin] {
+            let mut gui = every_room_gui();
+            go(&mut gui, screen);
+            // Opened afresh, they would be back.
+            (gui.stats.page, gui.admin.room) = (None, None);
+            let (_, asked) = pass_with(&mut gui, answers());
+            assert!(gui.stats.page.is_none() && gui.admin.room.is_none(), "{screen:?}");
+            assert!(asked.is_empty() && gui.app.session.server_id.contains("host.invalid"), "{screen:?}: {asked:?}");
+        }
+    }
+
+    /// A pasted code's answer comes under the number of its dial, by which the
+    /// servers' layer knows it. All after that layer are handed the answer
+    /// alone: under its number it is none to the App, and the form would go
+    /// with no server opened.
+    #[test]
+    fn a_pasted_codes_server_opens_by_way_of_the_loop() {
+        let _en = crate::setup::tests::in_locale("en");
+        let _scratch = config::testing::Scratch::new("gui-code-in-the-loop");
+        const BRIDGE: &str = "http://127.0.0.1:41999";
+        let (code, id) = crate::quickconnect::testing::code_for(9);
+        let mut gui = every_room_gui();
+        gui.act(Act::SrvAdd);
+        gui.act(Act::FormMethod(1));
+        // The page looks for servers on this network: no test does.
+        gui.pending.clear();
+        gui.servers.form.as_mut().unwrap().code = code;
+        gui.act(Act::FormSubmit);
+        let up = Event::TunnelUp { id: id.clone(), local_url: BRIDGE.into(), local_token: "lt".into() };
+        let (_, asked) = pass_with(&mut gui, vec![up]);
+        let dial = asked.iter().find_map(|ask| if let ApiCmd::Dial { dial, .. } = ask { Some(*dial) } else { None });
+        let dial = dial.unwrap_or_else(|| panic!("nobody was asked: {asked:?}"));
+        assert_ne!(gui.app.session.server_id, id);
+
+        let answer = Event::Connected { server: BRIDGE.into(), id: id.clone(), username: None, token: None, ping: Box::default() };
+        let (_, asked) = pass_with(&mut gui, vec![Event::Dialled { dial, answer: Box::new(answer) }]);
+        assert!(gui.app.connected && gui.servers.form.is_none());
+        assert_eq!((gui.app.session.server_id.as_str(), gui.app.session.server.as_str()), (id.as_str(), BRIDGE));
+        assert!(matches!(asked.first(), Some(ApiCmd::Seat { identity, .. }) if *identity == id), "{asked:?}");
+    }
+
+    /// On the Library a filter kept on the list and the queue panel, while it
+    /// has the keys, have Esc before every pick. The DJ's first song went
+    /// from under both, and left them as they were.
+    #[test]
+    fn a_kept_filter_and_the_queue_take_esc_before_every_pick() {
+        use crate::tui::app::Focus;
+        let _en = crate::setup::tests::in_locale("en");
+        for (what, arm, _) in five_picks() {
+            let (mut gui, pick) = picking(arm);
+            gui.act(Act::Nav(FILES_NAV));
+            gui.app.files.set(vec![Entry::Track { label: "Aurora".into(), track: Box::new(track("music/b.mp3", "Aurora", 228.0)) }]);
+            for code in [KeyCode::Char('f'), KeyCode::Char('a'), KeyCode::Enter] {
+                handle_key(&mut gui, KeyEvent::new(code, KeyModifiers::NONE));
+            }
+            assert_eq!((gui.app.files.filter.as_str(), gui.app.capture), ("a", Some(pick)), "{what} pick: a filter kept under it");
+            gui.queue_open = true;
+            gui.app.focus = Focus::Queue;
+            esc(&mut gui);
+            assert_eq!((gui.app.focus, gui.app.capture), (Focus::Browser, Some(pick)), "{what} pick: the queue gives the keys back");
+            esc(&mut gui);
+            assert_eq!((gui.app.files.filter.as_str(), gui.app.capture), ("", Some(pick)), "{what} pick: the filter goes");
+            esc(&mut gui);
+            assert_eq!(gui.app.capture, None, "{what} pick: the next Esc is the pick's");
+        }
+    }
+
+    /// A row that is merely held has no Esc before a pick, in the rooms whose
+    /// own keys come before the shell's either, nor has the room that opens
+    /// from Settings: the pick goes, and for the DJ's first song, asked from
+    /// no room, all is as it was. (Add from YouTube's list is in ytdl.rs.)
+    #[test]
+    fn a_row_merely_held_leaves_esc_to_every_pick() {
+        let _en = crate::setup::tests::in_locale("en");
+        type Held = fn(&Gui) -> bool;
+        let rooms: [(&str, Opens, Held); 3] = [
+            (
+                "the Auto DJ room",
+                |gui| {
+                    gui.active = DJ_NAV;
+                    gui.dj.cursor = Some(dj::Item::Toggle);
+                },
+                |gui| gui.active == DJ_NAV && gui.dj.cursor.is_some(),
+            ),
+            (
+                "Add torrent",
+                |gui| {
+                    gui.active = TORRENT_NAV;
+                    gui.torrent.cursor = Some(torrent::Row::File);
+                },
+                |gui| gui.active == TORRENT_NAV && gui.torrent.cursor.is_some(),
+            ),
+            (
+                "Manage servers",
+                |gui| {
+                    gui.active = SETTINGS_NAV;
+                    gui.settings_room = Some(SettingsRoom::Servers);
+                },
+                |gui| gui.in_settings_room(SettingsRoom::Servers),
+            ),
+        ];
+        for (room, hold, held) in rooms {
+            for (what, arm, home) in five_picks() {
+                let (mut gui, _) = picking(arm);
+                hold(&mut gui);
+                assert!(held(&gui), "{room}: up");
+                esc(&mut gui);
+                assert_eq!(gui.app.capture, None, "{room}, {what} pick: Esc lets it go");
+                match home {
+                    Some(nav) => assert_eq!(gui.active, nav, "{room}, {what} pick: home"),
+                    None => {
+                        assert!(held(&gui), "{room}, {what} pick: as it was");
+                        esc(&mut gui);
+                        assert!(!held(&gui), "{room}: the next Esc is its own");
+                    }
+                }
+            }
+        }
+        // The link box is typed in: a field, so its Esc comes first.
+        let (mut gui, pick) = picking(five_picks()[0].1);
+        gui.active = TORRENT_NAV;
+        gui.torrent.cursor = Some(torrent::Row::Magnet);
+        esc(&mut gui);
+        assert_eq!((gui.torrent.cursor, gui.app.capture), (None, Some(pick)), "the keys back from the link");
+        esc(&mut gui);
+        assert_eq!(gui.app.capture, None, "and then the pick's");
+    }
+
+    /// A window of the Library's left standing under another screen hears no
+    /// key there, so it does not hold the pick either: one Esc lets it go.
+    /// Counted as a window, it would leave the banner up and Esc doing
+    /// nothing for it.
+    #[test]
+    fn a_window_that_hears_no_key_does_not_keep_a_pick() {
+        let _en = crate::setup::tests::in_locale("en");
+        for (window, opens) in windows_of_the_library() {
+            for screen in [Screen::NowPlaying, Screen::Stats, Screen::Admin] {
+                for (what, arm, _) in five_picks() {
+                    let (mut gui, _) = picking(arm);
+                    opens(&mut gui);
+                    gui.screen = screen;
+                    esc(&mut gui);
+                    assert_eq!(gui.app.capture, None, "{window} under {screen:?}, {what} pick");
+                }
+            }
+        }
+    }
+
+    /// The footer's words about Esc and Enter with a pick armed, off the
+    /// Library: a tab's own line, its part on Esc told as the pick's, in the
+    /// place where it stood; as it was under the tab's own dialog. And on
+    /// the Library the pick's line, but not under a window, where the DJ's
+    /// used to show over the servers' form.
+    #[test]
+    fn the_tips_under_a_pick_say_what_esc_does_there() {
+        use crate::tui::app::{Capture, Focus};
+        let _en = crate::setup::tests::in_locale("en");
+        let (mut gui, _) = picking(five_picks()[0].1);
+        gui.config.gui.key_hints = true;
+        let footer = |gui: &mut Gui| draw(gui).pop().expect("the footer's row").trim().to_string();
+        go(&mut gui, Screen::Admin);
+        assert_eq!(footer(&mut gui), "↑ ↓ rooms · Enter open · Tab focus · L log · Esc cancels the pick · q quit");
+        gui.app.capture = Some(Capture::DjSeed);
+        assert_eq!(footer(&mut gui), "↑ ↓ rooms · Enter open · Tab focus · L log · Esc leaves the DJ waiting · q quit");
+        // The queue panel's keys were left on the Library, with the panel;
+        // and under the server menu, which Esc closes, nothing is told of
+        // the pick.
+        gui.queue_open = true;
+        gui.app.focus = Focus::Queue;
+        assert_eq!(footer(&mut gui), "↑ ↓ rooms · Enter open · Tab focus · L log · Esc leaves the DJ waiting · q quit");
+        gui.app.focus = Focus::Browser;
+        gui.servers.drop_open = true;
+        let own = admin::tips(&gui);
+        assert_eq!(footer(&mut gui), own.trim(), "the tab's own line under the menu");
+        gui.servers.drop_open = false;
+        go(&mut gui, Screen::Stats);
+        let told = footer(&mut gui);
+        assert!(told.ends_with("Esc leaves the DJ waiting"), "{told}");
+        handle_key(&mut gui, KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE));
+        let list = stats::tips(&gui);
+        assert_eq!(footer(&mut gui), list.trim(), "the period list's own keys");
+        esc(&mut gui);
+        go(&mut gui, Screen::Library);
+        assert_eq!(footer(&mut gui), t!("gui.tips.dj_pick"));
+        gui.act(Act::SrvAdd);
+        assert_eq!(footer(&mut gui), t!("gui.tips.srv_choose"), "the servers' form's");
+        esc(&mut gui);
+        // No room for the pick's part: Esc is not named, for what it would
+        // say is no longer so.
+        go(&mut gui, Screen::Admin);
+        let narrow = under_a_pick(&gui, admin::tips(&gui), 70);
+        assert_eq!(narrow, "↑ ↓ rooms · Enter open · Tab focus · L log · q quit");
+    }
+
+    /// A window has the keys, over the queue panel that had them and over the
+    /// Auto DJ room. The footer went on naming the panel's, or the room's:
+    /// under Add a server, Smart filters and most others.
+    #[test]
+    fn under_a_window_the_footer_names_no_key_of_the_queues_or_the_auto_dj_rooms() {
+        use crate::tui::app::Focus;
+        let _en = crate::setup::tests::in_locale("en");
+        let told = |gui: &Gui| actions::tips(gui).or_else(|| dj::tips(gui));
+        for (active, focus) in [(FILES_NAV, Focus::Queue), (DJ_NAV, Focus::Browser)] {
+            let under = || {
+                let mut gui = six_tools_gui();
+                (gui.queue_open, gui.active, gui.app.focus) = (true, active, focus);
+                gui
+            };
+            // The server menu is no window: any key closes it and goes on.
+            let shared = windows_of_every_screen().into_iter().filter(|(window, _)| *window != "the server menu");
+            for (window, opens) in shared.chain(windows_of_the_library()) {
+                let mut gui = under();
+                let beneath = told(&gui).expect("the panel's, or the room's");
+                opens(&mut gui);
+                assert_ne!(told(&gui), Some(beneath), "{window}");
+            }
+            let mut gui = under();
+            gui.config.gui.key_hints = true;
+            gui.act(Act::SrvAdd);
+            assert_eq!(draw(&mut gui).pop().unwrap().trim(), t!("gui.tips.srv_choose"));
+        }
+    }
+
+    /// No language's footer on Now Playing, Stats or Admin says that Enter
+    /// picks, or that Esc goes to the Library, while a pick is armed: Enter
+    /// answers one on the Library alone, and Esc is the pick's. All ten said
+    /// the first on every screen.
+    #[test]
+    fn no_languages_tips_off_the_library_offer_a_picks_enter() {
+        let codes = ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        // A wide glyph's second cell reads as a space: compare without any.
+        let bare = |text: &str| text.replace(' ', "");
+        for screen in [Screen::NowPlaying, Screen::Stats, Screen::Admin, Screen::Library] {
+            for (what, arm, _) in five_picks() {
+                let (mut gui, pick) = picking(arm);
+                gui.config.gui.key_hints = true;
+                go(&mut gui, screen);
+                let line = bare(&draw(&mut gui).pop().expect("the footer's row"));
+                let keys = pick_keys(pick);
+                let parts: Vec<&str> = keys.split(" · ").collect();
+                let [_, enter, ours] = parts[..] else { panic!("{code}: {keys}") };
+                if screen == Screen::Library {
+                    assert!(line.contains(&bare(enter)), "{code}, {what} pick: Enter picks on the Library: {line}");
+                    continue;
+                }
+                assert!(!line.contains(&bare(enter)), "{code}, {what} pick on {screen:?}: {line}");
+                assert!(!line.contains(&bare(&t!("gui.tips.stats_back"))), "{code}, {what} pick on {screen:?}: {line}");
+                if screen != Screen::NowPlaying {
+                    let key = ours.split(' ').next().unwrap_or_default();
+                    assert!(line.contains(&bare(ours)) || !line.contains(key), "{code}, {what} pick on {screen:?}: {line}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn an_in_place_edit_in_results_rebuilds_immediately() {
         // Clause 22: the old journey is wrong the moment its anchor moved.
@@ -9079,6 +10867,32 @@ mod tests {
             )),
             "the rebuild was asked for"
         );
+    }
+
+    /// "Use playing song" took whatever played, another server's song too, and
+    /// Build sent its path to the server browsed, which has another song there
+    /// or none. That song is no end here (sonic-path clause 1), and the line at
+    /// the bottom says where to pick one. The server's own is taken.
+    #[test]
+    fn use_playing_song_takes_no_song_of_another_server() {
+        use crate::tui::app::{Origin, Queued, SonicSide};
+        let _en = crate::setup::tests::in_locale("en");
+        let mut gui = sonic_gui();
+        (gui.app.session.server, gui.app.session.server_id) = (OFFICE.into(), OFFICE.into());
+        let song = track("lib/n.mp3", "Now", 190.0);
+        gui.app.now_playing = Some(song.clone());
+        for (server, peer, taken) in [(ATTIC, None, false), (OFFICE, Some(3), false), (OFFICE, None, true)] {
+            let origin = Origin { server: server.into(), peer };
+            gui.app.queue.replace(vec![Queued { origin, dj: None, track: song.clone() }]);
+            gui.app.queue.current = Some(0);
+            gui.act(Act::SonMenu(SonicSide::Start));
+            gui.act(Act::SonUse(SonicSide::Start));
+            let what = format!("a song of {server}, {peer:?}");
+            assert_eq!(gui.app.sonic.start.is_some(), taken, "{what}");
+            let refused = (!taken).then(|| (format!("Pick a track on {OFFICE}"), true));
+            assert_eq!(gui.note.take(), refused, "{what}");
+            assert!(gui.sonic.menu.is_none(), "{what}: the menu closes either way");
+        }
     }
 
     #[test]

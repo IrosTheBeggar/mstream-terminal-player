@@ -431,6 +431,7 @@ fn every_language_measures_the_strip_in_points_and_keeps_the_label_off_it() {
 /// whole inside the strip at both scales.
 #[test]
 fn a_cjk_name_stands_as_high_marked_or_lit_as_at_rest() {
+    use crate::gui::window::panel::tests::where_the_bolds_end;
     let Some(locale) = in_own_process(&["ja", "zh"]) else { return };
     let mut gui = gui_on(&[ATTIC, OFFICE]);
     let ink = |shot: &Shot, words: &str| {
@@ -452,7 +453,8 @@ fn a_cjk_name_stands_as_high_marked_or_lit_as_at_rest() {
             assert_eq!(find(&drawn(&up.full), &words).family, strong_family(), "{locale}: {words} in the semibold");
             let within = if scale > 1.0 { 0.5 } else { 1.0 };
             assert!((lit.center().y - at_rest.center().y).abs() <= within, "{locale} at {scale}: {words} stands at {lit:?}, at rest at {at_rest:?}");
-            assert!(lit.min.y >= up.slots.strip.min.y && lit.max.y <= up.slots.strip.max.y, "{locale} at {scale}: {words} whole inside the strip: {lit:?}");
+            let inside = lit.min.y >= up.slots.strip.min.y && lit.max.y <= up.slots.strip.max.y;
+            assert!(inside, "{locale} at {scale}: {words} whole inside the strip: {lit:?}; {}", where_the_bolds_end());
         }
     }
 }
@@ -897,13 +899,13 @@ fn a_press_applies_the_cells_act_through_the_frames_duties() {
     press_and_apply(&ctx, &mut gui, cells, &Act::SrvMenu);
     assert!(gui.servers.drop_open, "the label opened the menu");
 
-    let office = gui.config.servers.iter().position(|e| e.url == OFFICE).unwrap();
-    assert_eq!(press_through(&ctx, &mut gui, cells, &Act::SrvSwitch(office)), Some(Act::SrvSwitch(office)), "another server's row");
+    let office = Act::SrvSwitch(OFFICE.into());
+    assert_eq!(press_through(&ctx, &mut gui, cells, &office), Some(office.clone()), "another server's row");
     gui.chrome.presses.clear();
     // The session's own server, answering: the switch ends before it asks
     // for anything.
     gui.app.connected = true;
-    press_and_apply(&ctx, &mut gui, cells, &Act::SrvSwitch(0));
+    press_and_apply(&ctx, &mut gui, cells, &Act::SrvSwitch(ATTIC.into()));
     assert!(!gui.servers.drop_open, "the session's own row, answering: closed, nothing else");
     assert_eq!(gui.app.session.server_id, ATTIC);
 
@@ -957,7 +959,7 @@ fn a_tap_applies_the_cells_act_through_the_frames_duties() {
     tap(&mut gui, &Act::SrvMenu);
     assert!(gui.servers.drop_open, "the label's tap opened the menu");
     gui.app.connected = true;
-    tap(&mut gui, &Act::SrvSwitch(0));
+    tap(&mut gui, &Act::SrvSwitch(ATTIC.into()));
     assert!(!gui.servers.drop_open, "the session's own row, tapped: closed");
 }
 
@@ -1072,7 +1074,7 @@ fn the_menu_scrolls_by_the_wheel_and_takes_no_press_under_the_cells() {
     let thumb = fills(&full, pal.dim.gamma_multiply(studio::THUMB_REST));
     assert_eq!(thumb.len(), 1, "the kit's thumb");
 
-    let (row, act) = out.items.iter().find(|(_, act)| *act == Act::SrvSwitch(first)).cloned().expect("its first row");
+    let (row, act) = out.items.iter().find(|(_, act)| *act == Act::SrvSwitch(urls[first].clone())).cloned().expect("its first row");
     let gutter = pos2(row.max.x - studio::HUNG_GUTTER / 2.0, row.center().y);
     let press = |live: &[egui::Rect], at: Pos2| {
         let _ = pass(live, vec![Event::PointerMoved(at)]);

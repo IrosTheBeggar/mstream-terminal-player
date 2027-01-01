@@ -50,7 +50,7 @@ use crate::kit::theme::{legacy_conhost, th};
 use crate::kit::{ListView, dim, scroll_list, width};
 use crate::tui::app::keep::{
     ChoiceSize, CopyRow, CopyTitle, Fact, FolderCap, FolderLanding, Folders, IntoPlace, KeepChoice, KeepFocus, KeepNote,
-    KeepPhase, KeepStage, KeepVerb, KeepView, LinksStatus, OffWhy,
+    KeepStage, KeepVerb, KeepView, LinksStatus, OffWhy,
 };
 use crate::tui::app::MessageKind;
 
@@ -155,9 +155,6 @@ pub(crate) fn open_window(frame: &mut Frame, gui: &mut Gui, area: Rect, rect: Re
         crate::kit::blank(frame, band);
     }
     let inner = modal_box(frame, rect);
-    // A wide nav label straddling its left edge would hide its border (the
-    // queue panel open: the window centres over the frame).
-    clear_spill(frame, own);
     gui.ui.click(own, Act::Guard);
     (inner, own)
 }
@@ -495,20 +492,29 @@ pub(crate) fn mark_style(mark: JobMark) -> Style {
     }
 }
 
-/// The tile's state word (clause 114) — the glyph in code, the word the
-/// locale's; "copying…" and "stopping…" carry none.
+/// A mark's words alone, the locale's: what egui says beside a mark it
+/// draws itself, and in a tooltip, which wears no glyph (the owner's ruling
+/// 7 of 2026-12-01).
+pub(crate) fn mark_said(mark: JobMark) -> String {
+    ell(&match mark {
+        JobMark::Waiting => t!("gui.discover.mark.waiting"),
+        JobMark::Copying => t!("gui.discover.mark.copying"),
+        JobMark::Stopping => t!("gui.discover.mark.stopping"),
+        JobMark::Kept => t!("gui.discover.mark.kept"),
+        JobMark::Yours => t!("gui.discover.mark.yours"),
+        JobMark::Failed => t!("gui.discover.mark.failed"),
+        JobMark::Stopped => t!("gui.discover.mark.stopped"),
+        JobMark::Refused => t!("gui.discover.mark.refused"),
+        JobMark::Cancelled => t!("gui.discover.mark.cancelled"),
+    })
+}
+
+/// The tile's state word (clause 114) — the glyph in code, then the word
+/// ([`mark_said`]); "copying…" and "stopping…" carry no glyph.
 pub(crate) fn mark_word(mark: JobMark) -> String {
-    let word = |key: &str| ell(&t!(key));
     match mark {
-        JobMark::Copying => word("gui.discover.mark.copying"),
-        JobMark::Stopping => word("gui.discover.mark.stopping"),
-        JobMark::Waiting => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.waiting")),
-        JobMark::Kept => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.kept")),
-        JobMark::Yours => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.yours")),
-        JobMark::Failed => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.failed")),
-        JobMark::Stopped => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.stopped")),
-        JobMark::Refused => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.refused")),
-        JobMark::Cancelled => format!("{} {}", mark_glyph(mark), word("gui.discover.mark.cancelled")),
+        JobMark::Copying | JobMark::Stopping => mark_said(mark),
+        _ => format!("{} {}", mark_glyph(mark), mark_said(mark)),
     }
 }
 
@@ -705,11 +711,12 @@ pub(crate) fn wrap_keeping(text: &str, width_cells: usize, keep: &[&str]) -> Vec
 /// each of `keep` (a server's name) whole, the rows after the first `hang`
 /// cells in; two rows at most — the second clipped where words are left —
 /// or one where the give-way asks (`one`), cut at a word. The whole words
-/// are the rows' tooltip wherever they were cut — a row that would still
-/// outgrow its cells is clipped there too.
+/// are the rows' tooltip wherever they were cut, a warning's without the
+/// "! " that leads it — a row that would still outgrow its cells is clipped
+/// there too.
 fn wrap_rows(text: &str, room: usize, hang: usize, keep: &[&str], one: bool) -> (Vec<String>, Option<String>) {
     let lines = wrap_keeping(text, room, keep);
-    let tip = Some(text.to_string());
+    let tip = Some(text.strip_prefix(crate::kit::WARN).unwrap_or(text).to_string());
     match lines.as_slice() {
         [] => return (lines, None),
         [only] if width(only) <= room => return (lines, None),
@@ -1292,7 +1299,7 @@ fn lower(view: &KeepView, shown: Shown, room: usize, fit: Fit) -> Vec<Low> {
         KeepStage::Choose { .. } | KeepStage::Refused { .. } if view.cap.is_some() => {
             if let Some(cap) = view.cap {
                 let gold = Style::default().fg(th().gold);
-                lines(&mut low, &format!("! {}", cap_words(cap)), gold, room, CONT_X, &[], fit.lines);
+                lines(&mut low, &crate::kit::warned(&cap_words(cap)), gold, room, CONT_X, &[], fit.lines);
             }
             low.push(Low::Blank(Gap::B3));
             action(&mut low, Vec::new(), Primary::close(), room);
@@ -1326,7 +1333,7 @@ fn lower(view: &KeepView, shown: Shown, room: usize, fit: Fit) -> Vec<Low> {
             };
             let mut aside = Vec::new();
             let gold = Style::default().fg(th().gold);
-            lines(&mut aside, &format!("! {words}"), gold, room, CONT_X, &[server.as_str()], fit.lines);
+            lines(&mut aside, &crate::kit::warned(&words), gold, room, CONT_X, &[server.as_str()], fit.lines);
             let primary = match verb {
                 Some(verb) => Primary { words: add_words(*verb, view), press: Some(Press::Add) },
                 None => Primary::close(),
@@ -1447,20 +1454,6 @@ pub(crate) fn modal_box(frame: &mut Frame, rect: Rect) -> Rect {
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
     inner
-}
-
-/// A wide glyph of the room's just left of `rect` spans `rect`'s left
-/// border, and a terminal never draws the cell a wide glyph spans: a blank
-/// in its place on each of `rect`'s rows.
-pub(crate) fn clear_spill(frame: &mut Frame, rect: Rect) {
-    let Some(x) = rect.x.checked_sub(1) else { return };
-    let buffer = frame.buffer_mut();
-    for y in rect.top()..rect.bottom() {
-        let cell = &mut buffer[(x, y)];
-        if width(cell.symbol()) > 1 {
-            cell.set_symbol(" ");
-        }
-    }
 }
 
 /// The Keep a copy window, drawn (and registered) over everything — or
@@ -2542,15 +2535,22 @@ fn missing_words(landing: &Landing) -> Option<String> {
     Some(t!(key, vars = vars).to_string())
 }
 
-/// A refusal's, or the validator's, GOLD rows: the words wrapped at `room`
-/// cells, three rows at most — the third clipped with `…`.
+/// A refusal's, or the validator's, GOLD rows, "! " before the first and the
+/// others under its words: wrapped in `room` cells, three rows at most — the
+/// third clipped with `…`.
 fn error_lines(words: &str, room: usize) -> Vec<String> {
-    let mut lines = crate::kit::wrap_words(words, room);
+    let room = room.saturating_sub(crate::kit::WARN_W);
+    let mut lines = crate::kit::wrap_whole(words, room);
     if lines.len() > DEST_ERROR_ROWS {
         let rest = lines.split_off(DEST_ERROR_ROWS - 1).join(" ");
         lines.push(super::bar::clip(&rest, room).into_owned());
     }
-    lines
+    crate::kit::hung(lines)
+}
+
+/// A note of a chooser as its row shows it: "! " before a GOLD one.
+fn shown_note(words: &str, is_gold: bool) -> String {
+    if is_gold { crate::kit::warned(words) } else { words.to_string() }
 }
 
 /// One row of the open folder list.
@@ -2808,8 +2808,12 @@ fn close_dest(gui: &mut Gui) {
 /// place — or the server's words in GOLD, the fields as they were and the
 /// hand back where it was (on Save, where it was nowhere). A refusal whose
 /// picker is gone (Esc while saving) is said on the status line, never
-/// lost; an answer never closes or fills a picker opened since.
+/// lost, though its server is not the one browsed any more; an answer never
+/// closes or fills a picker opened since.
 fn dest_landed(gui: &mut Gui) {
+    if let Some(failure) = gui.app.keep_dest_take_parked_refusal() {
+        say_save_failed(gui, &failure);
+    }
     let Some((seq, answer)) = gui.app.keep_dest_take_saved() else { return };
     let ours = gui.discover.keep.dest.as_ref().is_some_and(|ui| ui.sent == Some(seq));
     match answer {
@@ -2822,12 +2826,14 @@ fn dest_landed(gui: &mut Gui) {
                 ui.hand = ui.before.take().or(Some(DestStop::Save));
             }
         }
-        Err(failure) => {
-            let words = t!("gui.discover.dest.save_failed", words = failure_words(&failure)).to_string();
-            let room = note_room(gui);
-            set_note(gui, (fit_note(&words, None, room), MessageKind::Error));
-        }
+        Err(failure) => say_save_failed(gui, &failure),
     }
+}
+
+fn say_save_failed(gui: &mut Gui, failure: &crate::api::PluginFailure) {
+    let words = t!("gui.discover.dest.save_failed", words = failure_words(failure)).to_string();
+    let room = note_room(gui);
+    set_note(gui, fit_kind(&words, None, MessageKind::Error, room));
 }
 
 /// The picker's Save, while it is on: the library and the layout with no
@@ -3189,8 +3195,6 @@ fn draw_dest(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     let inner = modal_box(frame, rect);
-    // No band: the room's nav reaches the box's left border.
-    clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     let dest = |act: DestAct| Act::Disc(DiscAct::Keep(KeepAct::Dest(act)));
     // "Esc close" does what Esc does: the open list closes first.
@@ -3217,9 +3221,10 @@ fn draw_dest(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let (note_lines, note_tip) = slot.as_deref().map(|words| wrap_rows(words, wide, 0, &[], note_rows < 2)).unwrap_or_default();
     let missing_shown = rows.contains(&DestRow::Missing);
     let (dot_on, dot_off) = if legacy_conhost() { ("(*)", "( )") } else { ("(•)", "( )") };
-    // Words clipped at the border: whole in their tooltip, and only then.
-    let tip_clipped = |gui: &mut Gui, x: u16, y: u16, room: usize, words: &str| {
-        if width(words) > room {
+    // A row clipped at the border: its words whole in their tooltip, and only
+    // then. A warning's "! " takes two of the cells and is no word of it.
+    let tip_clipped = |gui: &mut Gui, x: u16, y: u16, room: usize, shown: &str, words: &str| {
+        if width(shown) > room {
             gui.ui.tip(Rect { x, y, width: room as u16, height: 1 }, words.to_string());
         }
     };
@@ -3232,8 +3237,9 @@ fn draw_dest(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                 // place — no fault of the layout's, Save takes it.
                 if matches!(shown, Preview::TooLong) {
                     let words = t!("gui.discover.dest.too_long", max = MAX_RESOLVED_LEN).to_string();
-                    put(frame, text_x, y, &super::bar::clip(&words, wide), gold);
-                    tip_clipped(gui, text_x, y, wide, &words);
+                    let shown = crate::kit::warned(&words);
+                    put(frame, text_x, y, &super::bar::clip(&shown, wide), gold);
+                    tip_clipped(gui, text_x, y, wide, &shown, &words);
                     continue;
                 }
                 // Keep a copy's words for the same line, DIM; then the path,
@@ -3283,7 +3289,7 @@ fn draw_dest(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                 let Preview::Path(landing) = &shown else { continue };
                 if let Some(words) = missing_words(landing) {
                     put(frame, text_x, y, &super::bar::clip(&words, wide), dim());
-                    tip_clipped(gui, text_x, y, wide, &words);
+                    tip_clipped(gui, text_x, y, wide, &words, &words);
                 }
             }
             DestRow::Library => {
@@ -3424,8 +3430,9 @@ fn draw_dest(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             }
             DestRow::TreeNote(words, is_gold) => {
                 let words = ell(words);
-                put(frame, tree_x, y, &super::bar::clip(&words, tree_room), if *is_gold { gold } else { dim() });
-                tip_clipped(gui, tree_x, y, tree_room, &words);
+                let shown = shown_note(&words, *is_gold);
+                put(frame, tree_x, y, &super::bar::clip(&shown, tree_room), if *is_gold { gold } else { dim() });
+                tip_clipped(gui, tree_x, y, tree_room, &shown, &words);
             }
             DestRow::Buttons => {
                 // Saving: `[ Saving… ]` DIM where Save stands, no click — the
@@ -3946,7 +3953,6 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     let inner = modal_box(frame, rect);
-    clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     let into = |act: IntoAct| Act::Disc(DiscAct::Keep(KeepAct::Into(act)));
     draw_borders(frame, gui, rect, &t!("gui.discover.keep.into_title"), &t!("gui.discover.keep.esc_close"), into(IntoAct::Close));
@@ -3956,8 +3962,9 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     let wide = usize::from(end.saturating_sub(text_x));
     let tree_room = usize::from(end.saturating_sub(tree_x));
     let gold = Style::default().fg(th().gold);
-    let tip_clipped = |gui: &mut Gui, x: u16, y: u16, room: usize, words: &str| {
-        if width(words) > room {
+    // As the picker's: a row clipped, its words whole and without the mark.
+    let tip_clipped = |gui: &mut Gui, x: u16, y: u16, room: usize, shown: &str, words: &str| {
+        if width(shown) > room {
             gui.ui.tip(Rect { x, y, width: room as u16, height: 1 }, words.to_string());
         }
     };
@@ -3970,8 +3977,9 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                 // place.
                 if shown.check == IntoCheck::TooLong {
                     let words = t!("gui.discover.dest.too_long", max = MAX_RESOLVED_LEN).to_string();
-                    put(frame, text_x, y, &super::bar::clip(&words, wide), gold);
-                    tip_clipped(gui, text_x, y, wide, &words);
+                    let shown = crate::kit::warned(&words);
+                    put(frame, text_x, y, &super::bar::clip(&shown, wide), gold);
+                    tip_clipped(gui, text_x, y, wide, &shown, &words);
                     continue;
                 }
                 // Keep a copy's words, DIM; then the library BOLD and the
@@ -4000,8 +4008,9 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             }
             IntoRow::Note => {
                 let Some((words, is_gold)) = &note else { continue };
-                put(frame, text_x, y, &super::bar::clip(words, wide), if *is_gold { gold } else { dim() });
-                tip_clipped(gui, text_x, y, wide, words);
+                let shown = shown_note(words, *is_gold);
+                put(frame, text_x, y, &super::bar::clip(&shown, wide), if *is_gold { gold } else { dim() });
+                tip_clipped(gui, text_x, y, wide, &shown, words);
             }
             IntoRow::Library => {
                 let hand = ui.hand == IntoHand::Library;
@@ -4038,6 +4047,7 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
                     (false, false) => dim(),
                 };
                 put(frame, tree_x, y, &super::bar::clip(&words, tree_room), style);
+                gui.ui.note_narrowed(slab);
                 gui.ui.click(slab, into(IntoAct::Row(at)));
                 if *n == 0 && shown.tree.len() > visible {
                     let bar = Rect { x: end, y, width: 1, height: visible as u16 };
@@ -4049,8 +4059,9 @@ fn draw_into(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             IntoRow::ListNote => {
                 let Some((words, is_gold)) = &shown.list_note else { continue };
                 let words = ell(words);
-                put(frame, tree_x, y, &super::bar::clip(&words, tree_room), if *is_gold { gold } else { dim() });
-                tip_clipped(gui, tree_x, y, tree_room, &words);
+                let shown = shown_note(&words, *is_gold);
+                put(frame, tree_x, y, &super::bar::clip(&shown, tree_room), if *is_gold { gold } else { dim() });
+                tip_clipped(gui, tree_x, y, tree_room, &shown, &words);
             }
         }
     }
@@ -4272,7 +4283,8 @@ fn cancellable(row: &CopyRow) -> bool {
     row.action == Some(JobAction::Cancel) && !row.cancelling
 }
 
-/// The note's words, and its token: the race's TEXT, a failure's GOLD.
+/// The note's words, and its token: the race's TEXT, a failure's GOLD. No
+/// "! " is with them: the list draws it, and the bar its own.
 fn copies_note_words(note: &KeepNote) -> (String, Style) {
     let gold = Style::default().fg(th().gold);
     match note {
@@ -4338,7 +4350,7 @@ pub(crate) fn draw_copies(frame: &mut Frame, gui: &mut Gui, area: Rect, room: Re
         }
         CopiesBody::LoadFailed(failure) => {
             let words = t!("gui.discover.copies.load_failed", words = failure_words(failure)).to_string();
-            put(frame, tx, top, &super::bar::clip(&words, room), Style::default().fg(th().gold));
+            put(frame, tx, top, &super::bar::clip(&crate::kit::warned(&words), room), Style::default().fg(th().gold));
         }
         // The state alone: what `c` keeps is the rooms' to say (the user's
         // rule; it keeps more than songs and albums now).
@@ -4378,7 +4390,7 @@ pub(crate) fn draw_copies(frame: &mut Frame, gui: &mut Gui, area: Rect, room: Re
     let spacer = top + list_h;
     if let Some(failure) = &refresh {
         let words = t!("gui.discover.copies.refresh_failed", words = failure_words(failure)).to_string();
-        let shown = super::bar::clip(&words, room).into_owned();
+        let shown = super::bar::clip(&crate::kit::warned(&words), room).into_owned();
         put(frame, tx, spacer, &shown, Style::default().fg(th().gold));
         let live = matches!(&body, CopiesBody::Rows(rows) if rows.iter().any(|r| r.outcome.live()));
         if live && let Some(wait) = gui.app.keep_next_try(crate::clock::Instant::now()) {
@@ -4418,6 +4430,7 @@ pub(crate) fn draw_copies(frame: &mut Frame, gui: &mut Gui, area: Rect, room: Re
     }
     if let Some(note) = gui.discover.copies.as_ref().and_then(|ui| ui.note.clone()) {
         let (words, style) = copies_note_words(&note);
+        let words = shown_note(&words, !matches!(note, KeepNote::TooLate { .. }));
         let left = usize::from(right.saturating_sub(tx));
         // Words the buttons would cut (a start refused for a moved
         // destination) take the spacer row above, whole, while it is free.
@@ -4528,8 +4541,13 @@ fn copies_held(gui: &Gui) -> (Vec<CopyRow>, Option<usize>) {
     (rows, held)
 }
 
-/// The Copies modal's acts (clause 117).
+/// The Copies modal's acts (clause 117). What became of the press before is
+/// not said over this one.
 pub(crate) fn copies_act(gui: &mut Gui, act: &DiscAct) {
+    let scrolls = matches!(act, DiscAct::CopiesScroll(_) | DiscAct::CopiesJump(_));
+    if let Some(ui) = gui.discover.copies.as_mut().filter(|_| !scrolls) {
+        ui.note = None;
+    }
     let effects = match act {
         // A row's action: Retry, Copy again and Start again start the same
         // copy again; Play your copy plays it.
@@ -4742,7 +4760,7 @@ fn link_lines(app: &crate::tui::app::App, room: usize) -> Vec<LinkLine> {
         LinksStatus::Failed(failure) => {
             // Every gold line leads with "! " (the 2026-12-01 ruling): the
             // failure's head, the reason under it.
-            let head = format!("! {}", t!("gui.discover.links.failed"));
+            let head = crate::kit::warned(&t!("gui.discover.links.failed"));
             let mut lines = vec![LinkLine::Words(head, LineTone::Gold)];
             for line in crate::kit::wrap_words(&failure_words(failure), room) {
                 lines.push(LinkLine::Words(line, LineTone::Gold));
@@ -5008,7 +5026,7 @@ fn links_landed(gui: &mut Gui) {
             Ok(HandOff::Headless(_)) => (format!("{label} · {url}"), MessageKind::Plain),
             Ok(HandOff::Nothing) | Err(_) => (t!("gui.discover.links.no_app", label = label).to_string(), MessageKind::Error),
         };
-        set_note(gui, (fit_note(&note.0, None, room), note.1));
+        set_note(gui, fit_kind(&note.0, None, note.1, room));
     }
 }
 
@@ -5083,6 +5101,14 @@ pub(crate) fn fit_note(head: &str, wide: Option<&str>, room: usize) -> String {
     }
 }
 
+/// [`fit_note`] for a note of its kind: an error gives up the cells of the
+/// "! " that leads it on the line ([`Gui::note`]) before it is fitted, or
+/// its end would be cut once more there.
+pub(crate) fn fit_kind(head: &str, wide: Option<&str>, kind: MessageKind, room: usize) -> (String, MessageKind) {
+    let room = if kind == MessageKind::Error { room.saturating_sub(crate::kit::WARN_W) } else { room };
+    (fit_note(head, wide, room), kind)
+}
+
 /// What a job names: the song, the album, the artist — or the folder, by
 /// its name (its recommendation's title).
 fn job_title(job: &PluginJob) -> String {
@@ -5099,7 +5125,7 @@ fn job_title(job: &PluginJob) -> String {
 /// is asked again, and the room's ways in follow its answer (clause 147).
 fn refused_note(failure: &crate::api::PluginFailure, room: usize) -> (String, MessageKind) {
     let words = t!("gui.discover.copies.refused_start", words = failure_words(failure)).to_string();
-    (fit_note(&words, None, room), MessageKind::Error)
+    fit_kind(&words, None, MessageKind::Error, room)
 }
 
 /// "copying Borrowed Tapes…" — a copy still moving; where the note has the
@@ -5185,7 +5211,7 @@ pub(crate) fn news_note(job: &PluginJob, room: usize) -> Option<(String, Message
         }
         JobOutcome::Queued | JobOutcome::Running { .. } | JobOutcome::Done | JobOutcome::Unknown => return None,
     };
-    Some((fit_note(&ell(&head), wide.map(|w| ell(&w)).as_deref(), room), kind))
+    Some(fit_kind(&ell(&head), wide.map(|w| ell(&w)).as_deref(), kind, room))
 }
 
 /// A copy note on the status line — the App's message, so the next note
@@ -5233,16 +5259,19 @@ pub(crate) fn frame_tick(gui: &mut Gui) {
             set_note(gui, note);
         }
     }
-    let news = gui.app.keep_take_news();
-    if news.is_empty() {
-        return;
+    // A cancel that could not go out or was not answered: the window it was
+    // pressed in goes on as it was, so nothing there says so. Nor does the
+    // Copies list once it is closed, or where it is another server's. One that
+    // came too late is said by what the copy came to (clause 133).
+    let note = if gui.discover.copies.is_none() { gui.app.keep_take_note() } else { None };
+    if let Some(note) = note.or_else(|| gui.app.keep_take_parked_note())
+        && !matches!(note, KeepNote::TooLate { .. })
+    {
+        let (words, _) = copies_note_words(&note);
+        set_note(gui, fit_kind(&words, None, MessageKind::Error, room));
     }
-    let followed = gui.app.keep.flow.as_ref().and_then(|f| match f.phase {
-        KeepPhase::Following(id) => Some(id),
-        _ => None,
-    });
-    for job in news.iter().filter(|j| Some(j.id) != followed) {
-        if let Some(note) = news_note(job, room) {
+    for job in gui.app.keep_take_news() {
+        if let Some(note) = news_note(&job, room) {
             set_note(gui, note);
         }
     }
@@ -6380,14 +6409,78 @@ pub(crate) mod tests {
         gui.act(Act::Disc(DiscAct::TileList(0)));
         let rows = draw(&mut gui, 100, 30);
         assert_eq!(rows[17].chars().skip(16).take(24).collect::<String>(), "│ Open on Stage Peer B │");
-        gui.act(Act::Disc(DiscAct::TileVerb(super::super::discover::TileVerb::OpenOn(1))));
+        // Another server is saved first in the list as the row is pressed: it
+        // is still Stage Peer B's row, where its number was the host's then.
+        let pressed = gui.ui.hit(Position { x: 20, y: 17 }).expect("its row");
+        gui.config.servers.insert(0, crate::config::ServerEntry { url: "http://barn.local:3000".into(), ..Default::default() });
+        gui.act(pressed);
         assert_eq!(gui.app.session.peer, Some((HOST.to_string(), B)), "the session moved to Stage Peer B");
         assert_eq!(gui.active, super::super::ALBUMS_NAV, "the Albums room");
         assert!(
-            matches!(&gui.discover.open_on, Some(crate::tui::worker::LibraryNode::Album { name, artist: None, .. }) if name == "Borrowed Tapes"),
+            matches!(&gui.discover.open_on, Some((_, crate::tui::worker::LibraryNode::Album { name, artist: None, .. })) if name == "Borrowed Tapes"),
             "the album waits for that server's answer: {:?}",
             gui.discover.open_on
         );
+    }
+
+    /// "Open on Stage Peer B", which does not answer: its album waited for
+    /// whoever came up next. Another connected server that did, with the
+    /// Albums room up, opened it under its own name, and Stage Peer B did at a
+    /// later visit, after another room had been chosen meanwhile. It waits for
+    /// that server alone, and for as long as the room is up.
+    #[test]
+    fn open_on_waits_for_its_own_server_and_with_its_room_up() {
+        use crate::config::{self, PeerEntry, ServerEntry};
+        use crate::tui::worker::LibraryNode;
+        let _en = english();
+        // Moving to another server saves the settings.
+        let _config = config::testing::Scratch::new("keep-open-on-waits");
+        const BARN: i64 = 7;
+        let peer = |id: i64, name: &str| ServerEntry {
+            url: config::peer_identity(HOST, id),
+            peer: Some(PeerEntry { parent: HOST.into(), id, name: name.into(), missing: false, hidden: false }),
+            ..Default::default()
+        };
+        let asked = || {
+            let mut gui = canvas_gui(&canvas_jobs());
+            let host = ServerEntry { url: HOST.into(), ..Default::default() };
+            gui.config.servers = vec![host, peer(B, "Stage Peer B"), peer(BARN, "Barn")];
+            config::save(&gui.config).unwrap();
+            draw(&mut gui, 100, 30);
+            gui.act(Act::Disc(DiscAct::TileList(0)));
+            draw(&mut gui, 100, 30);
+            let row = gui.ui.hit(Position { x: 20, y: 17 }).expect("Open on Stage Peer B");
+            gui.act(row);
+            assert_eq!((gui.active, gui.app.connected), (super::super::ALBUMS_NAV, false), "on its way there");
+            gui
+        };
+        // The session of the connected server `id` comes up: how many albums'
+        // pages it asks for.
+        let comes_up = |gui: &mut Gui, id: i64| {
+            let id = config::peer_identity(HOST, id);
+            gui.pending.clear();
+            let up = Event::Connected { server: HOST.into(), id, username: None, token: None, ping: Box::default() };
+            let effects = gui.app.apply_event(up);
+            gui.pend(effects);
+            gui.reopen_room();
+            let album = |e: &&Effect| matches!(e, Effect::Api(ApiCmd::Library { node: LibraryNode::Album { .. }, .. }));
+            gui.pending.iter().filter(album).count()
+        };
+
+        let mut gui = asked();
+        assert_eq!(comes_up(&mut gui, B), 1, "the server it was asked for");
+        assert_eq!(comes_up(&mut gui, B), 0, "once");
+
+        let mut gui = asked();
+        let barn = gui.config.servers.iter().position(|s| s.url == config::peer_identity(HOST, BARN));
+        super::super::servers::switch_to(&mut gui, barn.expect("it is saved"));
+        assert_eq!(comes_up(&mut gui, BARN), 0, "another one");
+
+        let mut gui = asked();
+        gui.act(Act::Nav(super::super::FILES_NAV));
+        assert_eq!(comes_up(&mut gui, B), 0, "with Files up");
+        gui.act(Act::Nav(super::super::ALBUMS_NAV));
+        assert_eq!(comes_up(&mut gui, B), 0, "and as it comes up once more with Albums up");
     }
 
     // ── The Keep a copy window (clauses 106–110; SPEC "calmer") ─────────
@@ -7612,7 +7705,8 @@ pub(crate) mod tests {
         assert!(tip.is_some_and(|t| t.ends_with("leaves that folder out).")));
         let (gold, tip) = text(&low[6]);
         assert_eq!(gold, "! Couldn't start: someone else on this server is already getting this —…");
-        assert!(tip.is_some_and(|t| t.ends_with("try again in a moment")));
+        let whole = "Couldn't start: someone else on this server is already getting this — try again in a moment";
+        assert_eq!(tip.as_deref(), Some(whole), "its words, and not the mark");
         assert!(matches!(low[7], super::Low::Action { .. }));
         // Rows to spare: the steps not taken — under the anchored top, the
         // blanks dropped only as far as needed: B2 alone.
@@ -8390,6 +8484,18 @@ pub(crate) mod tests {
         assert_eq!(ripe(&mut gui, Position { x: 40, y }), Some(format!("Copying · {step}")));
     }
 
+    /// Nor is the mark of a warning that is cut a word of it: a failed copy's,
+    /// whose reason has a path in it, tips what it says.
+    #[test]
+    fn a_cut_warning_tips_its_words_without_the_mark() {
+        let _en = english();
+        let error = "could not write copies/from-peers/the long weekend sessions/Stage Peer B/Boukmanflow/2019 - Borrowed Tapes/02 - Late Train Verse.mp3: no space left on the device";
+        let mut gui = copying(TILE, Some("album"), "failed", json!({ "error": error }), &[]);
+        let rows = draw(&mut gui, 100, 30);
+        let y = at_row(&rows, "! Copy failed: could not write");
+        assert_eq!(ripe(&mut gui, Position { x: 40, y }), Some(format!("Copy failed: {error}")));
+    }
+
     #[test]
     fn a_japanese_or_chinese_note_fills_its_rows() {
         // Their sentences have no blank to break at: the note's first row
@@ -8450,8 +8556,51 @@ pub(crate) mod tests {
         );
         assert_eq!(
             answered(Err(crate::api::PluginFailure::Refused { status: 403, words: "you have 20 jobs queued or running".into() })),
-            Some(("couldn't start: you have 20 j…".into(), MessageKind::Error))
+            Some(("couldn't start: you have 20…".into(), MessageKind::Error))
         );
+    }
+
+    /// The window went back to "Copying · x cancel copy", and nothing said
+    /// that the cancel had not been answered: only the Copies list showed it,
+    /// which is not up over the window, and forgot it as it opened. Nor is it
+    /// kept for when that server is next browsed, where another is by now.
+    #[test]
+    fn a_cancel_the_server_did_not_answer_is_said_under_the_window() {
+        use crate::api::types::CancelAnswer;
+        use crate::tui::app::MessageKind;
+        let _en = english();
+        let cancelled = |over_the_list: bool, gone_on: bool, answer: Result<CancelAnswer, crate::api::PluginFailure>| {
+            let mut gui = keep_in("L2");
+            draw(&mut gui, 100, 30);
+            let generation = gui.app.session_gen();
+            gui.pending.clear();
+            key(&mut gui, KeyCode::Char('x'));
+            let id = gui.pending.iter().find_map(|e| match e {
+                Effect::Api(ApiCmd::JobCancel { id, .. }) => Some(*id),
+                _ => None,
+            });
+            if over_the_list {
+                key(&mut gui, KeyCode::Esc);
+                key(&mut gui, KeyCode::Char('C'));
+                assert!(gui.discover.copies.is_some());
+            }
+            if gone_on {
+                key(&mut gui, KeyCode::Esc);
+                let server = "http://other:3000".to_string();
+                gui.app.adopt_server(crate::tui::app::Session { server_id: server.clone(), server, ..Default::default() }, None);
+            }
+            apply(&mut gui, Event::JobCancelled { id: id.expect("a cancel"), generation, answer });
+            let rows = draw(&mut gui, 100, 30).join("\n");
+            assert_eq!(rows.contains("! couldn't cancel: your server didn't answer"), over_the_list, "{rows}");
+            assert!(!rows.contains("! ! "), "{rows}");
+            gui.app.message.clone().filter(|m| !m.text.starts_with("copying")).map(|m| (m.text, m.kind))
+        };
+        let unanswered = || Err(crate::api::PluginFailure::Unreachable("connection refused".into()));
+        for gone_on in [false, true] {
+            assert_eq!(cancelled(false, gone_on, unanswered()), Some(("couldn't cancel: your serve…".into(), MessageKind::Error)));
+            assert_eq!(cancelled(false, gone_on, Ok(CancelAnswer::AlreadyFinished)), None, "what it came to says so");
+        }
+        assert_eq!(cancelled(true, false, unanswered()), None, "the list says it itself");
     }
 
     #[test]
@@ -8700,7 +8849,7 @@ pub(crate) mod tests {
         let _en = english();
         let late = fed(C, "Rooftop Cypher", "Boukmanflow", "Borrowed Tapes", 0.6, Some(12.0));
         let failed = job(5, &late, None, "failed", json!({ "error": "Stage Peer C is unreachable" }));
-        assert_eq!(super::news_note(&failed, 30).map(|n| n.0).as_deref(), Some("copy failed: Stage Peer C is…"));
+        assert_eq!(super::news_note(&failed, 30).map(|n| n.0).as_deref(), Some("copy failed: Stage Peer C i…"));
         let quota = job(6, &late, Some("album"), "done", counts(1, 0, 0, Some("quota")));
         assert_eq!(super::news_note(&quota, 30).map(|n| n.0).as_deref(), Some("copy stopped: transfer limit"));
         assert_eq!(
@@ -8718,6 +8867,32 @@ pub(crate) mod tests {
         assert_eq!(super::news_note(&yours, 40).map(|n| n.0).as_deref(), Some("already yours · Late Train Verse"));
         let cancelled = job(10, &late, Some("album"), "cancelled", json!({}));
         assert_eq!(super::news_note(&cancelled, 60).map(|n| n.0).as_deref(), Some("copy cancelled · Borrowed Tapes"));
+    }
+
+    /// An error is fitted to what its "! " leaves of the line, a landing to
+    /// the whole of it. Fitted to the whole of it, an error lost its end once
+    /// more as it was drawn: a sentence that had fitted was cut, and one cut
+    /// already ended in a blank and its mark.
+    #[test]
+    fn an_errors_note_is_fitted_beside_its_mark() {
+        let _en = english();
+        let late = fed(C, "Rooftop Cypher", "Boukmanflow", "Borrowed Tapes", 0.6, Some(12.0));
+        let quota = job(6, &late, Some("album"), "done", counts(1, 0, 0, Some("quota")));
+        let long = "copy stopped: Stage Peer C reached its transfer limit";
+        let said = |job: &PluginJob, room: usize| super::news_note(job, room).map(|n| n.0);
+        assert_eq!(said(&quota, crate::kit::width(long) + 1).as_deref(), Some("copy stopped: transfer limit"));
+        assert_eq!(said(&quota, crate::kit::width(long) + 2).as_deref(), Some(long));
+        let album = job(8, &late, Some("album"), "done", counts(3, 0, 0, None));
+        let landed = "album copy finished · Borrowed Tapes";
+        assert_eq!(said(&album, crate::kit::width(landed)).as_deref(), Some(landed));
+        // On the bar's 30 cells, whole behind its mark and cut once.
+        let mut gui = canvas_gui(&[]);
+        draw(&mut gui, 100, 30);
+        let refused = crate::api::PluginFailure::Refused { status: 403, words: "you have 20 jobs queued or running".into() };
+        let note = super::refused_note(&refused, super::note_room(&gui));
+        super::set_note(&mut gui, note);
+        let rows = draw(&mut gui, 100, 30);
+        assert!(rows.iter().any(|row| row.contains("! couldn't start: you have 20… ")), "{}", rows.join("\n"));
     }
 
     #[test]
@@ -8884,10 +9059,18 @@ pub(crate) mod tests {
         apply(&mut gui, Event::JobStarted { ticket, generation, answer: Err(crate::api::PluginFailure::DestinationChanged(Some(None))) });
         let rows = draw(&mut gui, 100, 30);
         assert!(
-            rows.iter().any(|r| r.contains("couldn't start: where files land changed — retry it from Keep a copy")),
+            rows.iter().any(|r| r.contains("│ ! couldn't start: where files land changed — retry it from Keep a copy ")),
             "{}",
             rows.join("\n")
         );
+        // It ends on what to do, so it stands whole in the table's width, its
+        // mark too, in every language.
+        for (code, _) in crate::setup::LANGS {
+            let why = rust_i18n::t!("gui.discover.dest.changed_retry", locale = code);
+            let words = crate::kit::warned(&rust_i18n::t!("gui.discover.copies.refused_start", locale = code, words = why));
+            let cells = crate::kit::width(&words);
+            assert!(cells <= usize::from(super::TABLE_W), "{code}: {cells} cells: {words}");
+        }
     }
 
     /// Keep a copy open on Late Train Verse, its place read again as `view`.
@@ -9217,7 +9400,7 @@ pub(crate) mod tests {
         assert_eq!(picker[1], format!("│{:<78}│", " Files go to —"), "{}", picker.join("\n"));
         assert_eq!(picker[8], format!("│{:<78}│", " Start from an existing folder…"));
         assert_eq!(picker[9], format!("│{:<78}│", "     {{ARTST}}/{{YEAR}} - {{ALBUM}}▏"));
-        assert_eq!(picker[10], format!("│{:<78}│", "     Unknown variable {{ARTST}}."));
+        assert_eq!(picker[10], format!("│{:<78}│", "     ! Unknown variable {{ARTST}}."));
         assert_eq!(picker[11], format!("│{:<78}│", "     ARTIST · ALBUM · YEAR · GENRE · ALBUMARTIST · PEER"));
         assert_eq!(fg(&buffer, at(&rows, "Files go to —")), th().dim);
         assert_eq!(fg(&buffer, at(&rows, "Unknown variable")), th().gold);
@@ -9233,12 +9416,12 @@ pub(crate) mod tests {
             let picker = picker_rows(&rows);
             picker[10..].iter().take_while(|r| !r.contains("ARTIST · ALBUM")).map(|r| r.trim_matches('│').trim().to_string()).collect::<Vec<_>>()
         };
-        assert_eq!(problem(&mut gui, "/x"), ["A layout can't start with / — it begins inside the library."]);
-        assert_eq!(problem(&mut gui, "a/../b"), ["A path can't contain .. folders."]);
-        assert_eq!(problem(&mut gui, "~/x"), ["A path can't contain ~ or $HOME."]);
-        assert_eq!(problem(&mut gui, "C:/x"), ["A path can't use a drive letter like C:."]);
-        assert_eq!(problem(&mut gui, "{{ARTIST}"), ["A brace is out of place — variables are written like {{ARTIST}}."]);
-        assert_eq!(problem(&mut gui, " "), ["That makes no folder — add a name or a variable."]);
+        assert_eq!(problem(&mut gui, "/x"), ["! A layout can't start with / — it begins inside the library."]);
+        assert_eq!(problem(&mut gui, "a/../b"), ["! A path can't contain .. folders."]);
+        assert_eq!(problem(&mut gui, "~/x"), ["! A path can't contain ~ or $HOME."]);
+        assert_eq!(problem(&mut gui, "C:/x"), ["! A path can't use a drive letter like C:."]);
+        assert_eq!(problem(&mut gui, "{{ARTIST}"), ["! A brace is out of place — variables are written like {{ARTIST}}."]);
+        assert_eq!(problem(&mut gui, " "), ["! That makes no folder — add a name or a variable."]);
         // A valid layout: the path, Save on, Enter saves it with no base folder.
         ctrl(&mut gui, 'u');
         typed(&mut gui, "From friends/{{ARTIST}}/{{ALBUM}}");
@@ -9605,7 +9788,7 @@ pub(crate) mod tests {
         let picker = picker_rows(&rows);
         assert_eq!(picker[1], format!("│{:<78}│", " Files go to copies › {{PEER}} › Boukmanflow › Borrowed Tapes"), "{}", picker.join("\n"));
         assert_eq!(picker[9], format!("│{:<78}│", "     {{PEER}}/{{ALBUMARTIST}}/{{ALBUM}}"));
-        assert_eq!(picker[10], format!("│{:<78}│", "     “{{PEER}}” would read as a variable · rename it, or choose a layout"));
+        assert_eq!(picker[10], format!("│{:<78}│", "     ! “{{PEER}}” would read as a variable · rename it, or choose a layout"));
         assert_eq!(picker[11], format!("│{:<78}│", "     ARTIST · ALBUM · YEAR · GENRE · ALBUMARTIST · PEER"));
         assert_eq!(fg(&buffer, at(&rows, "“{{PEER}}” would read")), th().gold);
         assert_eq!(fg(&buffer, at(&rows, "[ Save ]")), th().dim);
@@ -9739,9 +9922,9 @@ pub(crate) mod tests {
             " (•) Custom",
             " Start from an existing folder…",
             "     From friends/{{ARTIST}}/{{ALBUM}}▏",
-            "     destination layout: Unknown variable {{ARTST}}. Supported: {{ARTIST}},",
-            "     {{ALBUM}}, {{YEAR}}, {{GENRE}}, {{ALBUMARTIST}}, {{PEER}},",
-            "     {{SERVERFOLDER}}",
+            "     ! destination layout: Unknown variable {{ARTST}}. Supported: {{ARTIST}},",
+            "       {{ALBUM}}, {{YEAR}}, {{GENRE}}, {{ALBUMARTIST}}, {{PEER}},",
+            "       {{SERVERFOLDER}}",
             "     ARTIST · ALBUM · YEAR · GENRE · ALBUMARTIST · PEER",
             "",
             FOOT,
@@ -9767,7 +9950,7 @@ pub(crate) mod tests {
         let rows = draw(&mut gui, 100, 30);
         let picker = picker_rows(&rows);
         assert_eq!(picker[8], format!("│{:<78}│", " ( ) Custom"), "{}", picker.join("\n"));
-        assert_eq!(picker[9], format!("│{:<78}│", " destination: you cannot put files into library 'music'"));
+        assert_eq!(picker[9], format!("│{:<78}│", " ! destination: you cannot put files into library 'music'"));
         assert_eq!(picker[10], format!("│{:<78}│", " Start from an existing folder…"));
         assert_eq!(ui(&gui).hand, Some(super::DestStop::Library));
         // A click on the name already chosen only gives the row the hand:
@@ -9776,11 +9959,42 @@ pub(crate) mod tests {
         dest_act(&mut gui, super::DestAct::Library(0));
         let rows = draw(&mut gui, 100, 30);
         let picker = picker_rows(&rows);
-        assert_eq!(picker[9], format!("│{:<78}│", " destination: you cannot put files into library 'music'"), "{}", picker.join("\n"));
+        assert_eq!(picker[9], format!("│{:<78}│", " ! destination: you cannot put files into library 'music'"), "{}", picker.join("\n"));
         assert_eq!(ui(&gui).hand, Some(super::DestStop::Library));
         dest_act(&mut gui, super::DestAct::Library(1));
         let rows = draw(&mut gui, 100, 30);
         assert!(!rows.iter().any(|r| r.contains("you cannot put files")), "{}", rows.join("\n"));
+    }
+
+    /// A refusal written without spaces was one long word, cut at the frame:
+    /// in Japanese and in Chinese its end was on no row and in no tooltip.
+    /// The mark stands before the first row alone, the others under its words.
+    #[test]
+    fn a_refused_destination_keeps_its_last_word_in_a_script_without_spaces() {
+        let Some(code) = crate::setup::tests::in_own_process(&["ja", "zh"]) else { return };
+        let words = match code {
+            "ja" => "ライブラリ「音楽」にファイルを追加する権限がありません。管理者に連絡して、書き込みを許可してもらってください。そのあとでもう一度保存してください。",
+            _ => "您没有向资料库添加文件的权限。请联系管理员为您的账户开启写入权限，然后再次尝试保存这个目标位置，否则文件不会被复制到您的收藏中。",
+        };
+        let refused = |words: String| -> Vec<String> {
+            let mut gui = dest_gui("");
+            key(&mut gui, KeyCode::Left);
+            dest_act(&mut gui, super::DestAct::Save);
+            land_save(&mut gui, Err(crate::api::PluginFailure::Refused { status: 403, words }));
+            let buffer = super::tests::buffer(&mut gui, 100, 30);
+            // The picker's rows, by its left border; its text is from col 12.
+            let lit = |x: u16, y: u16| buffer[(x, y)].fg == th().gold;
+            let said = |y: u16| -> String { (12..88).filter(|x| lit(*x, y)).map(|x| buffer[(x, y)].symbol()).collect() };
+            (0..30).filter(|y| buffer[(10, *y)].symbol() == "│" && lit(12, *y)).map(said).collect()
+        };
+        let rows = refused(words.to_string());
+        assert!((2..=3).contains(&rows.len()), "{code}: {rows:?}");
+        let bare: String = rows.iter().enumerate().map(|(i, row)| row.strip_prefix(if i == 0 { "! " } else { "  " }).unwrap_or("?")).collect();
+        assert_eq!(bare.trim_end(), words, "{code}");
+        // Longer than its three rows: the third says that there was more.
+        let rows = refused(words.repeat(3));
+        assert_eq!(rows.len(), 3, "{code}: {rows:?}");
+        assert!(rows[2].starts_with("  ") && rows[2].trim_end().ends_with('…') && crate::kit::width(&rows[2]) <= 76, "{code}: {rows:?}");
     }
 
     #[test]
@@ -10149,7 +10363,7 @@ pub(crate) mod tests {
         land_save(&mut gui, Err(crate::api::PluginFailure::Unreachable("connection refused".into())));
         let rows = draw(&mut gui, 100, 30);
         let picker = picker_rows(&rows);
-        assert_eq!(picker[9], format!("│{:<78}│", " your server didn't answer"), "{}", picker.join("\n"));
+        assert_eq!(picker[9], format!("│{:<78}│", " ! your server didn't answer"), "{}", picker.join("\n"));
     }
 
     #[test]
@@ -10306,7 +10520,8 @@ pub(crate) mod tests {
     #[test]
     fn a_saves_answer_is_its_own_pickers_and_a_refusal_after_it_closed_is_a_note() {
         let _en = english();
-        let refusal = || crate::api::PluginFailure::Refused { status: 403, words: "destination: you cannot put files into library 'music'".into() };
+        // The note of it is as wide as the bar's line, and too wide behind its "! ".
+        let refusal = || crate::api::PluginFailure::Refused { status: 403, words: "not allowed now".into() };
         // Esc while saving, then `d` again: the new picker is no "saving…",
         // its keys work, and the old refusal is the status line's.
         let mut gui = dest_gui("");
@@ -10326,8 +10541,12 @@ pub(crate) mod tests {
         assert!(ui(&gui).error.is_none(), "the new picker keeps its own fields");
         assert!(!picker_rows(&rows).iter().any(|r| r.contains("couldn't save")));
         let note = gui.app.message.as_ref().map(|m| (m.text.clone(), m.kind.clone())).expect("a note");
-        assert!(note.0.starts_with("couldn't save: destination"), "{note:?}");
+        assert!(note.0.starts_with("couldn't save: not allowed"), "{note:?}");
         assert_eq!(note.1, crate::tui::app::MessageKind::Error);
+        // Its words are cut to what the mark leaves of the line. Left whole,
+        // they were cut by the bar itself, a blank before its `…`.
+        let line = gui.note().expect("a note").0;
+        assert!(crate::kit::width(&line) <= super::note_room(&gui) && line.ends_with("allowed…"), "{line}");
         // Saved after its picker went: the new picker stays open, the place
         // is the answer's — Keep a copy reads it once the picker closes.
         let mut gui = dest_gui("");
@@ -10343,6 +10562,26 @@ pub(crate) mod tests {
         key(&mut gui, KeyCode::Esc);
         let rows = draw(&mut gui, 100, 30);
         assert!(rows.iter().any(|r| r.contains("Files go to music › Boukmanflow ›")), "{}", rows.join("\n"));
+        // Its window closed as well, and another of the user's own servers
+        // browsed since: said all the same. It waited for that one to come
+        // back.
+        for refused in [true, false] {
+            let mut gui = dest_gui("");
+            for code in [KeyCode::Left, KeyCode::Enter, KeyCode::Esc, KeyCode::Esc] {
+                key(&mut gui, code);
+            }
+            let (server, id) = ("http://barn.local:3000".to_string(), "http://barn.local:3000".to_string());
+            let ping = Box::new(crate::api::types::Ping { discovery_plugins: true, ..Default::default() });
+            gui.app.adopt_server(crate::tui::app::Session { server: server.clone(), server_id: id.clone(), ..Default::default() }, None);
+            apply(&mut gui, Event::Connected { server, id, username: None, token: None, ping });
+            gui.app.message = None;
+            land_save(&mut gui, if refused { Err(refusal()) } else { Ok(dest_view("", "user")) });
+            draw(&mut gui, 100, 30);
+            let said = gui.app.message.take().map(|m| m.text);
+            assert_eq!(said.is_some_and(|words| words.starts_with("couldn't save: not allowed")), refused);
+            draw(&mut gui, 100, 30);
+            assert!(gui.app.message.is_none(), "once");
+        }
     }
 
     /// The destination read again (another tab saved one), answered as
@@ -10412,7 +10651,7 @@ pub(crate) mod tests {
         // validator (500 at most), the song's path would not — GOLD words in
         // the preview row's place, no path; Save on: the server takes the
         // layout.
-        let too_long = format!("│{:<78}│", " Too long for the server · over 500 characters");
+        let too_long = format!("│{:<78}│", " ! Too long for the server · over 500 characters");
         let long = "x".repeat(490);
         let mut gui = dest_gui("");
         dest_act(&mut gui, super::DestAct::Pick(super::Radio::Custom));
@@ -10491,7 +10730,7 @@ pub(crate) mod tests {
         assert_eq!(fg(&buffer, at(&rows, "[ Save ]")), th().dim, "nothing dirty");
         // Every locale's words hold the row whole.
         for code in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
-            let words = rust_i18n::t!("gui.discover.dest.too_long", locale = code, max = 500).to_string();
+            let words = crate::kit::warned(&rust_i18n::t!("gui.discover.dest.too_long", locale = code, max = 500));
             assert!(crate::kit::width(&words) <= 76, "{code}: {words}");
             let lead = rust_i18n::t!("gui.discover.keep.goes_to", locale = code).to_string();
             assert!(crate::kit::width(&lead) <= 24, "{code}: the lead leaves the path its cells: {lead}");
@@ -11274,6 +11513,40 @@ pub(crate) mod tests {
         assert!(gui.pending.iter().all(|e| !matches!(e, Effect::Api(ApiCmd::JobCancel { .. }))));
     }
 
+    /// A clear that failed was still said to have failed under the list that
+    /// the next one had emptied, where a pointer had pressed it.
+    #[test]
+    fn a_copies_press_takes_the_words_of_the_last_one_away() {
+        use crate::api::PluginFailure;
+        let _en = english();
+        let mut gui = copies_gui(&copies_jobs());
+        let failed = PluginFailure::Refused { status: 503, words: "try again later".into() };
+        let said = |gui: &mut Gui| draw(gui, 100, 30).iter().any(|row| row.contains("try again later"));
+        for press in [DiscAct::CopiesClear, DiscAct::CopiesAct(39), DiscAct::CopiesCancel(40), DiscAct::CopiesTryAgain] {
+            gui.app.keep.note = Some(super::KeepNote::ClearFailed(failed.clone()));
+            assert!(said(&mut gui), "{press:?}");
+            gui.act(Act::Disc(DiscAct::CopiesScroll(1)));
+            assert!(said(&mut gui), "to scroll is no press");
+            gui.act(Act::Disc(press.clone()));
+            assert!(!said(&mut gui), "{press:?}");
+        }
+    }
+
+    /// The mark's two cells count: words that the button leaves room for, but
+    /// not with the mark, were cut beside it with the row above free.
+    #[test]
+    fn a_copies_note_that_its_mark_makes_too_long_takes_the_row_above() {
+        let _en = english();
+        let mut gui = copies_gui(&copies_jobs());
+        // 55 cells left of "Clear finished" and its gap: the words are 55.
+        let words = "y".repeat(55 - "couldn't clear: ".len());
+        gui.app.keep.note = Some(super::KeepNote::ClearFailed(crate::api::PluginFailure::Refused { status: 503, words: words.clone() }));
+        let shown = copies_on(&mut gui);
+        let clear = shown.iter().position(|row| row.ends_with(" Clear finished │")).expect("the button");
+        assert_eq!(shown[clear - 1], format!("│ {:<73}│", format!("! couldn't clear: {words}")), "{}", shown.join("\n"));
+        assert!(!shown[clear].contains("couldn't"), "{}", shown.join("\n"));
+    }
+
     /// The modal's rows once `gui` drew at 100 × 30.
     fn copies_on(gui: &mut Gui) -> Vec<String> {
         copies_rows_on(&draw(gui, 100, 30))
@@ -11305,7 +11578,7 @@ pub(crate) mod tests {
         // The first ask failed: GOLD words, [ Try again ] — Enter asks again.
         fail_jobs(&mut gui, unreachable());
         assert_eq!(copies_on(&mut gui), modal(&[
-            "│ couldn't load copies: your server didn't answer                          │", blank,
+            "│ ! couldn't load copies: your server didn't answer                        │", blank,
             "│                                                            [ Try again ] │",
         ]));
         let buffer = buffer(&mut gui, 100, 30);
@@ -11434,7 +11707,7 @@ pub(crate) mod tests {
             "│ Afterimage                       Stage Peer B  ✓ in your collection      │",
             "│   song · copies › Color Out › Peer Sessions               Play your copy │",
         ])[5..9]);
-        assert!(shown[9].starts_with("│ couldn't refresh: your server didn't answer · next try in "), "{}", shown[9]);
+        assert!(shown[9].starts_with("│ ! couldn't refresh: your server didn't answer · next try in "), "{}", shown[9]);
         assert_eq!(shown[10], "│                                               Try again   Clear finished │");
         assert_eq!(gui.ui.hit(Position { x: 19 + 50, y: 6 + 10 }), Some(Act::Disc(DiscAct::CopiesTryAgain)));
         // A cancel that lost its race: the list asked again, the outcome,
@@ -11845,7 +12118,7 @@ pub(crate) mod tests {
                 assert!(crate::kit::width(&t(key)) <= 72, "{code}: {key}: {}", t(key));
             }
             let no_answer = t("gui.discover.keep.no_answer");
-            let load = rust_i18n::t!("gui.discover.copies.load_failed", locale = code, words = no_answer).to_string();
+            let load = crate::kit::warned(&rust_i18n::t!("gui.discover.copies.load_failed", locale = code, words = no_answer));
             assert!(crate::kit::width(&load) <= 72, "{code}: {load}");
             // The links list's heads and its words: its 30 cells.
             for key in ["gui.discover.links.canonical", "gui.discover.links.search", "gui.discover.links.none"] {
@@ -11924,6 +12197,14 @@ pub(crate) mod tests {
         send(&gui, Err("No such file or directory".into()));
         draw(&mut gui, 100, 30);
         assert_eq!(gui.app.message.as_ref().map(|m| m.text.as_str()), Some("Deezer: no app took it"));
+        // A longer name: its words fit the bar's line alone, not behind their
+        // "! ", and are cut to what that leaves. Left whole, they were cut by
+        // the bar, to "no app took …" with a blank before the `…`.
+        let link = ("YouTube Music".into(), "https://music.youtube.com/x".into(), Ok(super::HandOff::Nothing));
+        gui.discover.links.tx.send(link).unwrap();
+        draw(&mut gui, 100, 30);
+        let line = gui.note().expect("a note").0;
+        assert!(crate::kit::width(&line) <= super::note_room(&gui) && line.ends_with("took…"), "{line}");
         // Only https reaches the opener: the javascript: link never shows.
         assert!(super::web_links(&gui.app).iter().all(|l| l.url.starts_with("https://")));
     }
@@ -12238,11 +12519,12 @@ pub(crate) mod tests {
             json!({ "result": { "scope": "album", "counts": { "total": 3, "copied": 2, "skipped": 0, "failed": 0 }, "stopped": "maintenance" } }));
         let (note, kind) = super::news_note(&stopped, 99).expect("a note");
         assert_eq!((note.as_str(), kind), ("copy stopped: ended early · Peer Sessions", crate::tui::app::MessageKind::Error));
-        // Its short form fits the floor's 30 note cells in every locale.
+        // Its short form fits the floor's 30 note cells in every locale,
+        // its "! " among them.
         for code in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
             let why = rust_i18n::t!("gui.discover.note.why_other", locale = code).to_string();
             let head = rust_i18n::t!("gui.discover.note.stopped", locale = code, why = why).to_string();
-            assert!(crate::kit::width(&head) <= 30, "{code}: {head}");
+            assert!(crate::kit::width(&crate::kit::warned(&head)) <= 30, "{code}: {head}");
         }
         let mut gui = copies_gui(&[stopped]);
         let rows = copies_rows_on(&draw(&mut gui, 100, 30));
@@ -12328,11 +12610,11 @@ pub(crate) mod tests {
         let asked = gui.app.keep_connected();
         gui.pend(asked);
         land_gate(&mut gui, &listed, &view);
-        let session = Session { server: HOST.into(), server_id: peer_id, token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() };
+        let session = Session { server: HOST.into(), server_id: peer_id.clone(), token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() };
         let moved = gui.app.adopt_server(session, None);
         gui.pend(moved);
         let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-        apply(&mut gui, Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) });
+        apply(&mut gui, Event::Connected { server: HOST.into(), id: peer_id, username: None, token: None, ping: Box::new(ping) });
         land_gate(&mut gui, &listed, &view);
         gui.pending.clear();
         assert!(gui.app.keep_gate() && gui.app.session.peer.is_some(), "Stage Peer B, its own server's gate open");
@@ -13265,6 +13547,9 @@ pub(crate) mod tests {
         assert_eq!(hit_at(&gui, field.x + 20, field.y), into(super::IntoAct::Field));
         let color = at(&rows, "Color Out");
         assert_eq!(hit_at(&gui, color.x + 30, color.y), into(super::IntoAct::Row(1)));
+        let narrowed = gui.ui.narrowed().expect("the field's folders, for letters still being composed there");
+        let [on_color, on_field, on_music] = [color, field, music].map(|at| narrowed.holds(crate::kit::middle_of(at)));
+        assert!(on_color && !on_field && !on_music, "{narrowed:?}");
         let esc = at(&rows, "Esc close");
         assert_eq!(hit_at(&gui, esc.x, esc.y), into(super::IntoAct::Close));
         super::act(&mut gui, super::KeepAct::Into(super::IntoAct::Row(1)));
@@ -13330,10 +13615,61 @@ pub(crate) mod tests {
         let mut gui = into_in("into-failed");
         let buffer = window_buffer(&mut gui, 100, 30);
         let rows = lines(&buffer);
-        assert_eq!(chooser_rows(&rows)[7], "│   Couldn't list this folder: EACCES: permission denied, scandir '/srv/copie… │");
+        assert_eq!(chooser_rows(&rows)[7], "│   ! Couldn't list this folder: EACCES: permission denied, scandir '/srv/cop… │");
         let note = at(&rows, "Couldn't list");
         assert_eq!(fg(&buffer, note), th().gold);
         assert!(gui.ui.tips.iter().any(|(r, t)| r.y == note.y && t.ends_with("'/srv/copies/From Sam'")));
+    }
+
+    /// A warning's tooltip was offered by the width of its words, which its
+    /// mark does not leave whole: a line two cells short of its row lost its
+    /// end and nothing said it. The words of a line without a mark that just
+    /// fill the row need no tooltip.
+    #[test]
+    fn a_choosers_line_offers_its_words_where_the_mark_cuts_them() {
+        let _en = english();
+        let failed = |gui: &mut Gui, words: &str| {
+            let ask = gui.pending.iter().find_map(|e| match e {
+                Effect::Api(ApiCmd::DestinationFolders { seq, generation, path, .. }) if path == "/copies" => Some((*seq, *generation)),
+                _ => None,
+            });
+            let (seq, generation) = ask.expect("the library's top asked");
+            let failure = crate::api::PluginFailure::Refused { status: 500, words: words.into() };
+            apply(gui, Event::DestinationFolders { seq, generation, path: "/copies".into(), answer: Err(failure) });
+        };
+        let fill = |lead: &str, cells: usize| "x".repeat(cells - crate::kit::width(lead));
+        // The list's note, 74 cells: in the picker, then in the chooser.
+        let reason = fill("Couldn't list this folder: ", 74);
+        let mut picker = dest_gui("");
+        dest_act(&mut picker, super::DestAct::Folders);
+        let mut into = into_in("into-looking");
+        window_buffer(&mut into, 100, 30);
+        for mut gui in [picker, into] {
+            failed(&mut gui, &reason);
+            let rows = lines(&window_buffer(&mut gui, 100, 30));
+            let note = at(&rows, "! Couldn't list this folder: xxx");
+            assert!(rows[usize::from(note.y)].contains("x… │"), "{}", rows.join("\n"));
+            assert_eq!(tip_at(&gui, note), Some(format!("Couldn't list this folder: {reason}")));
+        }
+        // The note under the preview, 76 cells: a folder with a brace in its
+        // name, then one that is not there yet, whose line has no mark.
+        let typed = |folder: &str| {
+            let mut gui = into_in("into-default");
+            for _ in 0.."Borrowed Tapes".len() {
+                press_key(&mut gui, KeyCode::Backspace);
+            }
+            type_in(&mut gui, folder);
+            let rows = lines(&window_buffer(&mut gui, 100, 30));
+            (gui, rows)
+        };
+        let folder = format!("{{{}}}", fill("“{}” has a brace", 76));
+        let (gui, rows) = typed(&folder);
+        assert_eq!(tip_at(&gui, at(&rows, "! “{xxx")), Some(format!("“{folder}” has a brace")), "{}", rows.join("\n"));
+        let folder = fill("“” isn't there yet · the first file creates it", 76);
+        let (gui, rows) = typed(&folder);
+        let note = at(&rows, "“xxx");
+        assert!(rows[usize::from(note.y)].contains("the first file creates it │"), "{}", rows.join("\n"));
+        assert_eq!(tip_at(&gui, note), None, "whole on its row");
     }
 
     #[test]
@@ -13363,7 +13699,7 @@ pub(crate) mod tests {
         let rows = lines(&buffer);
         assert_eq!(chooser_rows(&rows)[1..3], [
             "│ Files go to —                                                                │",
-            "│ A path can't contain .. folders.                                             │",
+            "│ ! A path can't contain .. folders.                                           │",
         ]);
         assert_eq!(fg(&buffer, at(&rows, "A path can't")), th().gold);
         // Esc keeps the last place it could take: "..Borrowed Tapes", a key
@@ -13374,7 +13710,7 @@ pub(crate) mod tests {
         let mut gui = into_in("into-brace");
         assert_eq!(chooser(&mut gui)[1..3], [
             "│ Files go to —                                                                │",
-            "│ “Tapes {2019}” has a brace                                                   │",
+            "│ ! “Tapes {2019}” has a brace                                                 │",
         ]);
         // Each refusal by the picker's own words, a slash at either end
         // silently.
@@ -13394,7 +13730,7 @@ pub(crate) mod tests {
             if words.is_empty() {
                 assert_eq!(shown[1], "│ Files go to copies › Tapes                                                   │", "{typed}");
             } else {
-                assert_eq!(shown[2], format!("│ {words:<77}│"), "{typed}");
+                assert_eq!(shown[2], format!("│ ! {words:<75}│"), "{typed}");
             }
         }
         // Too long for the server: its words in the preview's own row.
@@ -13402,7 +13738,7 @@ pub(crate) mod tests {
         let buffer = window_buffer(&mut gui, 100, 30);
         let rows = lines(&buffer);
         let shown = chooser_rows(&rows);
-        assert_eq!(shown[1], "│ Too long for the server · over 500 characters                                │");
+        assert_eq!(shown[1], "│ ! Too long for the server · over 500 characters                              │");
         assert_eq!(shown[2], format!("│{}│", " ".repeat(78)), "no note row under it");
         assert_eq!(fg(&buffer, at(&rows, "Too long")), th().gold);
         // A listed folder whose name has a brace: pressed, nothing but the
@@ -13413,7 +13749,7 @@ pub(crate) mod tests {
         press_key(&mut gui, KeyCode::Down);
         press_key(&mut gui, KeyCode::Enter);
         let shown = chooser(&mut gui);
-        assert_eq!(shown[2], "│ “{2019} Tapes” has a brace                                                   │");
+        assert_eq!(shown[2], "│ ! “{2019} Tapes” has a brace                                                 │");
         assert_eq!(gui.discover.keep.into.as_ref().map(|ui| ui.text.value().to_string()).as_deref(), Some("Borrowed Tapes"));
     }
 
@@ -13441,6 +13777,11 @@ pub(crate) mod tests {
         }
         type_in(&mut gui, "From Sam");
         gui.pending.clear();
+        // Typed this moment, however slow the frame: a time still to come is
+        // no time gone.
+        if let Some(ui) = gui.discover.keep.into.as_mut() {
+            ui.typed = ui.typed.map(|_| crate::clock::Instant::now() + std::time::Duration::from_secs(60));
+        }
         window_buffer(&mut gui, 100, 30);
         assert!(asked(&gui).is_empty() && gui.hot, "{:?}", gui.pending);
         if let Some(ui) = gui.discover.keep.into.as_mut() {
@@ -13654,7 +13995,7 @@ pub(crate) mod tests {
         ] {
             assert!(w(&words) <= 68, "{code}: {words}");
         }
-        assert!(w(&rust_i18n::t!("gui.discover.keep.into_braces", folder = "Tapes {2019}")) <= 76, "{code}");
+        assert!(w(&crate::kit::warned(&rust_i18n::t!("gui.discover.keep.into_braces", folder = "Tapes {2019}"))) <= 76, "{code}");
         // The title on the top border, with its frame's cells.
         assert!(w(&rust_i18n::t!("gui.discover.keep.into_title")) + 6 <= 80, "{code}");
         // Every tips line the window and the chooser compose: 99 cells.

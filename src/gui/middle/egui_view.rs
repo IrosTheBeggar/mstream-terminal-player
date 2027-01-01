@@ -23,7 +23,7 @@ use crate::gui::window::panel::{Cells, Part};
 use crate::gui::window::studio::{self, Gate, Icon, Pal, Tip};
 use crate::gui::browse::egui_view::{BrowseCx, BrowseShown};
 use crate::gui::cover::egui_view::{Sharpener, Want};
-use crate::gui::{Act, albums, chrome, files, library, nav, queue};
+use crate::gui::{Act, albums, chrome, files, library, nav, queue, search};
 
 /// The size of the banner's words.
 const WORDS: f32 = 13.0;
@@ -61,6 +61,8 @@ pub(crate) enum RoomView<'a> {
     Wall(albums::egui_view::WallFace<'a>),
     /// An album's page, opened from the Albums room's wall or an artist's.
     Album(albums::egui_view::AlbumFace<'a>),
+    /// Search's, wherever its drill stands.
+    Search(search::egui_view::SearchView<'a>),
 }
 
 impl RoomView<'_> {
@@ -72,6 +74,7 @@ impl RoomView<'_> {
             RoomView::Lists(view) => library::egui_view::show(ui, view, cx),
             RoomView::Wall(view) => albums::egui_view::show_wall(ui, view, cx, sharper),
             RoomView::Album(view) => albums::egui_view::show_album(ui, view, cx),
+            RoomView::Search(view) => search::egui_view::show(ui, view, cx),
         }
     }
 }
@@ -130,7 +133,8 @@ pub(crate) struct FrameShown {
     pub wake: Option<Duration>,
     /// The empty queue's Recently played chip, where it is drawn.
     pub recent_chip: Option<egui::Rect>,
-    /// The open filter's caret foot in the room, while it is drawn.
+    /// The caret's foot in the room's open field, a filter or Search's box,
+    /// while it is drawn.
     pub caret: Option<Pos2>,
     /// The covers the room's slots want sharper, in the order they drew.
     pub wants: Vec<Want>,

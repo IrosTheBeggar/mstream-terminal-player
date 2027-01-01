@@ -251,15 +251,17 @@ impl Session {
         }
     }
 
-    /// Folds what was told within `wait`.
-    fn pump(&mut self, wait: Duration) {
+    /// Folds what was told within `wait`, up to a report of a run: the sync's
+    /// loop says each before the next is folded over it, however late it looks.
+    /// True where it stopped at one, and more may have been told.
+    fn pump(&mut self, wait: Duration) -> bool {
         let first = match self.events.recv_timeout(wait) {
             Ok(first) => first,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
                 self.gone = true;
-                return;
+                return false;
             }
-            Err(_) => return,
+            Err(_) => return false,
         };
         let mut next = Some(first);
         while let Some(event) = next {
@@ -283,9 +285,18 @@ impl Session {
                 Event::Gone { key } if self.its(key) => self.taken_out = true,
                 _ => {}
             }
+            let of_a_run = match &event {
+                Event::Progress { .. } => true,
+                Event::Card(view) => view.run.is_some(),
+                _ => false,
+            };
             self.fold.apply(event);
+            if of_a_run {
+                return true;
+            }
             next = self.events.try_recv().ok();
         }
+        false
     }
 
     /// Folds until the readers were looked at and the cards are read and
@@ -319,12 +330,12 @@ impl Session {
         self.fold.cards.iter().find(|c| self.its(&c.key))
     }
 
-    /// Sends `cmd` for the command's card, by the key it has now: what was
+    /// Sends `cmd` for the command's card, by the key it has now: all that was
     /// told while the question waited is read first. False, and nothing
     /// sent, once the card was taken out: a yes given for it never goes to
     /// another, put in under its key meanwhile.
     fn send(&mut self, cmd: impl FnOnce(String) -> Cmd) -> bool {
-        self.pump(Duration::ZERO);
+        while self.pump(Duration::ZERO) {}
         if self.taken_out {
             return false;
         }
@@ -1252,7 +1263,9 @@ fn run(session: &mut Session, mut allow: Allow, flags: &Flags, io: &mut Io) -> i
         }
         if io.ctrl_c.load(Ordering::SeqCst) > 0 && !stopping {
             stopping = true;
-            session.send(|key| Cmd::Stop { key });
+            // By the key as it was told so far, which the worker follows: what
+            // `send` reads first would be steps of the run left unsaid.
+            session.link.send(Cmd::Stop { key: session.key.clone() });
             let card = session.card();
             let name = card.map(|c| c.name().unwrap_or_else(|| c.drive())).unwrap_or_default();
             io.warn(&format!(

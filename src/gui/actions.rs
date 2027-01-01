@@ -457,7 +457,8 @@ fn open_for_playing(gui: &mut Gui) {
 /// `m`: the queue's highlighted row while the panel has the keys, else the
 /// browse room's highlighted track, else what is playing — "highlighted"
 /// meaning the keyboard holds the cursor (the kit's list-cursor law):
-/// nothing lit, nothing aimed at.
+/// nothing lit, nothing aimed at — nor with no session, when no room shows
+/// the rows it kept.
 fn open_by_key(gui: &mut Gui) {
     if gui.app.focus == Focus::Queue
         && gui.queue_view.held
@@ -466,7 +467,7 @@ fn open_by_key(gui: &mut Gui) {
         open_from_queue(gui, index);
         return;
     }
-    if gui.browse_room() || gui.active == SEARCH_NAV {
+    if gui.app.connected && (gui.browse_room() || gui.active == SEARCH_NAV) {
         let tab = if gui.active == SEARCH_NAV { Tab::Search } else { gui.browse_tab() };
         if gui.room_list().is_some_and(|list| gui.list_view(list).held)
             && let Some(index) = gui.app.pane_for(tab).state.selected()
@@ -1200,18 +1201,19 @@ fn draw_sheet(frame: &mut Frame, gui: &mut Gui, area: Rect, view: &SheetView) {
         let words = rating_words(Some(v));
         if words.is_empty() {
             put(frame, bx, by, &t!("gui.act.rate"), dim());
-            bx += t!("gui.act.rate").chars().count() as u16 + 3;
+            bx += crate::kit::width(&t!("gui.act.rate")) as u16 + 3;
         } else {
             put(frame, bx, by, &words, Style::default().fg(th().gold));
-            bx += words.chars().count() as u16 + 3;
+            bx += crate::kit::width(&words) as u16 + 3;
         }
     }
     // Each fact only where it ends a cell short of the frame, in order.
     for badge in &view.badges.facts {
         let (Badge::Figures(text) | Badge::Words(text)) = badge;
-        if bx + text.chars().count() as u16 + 1 < inner.right() {
+        let text_w = crate::kit::width(text) as u16;
+        if bx + text_w + 1 < inner.right() {
             put(frame, bx, by, text, dim());
-            bx += text.chars().count() as u16 + 3;
+            bx += text_w + 3;
         }
     }
     // A Discover room connected-server song names its server, as the
@@ -2016,9 +2018,11 @@ pub(crate) fn tips(gui: &Gui) -> Option<String> {
         };
         return Some(tip.to_string());
     }
-    // Keep a copy (or a chooser of its) opened from a queue item's sheet
-    // holds every key: its tips, never the queue's.
-    if gui.queue_open && gui.app.focus == Focus::Queue && !super::keep_doors::window_open(gui) {
+    // A window over the panel holds every key, Keep a copy opened from a
+    // queue item's sheet among them: its tips, never the queue's. Nor are
+    // they another screen's, which has no panel for keys left in it.
+    let at_library = gui.screen == super::Screen::Library;
+    if at_library && gui.queue_open && gui.app.focus == Focus::Queue && !gui.window_here() {
         // Stowed, how to pick the cursor up and what works without a row.
         let tip = if gui.queue_view.held { t!("gui.tips.queue") } else { t!("gui.tips.queue_stowed") };
         return Some(tip.to_string());
@@ -2198,7 +2202,7 @@ mod tests {
         gui.act(Act::More(Tab::Files, 0));
         println!("{}", draw(&mut gui).join("\n"));
         gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(vec!["Mix".into(), "Late night".into()]) });
+        let effects = gui.app.apply_event(gui.app.names_answer(Some(vec!["Mix".into(), "Late night".into()])));
         gui.pend(effects);
         println!("{}", draw(&mut gui).join("\n"));
         gui.act(Act::PickClose);
@@ -2298,7 +2302,7 @@ mod tests {
         gui.pending.clear();
         gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
         assert!(gui.pending.iter().any(|e| matches!(e, Effect::Api(ApiCmd::PlaylistNames { .. }))));
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(vec!["Mix".into(), "Late".into()]) });
+        let effects = gui.app.apply_event(gui.app.names_answer(Some(vec!["Mix".into(), "Late".into()])));
         gui.pend(effects);
         let rows = draw(&mut gui);
         assert!(rows.iter().any(|r| r.contains("+ New playlist")) && rows.iter().any(|r| r.contains("Mix")));
@@ -3841,7 +3845,7 @@ mod tests {
                 let mut gui = own();
                 gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
                 if let Some(names) = names {
-                    let effects = gui.app.apply_event(Event::PlaylistNames { names });
+                    let effects = gui.app.apply_event(gui.app.names_answer(names));
                     gui.pend(effects);
                 }
                 gui
@@ -4100,7 +4104,7 @@ mod tests {
             gui.act(Act::More(Tab::Files, 0));
             gui.act(Act::SheetVerb(SheetAction::AddPlaylist));
             let names = (0..n).map(|i| format!("List {i}")).collect();
-            let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(names) });
+            let effects = gui.app.apply_event(gui.app.names_answer(Some(names)));
             gui.pend(effects);
             gui
         };
@@ -4235,7 +4239,7 @@ mod tests {
         wheel(&mut gui);
         assert_eq!(gui.actions.pick_view.scroll, 0, "listing: nothing scrolled");
         let names = (0..40).map(|i| format!("List {i}")).collect();
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: Some(names) });
+        let effects = gui.app.apply_event(gui.app.names_answer(Some(names)));
         gui.pend(effects);
         let rows = room::rows(&room::frame(&mut gui, 100, 24));
         let (fx, fy) = framed(&rows, 52, "Add to playlist").expect("the picker");
@@ -4243,7 +4247,7 @@ mod tests {
         assert_eq!(first, Some(Act::PickPlaylist("List 0".into())), "the names open at their top:\n{}", rows.join("\n"));
 
         let mut gui = picker();
-        let effects = gui.app.apply_event(Event::PlaylistNames { names: None });
+        let effects = gui.app.apply_event(gui.app.names_answer(None));
         gui.pend(effects);
         wheel(&mut gui);
         assert_eq!(gui.actions.pick_view.scroll, 0, "refused: nothing scrolled");

@@ -1016,9 +1016,12 @@ mod tests {
         (port, rx)
     }
 
-    fn connections(seen: &std::sync::mpsc::Receiver<()>) -> usize {
+    /// How many connections it took: the `due` ones are waited for, as a busy
+    /// machine lets the server's thread see one late.
+    fn connections(seen: &std::sync::mpsc::Receiver<()>, due: usize) -> usize {
+        let came = (0..due).take_while(|_| seen.recv_timeout(Duration::from_secs(10)).is_ok()).count();
         std::thread::sleep(Duration::from_millis(100));
-        seen.try_iter().count()
+        came + seen.try_iter().count()
     }
 
     #[test]
@@ -1166,7 +1169,7 @@ mod tests {
         let (port, connected) = silent_server();
         let late = wait_add(&client(port), &add);
         assert!(late.timed_out(), "{late:?}");
-        assert_eq!(connections(&connected), 1);
+        assert_eq!(connections(&connected, 1), 1);
     }
 
     fn wait_add(api: &Client, add: &YtdlAdd) -> YtdlCallError {
@@ -1179,7 +1182,7 @@ mod tests {
         let late = finish(client(port).ytdl_metadata_within("https://www.youtube.com/watch?v=abc", Duration::from_millis(300)))
             .unwrap_err();
         assert!(late.timed_out(), "{late:?}");
-        assert_eq!(connections(&connected), 1, "\"The server took too long\" — not asked again");
+        assert_eq!(connections(&connected, 1), 1, "\"The server took too long\" — not asked again");
 
         let (port, seen) = canned_server_bodies(vec![Vec::new(), json_reply("200 OK", json!({ "title": "Remote Hit" }))]);
         let meta = client(port).ytdl_metadata("https://www.youtube.com/watch?v=abc").unwrap();
@@ -1207,7 +1210,7 @@ mod tests {
         let jobs = api.ytdl_call(Method::GET, "api/v1/ytdl/downloads", None, Duration::from_millis(300), Again::OnNoAnswer, Wants::Body);
         let late = finish(jobs).unwrap_err();
         assert!(late.timed_out());
-        assert_eq!(connections(&connected), 2, "a read that ran out of time is asked once more");
+        assert_eq!(connections(&connected, 2), 2, "a read that ran out of time is asked once more");
 
         let (port, seen) = canned_server_bodies(vec![Vec::new(), json_reply("200 OK", json!({ "downloads": [] }))]);
         assert!(client(port).ytdl_jobs().unwrap().is_empty());

@@ -33,7 +33,7 @@ captures = sys.argv[7] if len(sys.argv) > 7 else ""
 ROWS, COLS = int(rows), int(cols)
 sys.dont_write_bytecode = True  # no __pycache__ left in the tree
 sys.path.insert(0, os.path.dirname(os.path.abspath(replay)))
-from replay import frames  # noqa: E402
+from replay import ENTER, frames  # noqa: E402
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "peer_recs")
 
@@ -174,7 +174,7 @@ def styled(mark):
             if f == "H":
                 r = (nums[0] - 1) if nums else 0
                 c = (nums[1] - 1) if len(nums) > 1 else 0
-            elif f == "J" and (not nums or nums[0] in (0, 2, 3)):
+            elif f == "J" and (not nums or nums[0] in (0, 2, 3)) or f == "h" and p == ENTER:
                 grid = [[blank] * COLS for _ in range(ROWS)]
             elif f == "K":
                 for x in range(c, COLS):
@@ -346,7 +346,7 @@ def admin():
     copies = osc52("open", "copied")
     want = "\n".join(f"{lead['artist']} - {lead['title']}" for lead in LEADS)
     need(copies == [want], f"y put the twelve lines on the clipboard once: {copies!r}")
-    need(any(note_shown(f, "Copied") for f in between("open", "copied")), "y noted Copied")
+    need(any(note_shown(f, "Copied") for f in between("open", "copied")), "y noted Copied", frame("copied"))
 
     # The Kitchen Radio tab, clicked: its leads 3 | 2, asked at once, pinned.
     lines = frame("kitchen")

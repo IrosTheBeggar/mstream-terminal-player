@@ -670,30 +670,30 @@ fn draw_form(frame: &mut Frame, room: &mut Room, area: Rect, f: &Form) {
     }
     y += 4;
     let dest_text = f.dest.value().trim();
-    let verdict: Option<(String, Style)> = if dest_text.is_empty() {
+    let rows = w as usize;
+    let verdict: Option<(Vec<String>, Style)> = if dest_text.is_empty() {
         None
     } else if f.checked_for != dest_text || f.check.is_none() {
-        Some((t!("bak.checking").to_string(), dim()))
+        Some((kit::wrap_whole(&t!("bak.checking"), rows), dim()))
     } else if let Some(check) = &f.check {
         if let Some(err) = check.errors.first() {
-            Some((format!("− {}", printable(err, 200)), Style::default().fg(th().gold)))
+            Some((kit::warned_rows(&printable(err, 200), rows), Style::default().fg(th().gold)))
         } else if let Some(warn) = check.warnings.first() {
             let more = if check.warnings.len() > 1 { format!(" (+{})", check.warnings.len() - 1) } else { String::new() };
-            Some((format!("− {}{more}", printable(warn, 200)), Style::default().fg(th().gold)))
+            Some((kit::warned_rows(&format!("{}{more}", printable(warn, 200)), rows), Style::default().fg(th().gold)))
         } else {
-            Some((format!("{} {}", g("✓", "+"), t!("bak.check_ok")), Style::default().fg(th().ok)))
+            Some((kit::wrap_whole(&format!("{} {}", g("✓", "+"), t!("bak.check_ok")), rows), Style::default().fg(th().ok)))
         }
     } else {
         None
     };
-    // The server's sentence may run long: two rows, wrapped at words.
-    if let Some((text, style)) = verdict
+    // The server's sentence may run long: two rows, wrapped at words, a
+    // warning's second in under its first one's words.
+    if let Some((said, style)) = verdict
         && clear(y)
     {
-        frame.render_widget(
-            Paragraph::new(Span::styled(printable(&text, 2 * w as usize), style)).wrap(Wrap { trim: true }),
-            Rect { x, y, width: w, height: 2.min(by - y) },
-        );
+        let lines: Vec<Line> = said.into_iter().take(2).map(|row| Line::from(Span::styled(row, style))).collect();
+        frame.render_widget(Paragraph::new(lines), Rect { x, y, width: w, height: 2.min(by - y) });
     }
     y += 2;
 
@@ -743,7 +743,7 @@ fn draw_form(frame: &mut Frame, room: &mut Room, area: Rect, f: &Form) {
     if let Some(err) = &f.error
         && y <= by
     {
-        frame.render_widget(Paragraph::new(Span::styled(clip(err, w), Style::default().fg(th().gold))), line(y));
+        frame.render_widget(Paragraph::new(Span::styled(clip(&kit::warned(err), w), Style::default().fg(th().gold))), line(y));
     }
     if editing {
         kit::button(frame, &mut room.cells.ui, Rect { x, y: by, width: w, height: 1 }, &t!("bak.reset_patterns"), false, Act::FormResetExcludes);
@@ -877,9 +877,12 @@ fn draw_history(frame: &mut Frame, room: &mut Room, area: Rect, dest: &BackupDes
             (Some(a), Some(b)) if b >= a => elapsed_text(b - a),
             _ => String::new(),
         };
+        // The head warns, for the reason under it too.
+        let head = format!("{started} · {}", status_word(&run.status));
+        let head = if troubled(&run.status) { kit::warned(&head) } else { head };
         frame.render_widget(
             Paragraph::new(Line::from(vec![
-                Span::styled(format!("{started} · {}", status_word(&run.status)), status_style(&run.status).add_modifier(Modifier::BOLD)),
+                Span::styled(head, status_style(&run.status).add_modifier(Modifier::BOLD)),
                 Span::styled(format!(" · {} · {duration}", trigger_words(run.trigger_reason.as_deref().unwrap_or(""))), dim()),
             ])),
             line(after + 3),
@@ -889,7 +892,7 @@ fn draw_history(frame: &mut Frame, room: &mut Room, area: Rect, dest: &BackupDes
             None => run_summary(run),
         };
         frame.render_widget(
-            Paragraph::new(Span::styled(notes, if run.status == "success" { dim() } else { Style::default().fg(th().gold) })).wrap(Wrap { trim: false }),
+            Paragraph::new(Span::styled(notes, if troubled(&run.status) { Style::default().fg(th().gold) } else { dim() })).wrap(Wrap { trim: false }),
             Rect { x, y: after + 4, width: w, height: inner.bottom().saturating_sub(after + 4) },
         );
     }
@@ -920,8 +923,8 @@ fn draw_gate(frame: &mut Frame, room: &mut Room, area: Rect, title: String, body
 fn status_style(status: &str) -> Style {
     match status {
         "success" => Style::default().fg(th().ok),
-        "failed" | "partial" | "skipped" => Style::default().fg(th().gold),
         "running" => accent(),
+        status if troubled(status) => Style::default().fg(th().gold),
         _ => dim(),
     }
 }
@@ -1115,7 +1118,8 @@ mod tests {
         };
         room.apply(loaded(dests(), BackupStatus { active: Some(active.clone()), queue_length: 1 }));
         let frame = draw(&mut room);
-        assert!(frame.contains("• running — podcasts → /Volumes/Backup/podcasts · after each scan · 2m 14s"), "{frame}");
+        // 2m 14s, or more where the clock has ticked meanwhile.
+        assert!(frame.contains("• running — podcasts → /Volumes/Backup/podcasts · after each scan · 2m 1"), "{frame}");
         assert!(frame.contains("▰▰▰▰▱▱▱▱▱▱ 41% · 1,204 of 2,930 · 812 copied · 380 unchanged · 12 trashed · 3.4 GB written"), "{frame}");
         assert!(frame.contains("polls every 2 s"), "{frame}");
         assert!(row(&frame, "podcasts").contains("running… 41%"), "{frame}");
@@ -1177,8 +1181,8 @@ mod tests {
             result: Ok(PathCheck { ok: true, errors: Vec::new(), warnings: vec!["Destination does not exist yet. It will be created on the first backup run.".into()], info: PathCheckInfo::default() }),
         });
         let frame = draw(&mut room);
-        assert!(frame.contains("− Destination does not exist yet. It will be created on the first"), "{frame}");
-        assert!(frame.lines().any(|l| l.trim_matches(|c| c == ' ' || c == '│') == "backup run."), "the sentence wraps at a word\n{frame}");
+        assert!(frame.contains("! Destination does not exist yet. It will be created on the first"), "{frame}");
+        assert!(frame.lines().any(|l| l.contains("│   backup run. ")), "the sentence wraps at a word, in under its own words\n{frame}");
         // An untouched pattern field is OMITTED so the row follows the defaults.
         press(&mut room, KeyCode::Enter);
         assert_eq!(
@@ -1196,14 +1200,22 @@ mod tests {
         room.queued = None;
         room.busy = None;
         // A hard error from the check blocks the send; a refusal keeps the form.
+        let inside = "Destination path is inside the source library — would create a recursion loop";
         room.apply(Done::Checked {
             dest: "/Volumes/Backup/pods".into(),
-            result: Ok(PathCheck { ok: false, errors: vec!["Destination is inside the source library".into()], ..Default::default() }),
+            result: Ok(PathCheck { ok: false, errors: vec![inside.into()], ..Default::default() }),
         });
+        // It stands where the warning did, behind the same mark, its second row
+        // in under its words. Read before the send, which puts the same words
+        // in the form's own line too.
+        let frame = draw(&mut room);
+        for line in ["│ ! Destination path is inside the source library — would create a ", "│   recursion loop "] {
+            assert!(frame.contains(line), "{line:?}\n{frame}");
+        }
         press(&mut room, KeyCode::Enter);
         assert!(room.queued.is_none());
         let Modal::Form(f) = &room.modal else { panic!("the add form") };
-        assert_eq!(f.error.as_deref(), Some("Destination is inside the source library"));
+        assert_eq!(f.error.as_deref(), Some(inside));
         room.apply(Done::Added(Err(ApiError::Server { status: 409, message: "A destination already exists for this library + path".into() })));
         let Modal::Form(f) = &room.modal else { panic!("a refusal keeps the form") };
         assert!(f.error.as_deref().is_some_and(|e| e.contains("already exists")));
@@ -1427,7 +1439,7 @@ mod tests {
         buf[(rect.x, rect.y)].symbol() == "╭" && buf[(rect.right() - 1, rect.bottom() - 1)].symbol() == "╯"
     }
 
-    use super::super::super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, outside, row as buf_row};
+    use super::super::super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, gold, outside, row as buf_row};
     use super::super::super::{Claim, HostedRoom, body_column};
 
     #[test]
@@ -1512,6 +1524,37 @@ mod tests {
             // A window's worth of rows holds every modal whole.
             let buf = draw_hosted(&mut room, (100, 30), WINDOW);
             assert!(outside(&buf, WINDOW, true).is_empty(), "{:?} spilled:\n{}", room.modal, shown(&buf));
+        }
+    }
+
+    /// The room's warnings, each in the gold behind one mark, a second row
+    /// in under the words; the remove gate, gold from its frame in, has none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let mut room = idle();
+        room.modal = Modal::Form(Box::new(warned_form(false)));
+        let said = gold(&draw_hosted(&mut room, (176, 46), DOCKED));
+        for words in ["! Destination does not exist yet. It will be created on the first", "  backup run.", "! the hour is 0 to 23"] {
+            assert!(said.contains(&words.to_string()), "{words:?}: {said:?}");
+        }
+        room.modal = Modal::Remove(1);
+        let said = gold(&draw_hosted(&mut room, (176, 46), DOCKED));
+        assert!(said.contains(&t!("bak.remove_2").to_string()), "{said:?}");
+        assert!(!said.iter().any(|s| s.starts_with('!')), "{said:?}");
+    }
+
+    /// A run's story is in the gold where the run went wrong, its one mark
+    /// on its head. A run still going, whose words were as gold as a failed
+    /// one's, warns of nothing.
+    #[test]
+    fn a_runs_story_warns_only_where_it_went_wrong() {
+        let _en = english();
+        for (status, wrong) in [("success", false), ("running", false), ("failed", true), ("partial", true), ("skipped", true)] {
+            let said = gold(&draw_hosted(&mut one_run(status), (176, 46), DOCKED));
+            assert_eq!(said.contains(&format!("! 3h · {status}")), wrong, "{status}: {said:?}");
+            assert_eq!(said.contains(&"4 copied".to_string()), wrong, "{status}, what it did: {said:?}");
+            assert_eq!(said.iter().filter(|s| s.starts_with('!')).count(), usize::from(wrong), "{status}: {said:?}");
         }
     }
 

@@ -246,6 +246,7 @@ fn dump_dj() {
         gui.act(Act::DjRowKey(row));
         if row == Row::Genres {
             let effects = gui.app.apply_event(Event::DjGenres {
+                seq: gui.app.dj_panel.genres_seq,
                 source: GenreSource::Both,
                 genres: ["Ambient", "Boom Bap", "Dub", "Techno"].iter().map(|g| Genre { name: g.to_string(), track_count: None }).collect(),
                 sources: Some(GenreSources { tag: 3, model: 2 }),
@@ -707,6 +708,24 @@ fn a_running_session_that_dropped_the_pool_says_so_in_gold() {
     assert!(!draw(&mut gui).join("\n").contains("! "));
 }
 
+/// A warning cut for want of room says itself whole on a dwell, its words
+/// alone: the tooltip had the row's "! " too (the ruling on tooltips).
+#[test]
+fn a_cut_warnings_tooltip_is_its_words_alone() {
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.queue.items = vec![queued("a.mp3", None)];
+    gui.act(Act::DjStartStop);
+    gui.app.lane.sonic_drop = Some(DjNote::SonicRange);
+    let rect = ratatui::layout::Rect::new(17, 5, 30, 1);
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|frame| super::draw_row(frame, &mut gui, rect, Row::Sonic)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let row: String = (rect.x..rect.right()).map(|x| buffer[(x, rect.y)].symbol()).collect();
+    assert_eq!(row, "Sonic similarity  ! Too str… ▸");
+    assert_eq!(gui.ui.tips, [(rect, "Too strict".to_string())]);
+}
+
 #[test]
 fn the_button_is_the_status_and_stop_always_stops() {
     let _en = english();
@@ -730,6 +749,72 @@ fn the_button_is_the_status_and_stop_always_stops() {
     // And Start goes back to where it ran: Play from says so.
     let rows = draw(&mut gui);
     assert!(room(&rows, row_of(&rows, "Play from")).ends_with(" host ▸"));
+}
+
+/// A servers' dialog over the room had none of the keys that work the room:
+/// with Add a server up ↓ and Enter started the DJ under it.
+#[test]
+fn a_servers_form_over_the_room_has_the_keys() {
+    use super::super::servers::FormStage;
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.queue.items = vec![queued("a.mp3", None)];
+    gui.act(Act::SrvAdd);
+    let form = |gui: &Gui| gui.servers.form.as_ref().map(|form| (form.stage, form.focus));
+    key(&mut gui, KeyCode::Down);
+    assert_eq!(form(&gui), Some((FormStage::Choosing, 1)));
+    key(&mut gui, KeyCode::Enter);
+    assert_eq!(form(&gui).map(|(stage, _)| stage), Some(FormStage::QuickConnect));
+    assert!(gui.dj.cursor.is_none() && gui.app.dj_server.is_none(), "the DJ is as it was");
+    key(&mut gui, KeyCode::Esc);
+    key(&mut gui, KeyCode::Esc);
+    assert_eq!(form(&gui), None);
+    key(&mut gui, KeyCode::Down);
+    assert_eq!(gui.dj.cursor, Some(Item::Toggle), "the room's again");
+}
+
+/// The server menu, let down over the room, stood on under the room's keys: the
+/// arrows walked the rows behind it, and Enter or Space started the DJ there.
+/// Esc closes the menu and no more; any other key closes it and goes on.
+#[test]
+fn the_server_menu_over_the_room_closes_at_any_key() {
+    let _en = english();
+    let (toggle, below) = (Some(Item::Toggle), Some(Item::Row(Row::FirstSong)));
+    for (code, cursor, starts) in [
+        (KeyCode::Down, below, false),
+        (KeyCode::Enter, toggle, true),
+        (KeyCode::Char(' '), toggle, true),
+        (KeyCode::Esc, toggle, false),
+    ] {
+        let mut gui = room_gui();
+        gui.app.queue.items = vec![queued("a.mp3", None)];
+        (gui.dj.cursor, gui.servers.drop_open) = (toggle, true);
+        key(&mut gui, code);
+        assert!(!gui.servers.drop_open, "{code:?} closes the menu");
+        assert_eq!((gui.dj.cursor, gui.app.dj_server.is_some()), (cursor, starts), "{code:?}");
+    }
+}
+
+/// The queue panel had been given the keys, and the room took them: the arrows
+/// walked its rows, and Enter, for the song in hand, started the DJ. Until Esc
+/// gives them back they are the panel's.
+#[test]
+fn the_room_leaves_the_queue_its_keys() {
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.queue.items = vec![queued("a.mp3", None), queued("b.mp3", None), queued("c.mp3", None)];
+    gui.dj.cursor = Some(Item::Toggle);
+    draw(&mut gui);
+    gui.act(Act::QueueRow(0));
+    key(&mut gui, KeyCode::Down);
+    key(&mut gui, KeyCode::Char('d'));
+    assert_eq!(gui.app.queue.items.len(), 2, "the song is out");
+    key(&mut gui, KeyCode::Enter);
+    assert!(gui.app.dj_server.is_none(), "the DJ is as it was");
+    key(&mut gui, KeyCode::Esc);
+    assert_eq!(gui.dj.cursor, Some(Item::Toggle), "and so is the room");
+    key(&mut gui, KeyCode::Up);
+    assert_eq!(gui.dj.cursor, Some(Item::Preview), "which has its keys again");
 }
 
 #[test]
@@ -881,6 +966,31 @@ fn the_toggle_on_an_empty_queue_asks_under_the_rows_own_name() {
     key(&mut gui, KeyCode::Enter);
     assert_eq!(gui.app.capture, Some(Capture::DjSeed));
     assert!(draw(&mut gui).join("\n").contains("Pick the opening song"));
+}
+
+/// Choose, at the question asked on Now Playing, puts Files up for the pick,
+/// its cursor stowed: neither Enter nor `a` acts on a row before a key has lit
+/// it, and Esc ends the pick with Files still up. Now Playing stayed up with
+/// the App gone from it, so Enter started the song Files' cursor was last on,
+/// out of sight, and `a` queued it.
+#[test]
+fn choose_on_now_playing_puts_files_up_for_the_pick() {
+    let _en = english();
+    let mut gui = room_gui();
+    gui.app.files.set(vec![Entry::Track { label: "Kodama".into(), track: Box::new(track("a.mp3")) }]);
+    gui.act(Act::Screen(Screen::NowPlaying));
+    for code in [KeyCode::Char('A'), KeyCode::Down, KeyCode::Enter] {
+        key(&mut gui, code);
+    }
+    let up = |gui: &Gui| (gui.screen, gui.active, gui.app.capture);
+    let picking = (Screen::Library, FILES_NAV, Some(Capture::DjSeed));
+    assert_eq!(up(&gui), picking, "Files, with the pick armed");
+    for code in [KeyCode::Enter, KeyCode::Char('a')] {
+        key(&mut gui, code);
+        assert_eq!((up(&gui), gui.app.queue.items.len()), (picking, 0), "{code:?}: no row is lit");
+    }
+    key(&mut gui, KeyCode::Esc);
+    assert_eq!(up(&gui), (Screen::Library, FILES_NAV, None), "Esc ends the pick, and Files stays");
 }
 
 #[test]
@@ -1419,6 +1529,7 @@ fn skip_words_are_typed_in_and_let_go_by_their_x() {
 /// The Genres sheet's list lands.
 fn genres_land(gui: &mut Gui, source: GenreSource, names: &[&str], sources: Option<GenreSources>) {
     let effects = gui.app.apply_event(Event::DjGenres {
+        seq: gui.app.dj_panel.genres_seq,
         source,
         genres: names.iter().map(|name| Genre { name: name.to_string(), track_count: None }).collect(),
         sources,
@@ -1507,15 +1618,18 @@ fn genres_are_ticked_in_the_sheet_and_written_to_the_dj_servers_entry() {
     assert_eq!(library.genre_mode, GenreMode::Blacklist);
 }
 
+/// The failure leads with its "! "; the reason under it, dim, is the same
+/// warning's and has none of its own.
 #[test]
 fn a_failed_genres_load_says_so_in_the_sheet() {
     let _en = english();
     let mut gui = room_gui();
     gui.act(Act::DjRowKey(Row::Genres));
-    let effects = gui.app.apply_event(Event::GenresFailed("the server said no".into()));
+    let seq = gui.app.dj_panel.genres_seq;
+    let effects = gui.app.apply_event(Event::GenresFailed { seq, why: "the server said no".into() });
     gui.pend(effects);
     let all = sheet_text(&mut gui);
-    assert!(all.contains("Could not load genres") && all.contains("the server said no"), "{all}");
+    assert!(all.contains("! Could not load genres") && all.contains("the server said no") && !all.contains("! the server"), "{all}");
     key(&mut gui, KeyCode::Esc);
     assert!(gui.dj.sheet.is_none() && gui.app.dj_panel.genres.is_none());
 }
@@ -3009,6 +3123,42 @@ fn the_pick_goes_and_comes_home_by_the_screens_own_door() {
     assert_eq!(gui.app.capture, Some(Capture::Seeds(SeedList::MoreLike)));
     assert_eq!((gui.screen, gui.active), (Screen::Library, FILES_NAV));
     assert!(!gui.admin.log.running() && gui.admin.room.is_none(), "the Admin tab let go");
+}
+
+/// A window that quick config opens over the Admin tab clears nothing beside
+/// it: the band is the Library room's own ground, and here it blanked the
+/// admin room and its log from edge to edge on the window's rows. Over the
+/// DJ's room the band stands as it did.
+#[test]
+fn a_window_over_the_admin_tab_clears_nothing_beside_it() {
+    use super::quick::QStop;
+    let _en = english();
+    for (w, h) in [(100, 30), (160, 45)] {
+        for stop in [QStop::Seeds, QStop::PlayFrom, QStop::Smart] {
+            for (screen, own) in [(Screen::Admin, true), (Screen::Library, false)] {
+                let what = format!("{stop:?} over {screen:?} at {w}×{h}");
+                let mut gui = room_gui();
+                // Beside an open queue the room is no wider than the window, and
+                // has no band at the smaller size.
+                gui.queue_open = false;
+                gui.act(Act::Screen(screen));
+                let page = draw_sized(&mut gui, w, h);
+                gui.act(Act::DjQuick(QuickAct::Toggle));
+                gui.act(Act::DjQuick(QuickAct::Press(stop)));
+                let rows = draw_sized(&mut gui, w, h);
+                let ground = *gui.ui.overlays_since(crate::kit::Mark::default()).last().expect("the window's ground");
+                assert_eq!(ground.width == 66, own, "{what}: {ground:?}");
+                if !own {
+                    continue;
+                }
+                let beside = |row: &str| (cells(row, 0, ground.x.into()), cells(row, ground.right().into(), w.into()));
+                for y in ground.top()..ground.bottom() {
+                    let y = usize::from(y);
+                    assert_eq!(beside(&rows[y]), beside(&page[y]), "{what}: row {y}");
+                }
+            }
+        }
+    }
 }
 
 // ── Every language ──────────────────────────────────────────────────────────

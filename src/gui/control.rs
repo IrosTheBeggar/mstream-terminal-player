@@ -362,9 +362,12 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::super::dj::Row;
+    use super::super::now::tests::{open, session as probed_session};
     use super::super::{Act, DJ_NAV, Screen};
     use super::*;
+    use crate::api::types::Genre;
     use crate::config::Config;
+    use crate::player::PlayerStatus;
     use crate::tui::app::{App, DjRow, NowTab};
     use crate::tui::worker::{ApiCmd, DjServerInfo, Event};
 
@@ -493,6 +496,76 @@ mod tests {
         key(&mut g, KeyCode::Char('l'));
         key(&mut g, KeyCode::Char('o'));
         clear_and_play_past(&mut g, |g| g.app.dj_keyword.as_deref() == Some("lo") && g.screen == Screen::NowPlaying);
+    }
+
+    /// A pause is the music's alone, whatever of Auto DJ's Space would tick:
+    /// from the remote, and from a play button that still stands in reach
+    /// (Now Playing's beside a list's box, the mini player's over the rest).
+    /// One action meant both, so with a list up a pause from the remote
+    /// ticked the genre in hand, or switched a library off, and the music
+    /// played on; at the opening question it ticked Remember. Space ticks as
+    /// it did, in the room's Genres sheet too, whose list the App holds.
+    #[test]
+    fn a_pause_ticks_nothing_and_space_still_does() {
+        fn genres() -> Vec<Genre> {
+            vec![Genre { name: "Ambient".into(), track_count: None }]
+        }
+        fn ticked(g: &Gui) -> (Vec<String>, Vec<String>, bool) {
+            let remember = g.app.dj_chooser.as_ref().is_some_and(|question| question.remember);
+            (g.app.dj_library().genres, g.app.dj_sources_off(), remember)
+        }
+        type Does = fn(&mut Gui);
+        let modes: [(&str, Does); 4] = [
+            ("the tab's genre list", |g| {
+                open(g, DjRow::Genres);
+                let effects = g.app.apply_event(Event::Genres { seq: g.app.dj_panel.genres_seq, genres: genres() });
+                g.pend(effects);
+            }),
+            ("the tab's sources list", |g| open(g, DjRow::Sources)),
+            ("the room's Genres sheet", |g| {
+                g.act(Act::Nav(DJ_NAV));
+                g.act(Act::DjRowKey(Row::Genres));
+                let list = g.app.dj_panel.genres.as_ref().expect("the sheet has its list");
+                let (seq, source) = (g.app.dj_panel.genres_seq, list.shown.expect("asked for one kind"));
+                let effects = g.app.apply_event(Event::DjGenres { seq, source, genres: genres(), sources: None });
+                g.pend(effects);
+            }),
+            ("the opening question", |g| {
+                g.act(Act::AutoDj);
+                assert!(g.app.dj_chooser.is_some(), "an empty queue asks how to begin");
+            }),
+        ];
+        let ways: [(&str, Does); 2] = [
+            ("the remote's pause", |g| {
+                execute(g, Command::Pause);
+            }),
+            ("a play button", |g| {
+                g.act(Act::PlayPause);
+            }),
+        ];
+        for (mode, up) in modes {
+            for (way, press) in ways {
+                let mut g = probed_session();
+                up(&mut g);
+                execute(&mut g, Command::QueueAdd("Music/a.mp3".into()));
+                execute(&mut g, Command::QueuePlayIndex(0));
+                g.app.status = PlayerStatus { source: "a".into(), playing: true, ..Default::default() };
+                let before = ticked(&g);
+                g.pending.clear();
+
+                press(&mut g);
+                assert_eq!(ticked(&g), before, "{way}, {mode}: nothing is ticked");
+                let paused = g.pending.iter().filter(|e| matches!(e, Effect::Audio(AudioCmd::Pause))).count();
+                assert_eq!(paused, 1, "{way}, {mode}: the music pauses: {:?}", g.pending);
+
+                key(&mut g, KeyCode::Char(' '));
+                // The sheet writes what it holds as it closes.
+                if g.dj.sheet.is_some() {
+                    key(&mut g, KeyCode::Enter);
+                }
+                assert_ne!(ticked(&g), before, "{way}, {mode}: Space ticks");
+            }
+        }
     }
 
     fn body(answer: &Answer) -> &serde_json::Value {

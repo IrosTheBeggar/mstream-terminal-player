@@ -786,6 +786,9 @@ fn draw_servers(frame: &mut Frame, room: &mut Room, table: Rect, s: &DiscoverySt
             Relation::Sent => (t!("p2p.fed_sent").to_string(), faint),
         };
         frame.render_widget(Paragraph::new(Span::styled(fed.0, fed.1)), cell(fed_x, fed_w));
+        if room.filter_focus {
+            room.cells.ui.note_narrowed(rect);
+        }
         room.cells.ui.click(rect, Act::OpenSheet(i));
         if !peer.payload.description.trim().is_empty() {
             room.cells.ui.tip(rect, printable(&peer.payload.description, DESCRIPTION_MAX));
@@ -956,7 +959,7 @@ fn draw_compose(frame: &mut Frame, room: &mut Room, area: Rect, c: &Compose) {
     }
     if let Some(err) = &c.error {
         frame.render_widget(
-            Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))),
+            Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))),
             line(inner.bottom().saturating_sub(2)),
         );
     }
@@ -1025,7 +1028,7 @@ fn draw_identity(frame: &mut Frame, room: &mut Room, area: Rect, d: &IdentityDra
     );
     frame.render_widget(Paragraph::new(Span::styled(t!("p2p.identity_description_hint").to_string(), dim())), line(inner.y + 12));
     if let Some(err) = &d.error {
-        frame.render_widget(Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))), line(inner.y + 14));
+        frame.render_widget(Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))), line(inner.y + 14));
     }
     let label = t!("p2p.identity_save").to_string();
     let x = inner.right().saturating_sub(kit::width(&label) as u16 + 4);
@@ -1062,7 +1065,7 @@ fn draw_setting(frame: &mut Frame, room: &mut Room, area: Rect, d: &SettingDraft
         Act::SettingSave,
     );
     if let Some(err) = &d.error {
-        frame.render_widget(Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))), line(inner.y + 12));
+        frame.render_widget(Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))), line(inner.y + 12));
     }
     let save = t!("p2p.setting_save").to_string();
     let x = inner.right().saturating_sub(kit::width(&save) as u16 + 4);
@@ -1206,6 +1209,27 @@ mod tests {
         let mut room = room_after_join();
         room.apply(Done::Joined(Ok(serde_json::json!({ "federationError": "iroh has no build here" }))));
         assert!(room.note.as_ref().is_some_and(|(n, e)| *e && n.contains("iroh has no build here")));
+    }
+
+    /// The rows the filter narrows are noted while it has the keyboard, those
+    /// drawn and no more: the window lets go of letters still being composed as one
+    /// of them is pressed.
+    #[test]
+    fn the_rows_the_filter_narrows_are_noted_while_it_has_the_keyboard() {
+        let _en = english();
+        let mut room = on();
+        draw(&mut room);
+        assert_eq!(room.cells.ui.narrowed(), None, "no field has the keyboard");
+        handle_key(&mut room, key(KeyCode::Char('/')));
+        draw(&mut room);
+        let rows = room.cells.ui.clicks.iter().filter(|(_, act)| matches!(act, Act::OpenSheet(_))).map(|(rect, _)| *rect);
+        let rows = rows.reduce(|all, row| all.union(row));
+        assert!(rows.is_some_and(|rows| rows.height > 1), "{rows:?}");
+        assert_eq!(room.cells.ui.narrowed(), rows.map(crate::kit::Patch::from));
+        // The box for a friend's ticket stands beside the list and narrows none.
+        room.act(Act::TicketFocus);
+        draw(&mut room);
+        assert_eq!((room.cells.ui.caret_at().is_some(), room.cells.ui.narrowed()), (true, None));
     }
 
     #[test]
@@ -1598,6 +1622,27 @@ mod tests {
 
     use crate::admin::drive_pointer;
     use crate::admin::hosting::{self, DOCKED, FLOOR, WINDOW};
+
+    /// What the room's forms refuse with, each in the gold behind one mark;
+    /// the gates, gold from the frame in, have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let mut room = on();
+        let mut warnings = |modal: Modal| {
+            room.modal = modal;
+            let said = hosting::gold(&hosting::draw_hosted(&mut room, (176, 46), DOCKED));
+            said.into_iter().filter(|s| s.starts_with('!')).collect::<Vec<_>>()
+        };
+        for modal in refused_forms() {
+            let what = format!("{modal:?}");
+            assert_eq!(warnings(modal), ["! the server said no"], "{what}");
+        }
+        for gate in [Modal::Leave, Modal::Block(hex("7e11aa93b0"))] {
+            let what = format!("{gate:?}");
+            assert_eq!(warnings(gate), Vec::<String>::new(), "{what}");
+        }
+    }
     use ratatui::buffer::Buffer;
     use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
 

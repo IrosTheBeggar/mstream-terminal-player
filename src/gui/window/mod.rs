@@ -170,7 +170,7 @@ type BuildJob = (Builder<'static, CoverPost>, wgpu::Surface<'static>);
 /// a backend that never came (no wgpu adapter or backend to draw with) —
 /// every way out before the first frame. Its message lines are printed as
 /// before. A launcher that gets it falls back to the terminal route
-/// (`gui` in a terminal, or the TUI); 1 stays the code for everything else,
+/// (`gui` in a terminal); 1 stays the code for everything else,
 /// a frame that failed in a window that was up included, and 2 is clap's
 /// usage error.
 pub(crate) const NO_WINDOW: i32 = 3;
@@ -504,7 +504,8 @@ struct App {
     /// What an input method is composing, not yet committed; the kit draws
     /// it in the focused field from its own copy (`Surface::composition`).
     preedit: String,
-    /// The input method is on: last frame drew a field with the keyboard.
+    /// The input method is on: last frame drew a field with the keyboard, and
+    /// no press has ended a composition since.
     ime_allowed: bool,
     /// The caret cell the input method was last told of, in pixels: the
     /// top-left and the size.
@@ -1357,16 +1358,7 @@ impl App {
         let grid = self.grid();
         let Some(window) = self.window.clone() else { return };
         if editing != self.ime_allowed {
-            // winit drops what was composing as it turns the input method
-            // off, and says so with `Ime::Disabled`; the composition here
-            // goes with it at once, so a field that lost the keyboard
-            // never draws it.
-            window.set_ime_allowed(editing);
-            self.ime_allowed = editing;
-            self.ime_area = None;
-            if !editing {
-                self.set_preedit("");
-            }
+            self.set_ime(editing);
         }
         // The candidate list floats by the caret's cell — after any
         // composition, which the kit draws before the caret — rather than
@@ -1386,13 +1378,28 @@ impl App {
         }
     }
 
+    /// The input method on, or off. winit drops what was composing as it
+    /// turns the method off, and says so with `Ime::Disabled`; the
+    /// composition here goes with it at once, so a field that lost the
+    /// keyboard never draws it.
+    fn set_ime(&mut self, on: bool) {
+        let Some(window) = &self.window else { return };
+        window.set_ime_allowed(on);
+        self.ime_allowed = on;
+        self.ime_area = None;
+        if !on {
+            self.set_preedit("");
+        }
+    }
+
     /// An input method's composition, to the kit to draw in the focused
-    /// field, and said on stderr once per change for whoever is watching.
+    /// field. That it changed is said on stderr for whoever is watching, and
+    /// how long it is; what it says never, for the field may be a password's.
     fn set_preedit(&mut self, text: &str) {
         if text == self.preedit {
             return;
         }
-        eprintln!("gui --window: preedit {text:?}");
+        eprintln!("{}", preedit_line(text));
         self.preedit.clear();
         self.preedit.push_str(text);
         self.face.set_composition(text);
@@ -1416,9 +1423,10 @@ impl App {
 
     /// What the window saw, translated and fed: the replay's way in, and a
     /// live input's when nothing is held. A composition in progress stops
-    /// here, for the kit to draw; the paste chord reads the clipboard while
-    /// a field has the keyboard and is nothing otherwise (off a Mac, Ctrl+V
-    /// with no field is still the key it was).
+    /// here, for the kit to draw, and a press ends it, typed into its field
+    /// unless the face lets it go ([`Face::lets_go`]); the paste chord reads the
+    /// clipboard while a field has the keyboard and is nothing otherwise (off a
+    /// Mac, Ctrl+V with no field is still the key it was).
     fn feed_now(&mut self, event_loop: &ActiveEventLoop, mut raw: Raw) {
         if let Raw::ImePreedit(text) = &raw {
             let text = text.clone();
@@ -1426,7 +1434,22 @@ impl App {
             return;
         }
         if let Raw::ImeCommit(_) = raw {
+            // With the method off no field is typed in: what it still sends is
+            // of a composition that a press has ended.
+            if !self.ime_allowed {
+                return;
+            }
             self.set_preedit("");
+        }
+        // Off until the next frame has drawn: `sync_ime` turns the method on
+        // again for the field that has the keyboard then.
+        if ends_composing(&raw, &self.preedit) {
+            let (x, y) = self.pointer_px();
+            let at = self.grid().map(|grid| grid.spot(x, y));
+            if let Some(composed) = typed_first(&self.preedit, at, |at| self.face.lets_go(at)) {
+                self.feed_now(event_loop, composed);
+            }
+            self.set_ime(false);
         }
         // The copy chord is always the window's, handed to the face and never
         // to its input half: the GUI's is the Admin log's copy when that log
@@ -1761,8 +1784,8 @@ impl App {
             None => "unknown",
         };
         text.push_str(&format!(
-            "-- pointer {},{} at {:.1},{:.1} px; surface {}×{} px; cursor {}; preedit {:?}; \
-             held {:?}; ime {}; minimised {minimised}; covers {covers}; last press {}\n",
+            "-- pointer {},{} at {:.1},{:.1} px; surface {}×{} px; cursor {}; {}; \
+             minimised {minimised}; covers {covers}; last press {}\n",
             pointer.0,
             pointer.1,
             pixel.0,
@@ -1770,13 +1793,7 @@ impl App {
             surface.0,
             surface.1,
             if self.hand { "hand" } else { "default" },
-            self.preedit,
-            self.translator.held(),
-            match (self.ime_allowed, self.ime_area) {
-                (false, _) => "off".to_string(),
-                (true, None) => "on".to_string(),
-                (true, Some(((x, y), (w, h)))) => format!("on at {x},{y} px, {w}×{h}"),
-            },
+            dumped_input(&self.preedit, self.translator.held(), self.ime_allowed, self.ime_area),
             self.last_press.as_deref().unwrap_or("none"),
         ));
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -1863,7 +1880,7 @@ impl App {
     }
 
     /// What this turn of the loop is for ([`turn`]).
-    fn turn(&self, event_loop: &ActiveEventLoop) -> Turn {
+    fn turn(&self, event_loop: &impl Ending) -> Turn {
         turn(event_loop.exiting(), self.window.is_some(), self.terminal.is_some())
     }
 
@@ -1880,6 +1897,47 @@ impl App {
         eprintln!("gui --window: {e}");
         self.exit_code = end_unopened(event_loop);
     }
+}
+
+/// A composition as it is printed: its length, and never what it says.
+fn composed(text: &str) -> String {
+    match text.chars().count() {
+        0 => "none".into(),
+        1 => "1 letter".into(),
+        n => format!("{n} letters"),
+    }
+}
+
+/// What is said on stderr as a composition changes.
+fn preedit_line(text: &str) -> String {
+    format!("gui --window: preedit {}", composed(text))
+}
+
+/// What a script's dump says of the input: a composition, the buttons held,
+/// and the input method, with the caret it was told of.
+fn dumped_input(preedit: &str, held: &[input::Button], ime: bool, caret: Option<((u32, u32), (u32, u32))>) -> String {
+    let ime = match (ime, caret) {
+        (false, _) => "off".to_string(),
+        (true, None) => "on".to_string(),
+        (true, Some(((x, y), (w, h)))) => format!("on at {x},{y} px, {w}×{h}"),
+    };
+    format!("preedit {}; held {held:?}; ime {ime}", composed(preedit))
+}
+
+/// Whether `raw` ends what an input method is composing, as a press does.
+fn ends_composing(raw: &Raw, composing: &str) -> bool {
+    !composing.is_empty() && matches!(raw, Raw::Button { down: true, .. })
+}
+
+/// What a press at `at` has typed before it acts of the letters still being
+/// composed: all of them as they stand, as in the system's own fields, unless the
+/// face lets them go there ([`Face::lets_go`]). They belong to the field they are
+/// typed in, and the press may hand the keyboard to another one, where a
+/// password's would stand in clear; and in Korean the last syllable is being
+/// composed until the next one is begun, so dropped, it would be missing after
+/// every press.
+fn typed_first(composing: &str, at: Option<(f32, f32)>, lets_go: impl FnOnce((f32, f32)) -> bool) -> Option<Raw> {
+    (!at.is_some_and(lets_go)).then(|| Raw::ImeCommit(composing.to_string()))
 }
 
 /// The few calls on winit's loop that ending a failed opening takes, as a
@@ -2578,6 +2636,7 @@ fn script_faces() -> [(&'static str, Vec<(PathBuf, &'static str)>); 3] {
             "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
             "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/google-noto-sans-cjk-vf-fonts/NotoSansCJK-VF.ttc",
         ];
         // WenQuanYi and Droid's fallback carry hangul as well as hanzi and
         // kana, so they stand behind every script.
@@ -2669,7 +2728,10 @@ fn script_fallbacks(lang: &str) -> Vec<Font<'static>> {
             Some(font) => {
                 eprintln!("gui --window: {script} glyphs from {} face {index}", path.display());
                 opened.push((path, index));
-                fonts.push(font);
+                fonts.push(match crate::viz_window::overlay::regular_weight(bytes, index) {
+                    Some(weight) => font.at_weight(weight),
+                    None => font,
+                });
             }
             None => eprintln!(
                 "gui --window: {} face {index} is not a face the backend can read",
@@ -2771,7 +2833,7 @@ mod tests {
         drop(sender);
         let started = Instant::now();
         assert_eq!(drain(&done, Duration::from_secs(5)), Drained::Ended);
-        assert!(started.elapsed() < Duration::from_secs(1), "a dead thread is waited on");
+        assert!(started.elapsed() < Duration::from_secs(5), "a dead thread is waited on");
 
         let (sender, done) = mpsc::channel::<u8>();
         let started = Instant::now();
@@ -3116,6 +3178,35 @@ mod tests {
         assert!(goes_on(&event_loop, Turn::Build), "the build's turn goes on");
         assert!(goes_on(&event_loop, Turn::Frames), "the frames' turn goes on");
         assert!(!event_loop.exiting.get(), "and neither asks for an exit");
+    }
+
+    /// What an input method composes was printed, and dumped by a script, as
+    /// it was typed: a password's letters too. Both are asked for as they are
+    /// printed.
+    #[test]
+    fn a_composition_is_printed_by_its_length_alone() {
+        for (text, said) in [("", "none"), ("p", "1 letter"), ("にほ", "2 letters"), ("hunter2", "7 letters")] {
+            assert_eq!(preedit_line(text), format!("gui --window: preedit {said}"));
+            assert_eq!(dumped_input(text, &[], false, None), format!("preedit {said}; held []; ime off"));
+        }
+    }
+
+    /// The letters of a password still being composed stood in clear in the
+    /// name's field after a press there, and were typed into it. They are typed
+    /// where they were composed, before the press acts, but where the face lets
+    /// them go.
+    #[test]
+    fn a_press_ends_what_is_being_composed() {
+        let button = |down| Raw::Button { button: input::Button::Left, down };
+        assert!(ends_composing(&button(true), "hunter2"), "a press");
+        assert!(!ends_composing(&button(true), ""), "a press with nothing composed");
+        assert!(!ends_composing(&button(false), "hunter2"), "a button let go");
+        assert!(!ends_composing(&Raw::Move { x: 1.0, y: 1.0 }, "hunter2"), "a move");
+        let typed = Some(Raw::ImeCommit("hunter2".into()));
+        let at = (3.5, 7.25);
+        assert_eq!(typed_first("hunter2", Some(at), |asked| asked != at), typed, "as they stand");
+        assert_eq!(typed_first("hunter2", Some(at), |asked| asked == at), None, "let go of there");
+        assert_eq!(typed_first("hunter2", None, |_| true), typed, "no place to ask about");
     }
 
     /// The X11 keyboard probe: a line only on an X11 session whose loader

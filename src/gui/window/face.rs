@@ -79,6 +79,14 @@ pub(crate) trait Face {
         false
     }
 
+    /// Whether a press at `at`, a column and a row with how far into each, lets go
+    /// of the letters still being composed, which any other press types before it
+    /// acts: on the rows that their field narrows (`Surface::narrowed`), typed
+    /// first they would put another row under it.
+    fn lets_go(&self, _at: (f32, f32)) -> bool {
+        false
+    }
+
     /// What the input method is composing, not yet committed, for the
     /// field with the keyboard to draw (`App::set_preedit`); empty when
     /// nothing is. The host asks for a redraw and feeds no input with it,

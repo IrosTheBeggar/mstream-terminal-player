@@ -944,8 +944,27 @@ fn recent_row(page: &Page, item: &HistoryItem, now: i64) -> RecentRow {
     }
 }
 
-/// The cursor row in words, for the note line.
-fn row_words(page: &Page, i: usize) -> Option<String> {
+/// A song's name and the friend's server it was heard from, for the note line:
+/// where the two are too long for it the name is cut, with its mark, and the
+/// server stands whole, for the terminal's table leaves it out where it has no
+/// room to name it. Ten letters of the name stand whatever there is.
+fn name_and_server(name: &str, via: &str, fits: impl Fn(&str) -> bool) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    // The line goes on after them, and ends in a mark where it is cut.
+    let stands = |name: &str| fits(&format!("{name}{via}\u{2026}"));
+    if via.is_empty() || stands(name) {
+        return format!("{name}{via}");
+    }
+    let cut = |end: usize| format!("{}\u{2026}", name[..end].trim_end());
+    let ends: Vec<usize> = name.grapheme_indices(true).map(|(at, _)| at).skip(10).collect();
+    let fit = ends.partition_point(|&end| stands(&cut(end)));
+    let name = ends.get(fit.saturating_sub(1)).map_or_else(|| name.to_string(), |&end| cut(end));
+    format!("{name}{via}")
+}
+
+/// The cursor row in words, for the note line; `fits` says whether that has the
+/// room for some of them.
+fn row_words(page: &Page, i: usize, fits: impl Fn(&str) -> bool) -> Option<String> {
     match page.tab {
         Tab::Overview => None,
         Tab::Top => {
@@ -955,7 +974,8 @@ fn row_words(page: &Page, i: usize) -> Option<String> {
             let time = fmt_duration(item.listened_ms);
             Some(if page.entity == Entity::Tracks {
                 let (title, artist, album, year) = track_words(item.track.as_ref());
-                let track = printable(&join_artist(&artist, &title), TEXT_MAX);
+                let via = if item.origin.as_deref() == Some("peer") { via_words(item.peer_name.as_deref()) } else { String::new() };
+                let track = name_and_server(&printable(&join_artist(&artist, &title), TEXT_MAX), &via, fits);
                 let last = item.last_played.as_deref().and_then(iso_unix).map(|t| day_label(t, now, page.offset_at(t), page.offset_at(now))).unwrap_or_default();
                 match (album.is_empty(), year) {
                     (true, _) => t!("sta.note_top_track_plain", track = track, plays = plays, time = time, day = last).to_string(),
@@ -970,7 +990,8 @@ fn row_words(page: &Page, i: usize) -> Option<String> {
         Tab::Recent => {
             let item = page.history.get(i)?;
             let r = recent_row(page, item, unix_now());
-            let mut words = t!("sta.row_recent", track = r.track, day = r.day, time = r.time, outcome = r.outcome).to_string();
+            let track = name_and_server(&r.track, r.via.as_deref().unwrap_or_default(), fits);
+            let mut words = t!("sta.row_recent", track = track, day = r.day, time = r.time, outcome = r.outcome).to_string();
             if !r.completed && item.duration_ms.is_some_and(|d| d > 0) {
                 words.push_str(&t!("sta.row_recent_of", total = fmt_clock(item.duration_ms.unwrap_or(0))));
             }

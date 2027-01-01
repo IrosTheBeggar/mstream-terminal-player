@@ -429,6 +429,9 @@ pub enum DirectAnswer {
     Granted(DirectTicket),
     /// `direct: false` — an older peer, or federation switched off there.
     Denied(String),
+    /// The parent takes the sign-in saved for it no longer (a 401): there is
+    /// no ticket to be had from it until the user signs in there again.
+    SignedOut,
     /// The peer could not be reached for the mint, or the answer was not
     /// one of the shapes above.
     Failed(String),
@@ -1461,9 +1464,16 @@ pub struct SearchGroup {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct SearchTrack {
+    /// "Artist - Title" or the title alone, and a Files hit's whole path. An
+    /// untagged song found by its lyrics has neither, and is sent as null.
+    #[serde(deserialize_with = "null_default")]
     pub name: String,
     pub filepath: String,
     pub album_art_file: Option<String>,
+    /// The words of a lyrics hit's song around the match, an ellipsis where
+    /// they were cut (mStream since 2026-06). Null where the server matched
+    /// by substring, and no other hit has one. A line break may stand in it.
+    pub snippet: Option<String>,
     /// Documented nullable — the track row can vanish between match and
     /// enrichment.
     #[serde(deserialize_with = "null_default")]
@@ -1657,40 +1667,6 @@ impl SimilarTrack {
     pub fn into_track(self) -> Track {
         Track { filepath: self.filepath, metadata: self.metadata }
     }
-}
-
-/// `POST /api/v1/discovery/local/similar/artists` — artists whose overall
-/// sound sits near the seed's, each with a way in.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct SimilarArtistsResponse {
-    /// The seed artist has no embedded tracks yet.
-    #[serde(rename = "notAnalyzed")]
-    pub not_analyzed: bool,
-    /// The server stopped walking the ranking before filling the limit, so a
-    /// short list means "we stopped looking", not "there is no more".
-    pub capped: bool,
-    pub results: Vec<SimilarArtist>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct SimilarArtist {
-    pub artist: String,
-    pub similarity: f64,
-    /// How many of this artist's tracks the discovery worker has embedded —
-    /// a similarity drawn from three tracks deserves less trust than one
-    /// drawn from fifty.
-    #[serde(rename = "analyzedCount")]
-    pub analyzed_count: u32,
-    /// The model's own style guesses for this artist, not file tags.
-    #[serde(rename = "genreTags", deserialize_with = "null_default")]
-    pub genre_tags: Vec<String>,
-    /// Up to two of this artist's tracks that sit closest to the *seed's*
-    /// sound — playable doorways that continue what you were listening to,
-    /// rather than whatever the artist is best known for.
-    #[serde(rename = "entryPoints")]
-    pub entry_points: Vec<Track>,
 }
 
 // ── The Discover page (taste) ───────────────────────────────────────────────
@@ -2577,6 +2553,39 @@ mod tests {
         assert_eq!(r.files[0].metadata.duration, Some(60.029));
         assert_eq!(r.files[0].metadata.musical_key.as_deref(), Some("A minor"));
         assert!(!r.is_empty());
+    }
+
+    /// A song found by its lyrics may have no name at all (no artist and no
+    /// title: an untagged file with an .lrc beside it), and the server sends
+    /// it null. Read as a string that had to be there, the one hit failed the
+    /// whole reply, every class of it. A lyrics hit brings the line that
+    /// matched too, which was thrown away; null where the server has none.
+    #[test]
+    fn a_lyrics_hit_with_no_name_loses_no_search_and_the_line_that_matched_is_read() {
+        let lite = |title: &str, artist: &str| {
+            format!(
+                r#"{{"title":{title},"artist":{artist},"artist-display":null,"artists":[],"album":null,
+                "album-artist":null,"album-art":null,"year":null,"track":null,"disk":null,"duration":201.4,
+                "rating":null,"bpm":null,"musical-key":null,"genres":[],"has-lyrics":true,
+                "has-synced-lyrics":false,"replaygain-track":null}}"#
+            )
+        };
+        let json = format!(
+            r#"{{"artists":[{{"name":"Moon Hooch","album_art_file":null,"filepath":false}}],"albums":[],
+            "title":[{{"name":"Vela - Moonstruck","album_art_file":null,"filepath":"lib/a.mp3","metadata":{}}}],
+            "files":[],
+            "lyrics":[{{"name":null,"album_art_file":null,"filepath":"lib/untagged.mp3",
+                "snippet":"…and the moon\nstood over us…","metadata":{}}},
+              {{"name":"Vela - Tide","album_art_file":null,"filepath":"lib/b.mp3","snippet":null,"metadata":{}}}]}}"#,
+            lite("\"Moonstruck\"", "\"Vela\""),
+            lite("null", "null"),
+            lite("\"Tide\"", "\"Vela\""),
+        );
+        let r: SearchResults = serde_json::from_str(&json).expect("one hit with no name fails no reply");
+        assert_eq!((r.artists.len(), r.title.len(), r.lyrics.len()), (1, 1, 2));
+        assert_eq!((r.lyrics[0].name.as_str(), r.lyrics[0].filepath.as_str()), ("", "lib/untagged.mp3"));
+        assert_eq!(r.lyrics[0].snippet.as_deref(), Some("…and the moon\nstood over us…"));
+        assert_eq!((r.lyrics[1].snippet.as_deref(), r.title[0].snippet.as_deref()), (None, None));
     }
 
     #[test]

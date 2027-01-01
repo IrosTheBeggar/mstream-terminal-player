@@ -299,6 +299,7 @@ mod tests {
     use crate::api::ApiError;
     use crate::api::types::IrohStatus;
     use crate::gui::window::studio::Pal;
+    use crate::kit::warned;
     use crate::setup::tests::LOCALE_LOCK;
     use crate::setup::{APP_STORE_URL, Done, PLAY_STORE_URL, ProgressReport, Screen, Wizard};
 
@@ -605,6 +606,7 @@ mod tests {
         let words = drawn(&out);
         let (note, is_err) = wizard.note.clone().expect("the failed read's note");
         assert!(is_err && note.starts_with(&t!("note.qc_state_failed").to_string()), "{note}");
+        let note = warned(&note);
         assert!(has(&words, &opening()) && has(&words, &note), "{words:?}");
         assert_eq!(color_of(&out, &note), Some(pal.gold));
     }

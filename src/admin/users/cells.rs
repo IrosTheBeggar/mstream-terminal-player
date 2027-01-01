@@ -273,11 +273,16 @@ fn draw_body(frame: &mut Frame, room: &mut Room, column: Rect, hosted: bool) {
             // wraps at the column, 79 cells hosted in a 100-column window.
             let gold = Style::default().fg(th().gold);
             let after = if hosted { t!("usr.public_3_hosted") } else { t!("usr.public_3") };
-            let sentences = [(t!("usr.public_1"), gold, 0), (t!("usr.public_2"), gold, 0), (after, dim(), 1)];
+            let w = column.width as usize;
+            let sentences = [
+                (kit::warned_rows(&t!("usr.public_1"), w), gold, 0),
+                (kit::warned_rows(&t!("usr.public_2"), w), gold, 0),
+                (kit::wrap_words(&after, w), dim(), 1),
+            ];
             let mut r = y + 3;
-            for (text, style, gap) in sentences {
+            for (rows, style, gap) in sentences {
                 r += gap;
-                for part in kit::wrap_words(&text, column.width as usize) {
+                for part in rows {
                     if r < column.bottom() {
                         frame.render_widget(Paragraph::new(Span::styled(part, style)), line(r));
                     }
@@ -510,7 +515,7 @@ fn draw_add(frame: &mut Frame, room: &mut Room, area: Rect, f: &AddForm) {
     if let Some(err) = &f.error
         && fits(y)
     {
-        frame.render_widget(Paragraph::new(Span::styled(err.clone(), Style::default().fg(th().gold))).wrap(Wrap { trim: true }), line(y));
+        frame.render_widget(Paragraph::new(Span::styled(clip(&kit::warned(err), w), Style::default().fg(th().gold))), line(y));
     }
     let by = inner.bottom().saturating_sub(1);
     let label = t!("usr.form_add").to_string();
@@ -588,7 +593,7 @@ fn draw_password(frame: &mut Frame, room: &mut Room, area: Rect, d: &PwDraft) {
     }
     let by = inner.bottom().saturating_sub(1);
     if let Some(err) = &d.error {
-        frame.render_widget(Paragraph::new(Span::styled(format!("{} {err}", g("!", "!")), Style::default().fg(th().gold))), line(by));
+        frame.render_widget(Paragraph::new(Span::styled(kit::warned(err), Style::default().fg(th().gold))), line(by));
     }
     let label = t!("usr.pw_set").to_string();
     let bw = kit::width(&label) as u16 + 4;
@@ -598,21 +603,26 @@ fn draw_password(frame: &mut Frame, room: &mut Room, area: Rect, d: &PwDraft) {
 
 fn draw_remove(frame: &mut Frame, room: &mut Room, area: Rect, name: &str) {
     let last_admin = room.last_admin(name);
-    let inner = kit::modal_frame(frame, area, 70, 11, th().gold);
     let gold = Style::default().fg(th().gold);
+    let strong = gold.add_modifier(Modifier::BOLD);
     let user = printable(name, NAME_MAX);
-    let mut lines = vec![
-        Line::from(Span::styled(t!("usr.remove_title", user = user.clone()).to_string(), gold.add_modifier(Modifier::BOLD))),
-        Line::from(""),
-        Line::from(Span::styled(t!("usr.remove_1").to_string(), gold)),
-        Line::from(Span::styled(t!("usr.remove_2").to_string(), Style::default().fg(th().ok))),
-    ];
+    // Wrapped here, to the frame's own column, so the frame is as tall as
+    // what it says: at its eleven rows the last one, in six languages the
+    // end of the last admin's warning, was cut.
+    let w = kit::modal_rect(area, 70, 11, 11).width.saturating_sub(4) as usize;
+    let said = |rows: Vec<String>, style: Style| rows.into_iter().map(move |row| Line::from(Span::styled(row, style)));
+    let mut lines: Vec<Line> = said(kit::wrap_whole(&t!("usr.remove_title", user = user.clone()), w), strong).collect();
+    lines.push(Line::from(""));
+    lines.extend(said(kit::warned_rows(&t!("usr.remove_1"), w), gold));
+    lines.extend(said(kit::wrap_whole(&t!("usr.remove_2"), w), Style::default().fg(th().ok)));
     if last_admin {
         lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(t!("usr.remove_last_admin", user = user).to_string(), gold.add_modifier(Modifier::BOLD))));
+        lines.extend(said(kit::warned_rows(&t!("usr.remove_last_admin", user = user), w), strong));
     }
+    // Its rows, the blank one and the buttons', and the frame's two.
+    let inner = kit::modal_frame(frame, area, 70, (lines.len() as u16 + 4).max(11), th().gold);
     let body = Rect { x: inner.x + 1, y: inner.y, width: inner.width.saturating_sub(2), height: inner.height.saturating_sub(2) };
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+    frame.render_widget(Paragraph::new(lines), body);
 
     let y = inner.bottom().saturating_sub(1);
     let keep = t!("usr.remove_keep").to_string();
@@ -942,7 +952,7 @@ mod tests {
         buf[(rect.x, rect.y)].symbol() == "╭" && buf[(rect.right() - 1, rect.bottom() - 1)].symbol() == "╯"
     }
 
-    use super::super::super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, outside, row as buf_row};
+    use super::super::super::hosting::{DOCKED, FLOOR, WINDOW, draw_hosted, gold, outside, row as buf_row};
     use super::super::super::{Claim, HostedRoom};
 
     #[test]
@@ -981,8 +991,8 @@ mod tests {
         let text = shown(&buf);
         assert!(outside(&buf, WINDOW, true).is_empty(), "{text}");
         let rows: Vec<String> = (13..22).map(|y| from(&buf, 19, y).trim_end_matches('·').trim_end().to_string()).collect();
-        assert_eq!(rows[0], t!("usr.public_1"), "{text}");
-        assert_eq!(rows[1], t!("usr.public_2"), "{text}");
+        assert_eq!(rows[0], kit::warned(&t!("usr.public_1")), "{text}");
+        assert_eq!(rows[1], kit::warned(&t!("usr.public_2")), "{text}");
         assert_eq!(rows[2], "", "{text}");
         let last: Vec<&str> = rows[3..].iter().map(String::as_str).take_while(|row| !row.is_empty()).collect();
         assert_eq!(last.len(), 2, "{text}");
@@ -1017,6 +1027,62 @@ mod tests {
                 let buf = draw_hosted(&mut r, size, area);
                 assert!(outside(&buf, area, area == WINDOW).is_empty(), "{:?} spilled:\n{}", r.modal, shown(&buf));
             }
+        }
+    }
+
+    /// The room's warnings, each in the gold behind one mark of its own;
+    /// the state behind its dot and the gate's title have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let seen = |r: &mut Room| gold(&draw_hosted(r, (176, 46), DOCKED));
+        let mut r = room();
+        r.queued = None;
+        r.apply(Done::Loaded(Ok((BTreeMap::new(), libs()))));
+        let said = seen(&mut r);
+        assert_eq!(said.iter().filter(|s| s.starts_with("! ")).count(), 2, "{said:?}");
+        for key in ["usr.public_1", "usr.public_2"] {
+            assert!(said.contains(&kit::warned(&t!(key))), "{key}: {said:?}");
+        }
+        assert!(said.iter().any(|s| s.starts_with(&*t!("usr.state_public"))), "its dot leads the state: {said:?}");
+
+        let mut r = loaded();
+        press(&mut r, KeyCode::Char('a'));
+        press(&mut r, KeyCode::Enter);
+        let said = seen(&mut r);
+        assert!(said.contains(&"! a username is needed".to_string()), "{said:?}");
+        r.act(Act::Password("ben".into()));
+        press(&mut r, KeyCode::Enter);
+        let said = seen(&mut r);
+        assert!(said.contains(&"! a password is needed".to_string()), "{said:?}");
+
+        // The only admin: what goes with them, and that nobody could open
+        // the panel after. The title asks, and what stays is good news.
+        r.act(Act::Remove("anna".into()));
+        let said = seen(&mut r);
+        assert_eq!(said.iter().filter(|s| s.starts_with("! ")).count(), 2, "{said:?}");
+        for words in [t!("usr.remove_1"), t!("usr.remove_last_admin", user = "anna")] {
+            assert!(said.contains(&kit::warned(&words)), "{words}: {said:?}");
+        }
+        assert!(said.contains(&"Remove anna?".to_string()), "{said:?}");
+    }
+
+    /// The remove gate is as tall as its words. At eleven rows it cut the
+    /// last of them in six languages, and that is the warning that nobody
+    /// could open the panel after.
+    #[test]
+    fn the_remove_gate_shows_its_last_word_at_the_floor_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let mut r = loaded();
+        r.act(Act::Remove("anna".into()));
+        // The words alone: a wrap ends a row at a blank, and a wide letter
+        // has one behind it.
+        let bare = |s: &str| s.split_whitespace().collect::<String>();
+        let buf = draw_hosted(&mut r, (100, 24), FLOOR);
+        let said: String = gold(&buf).iter().filter(|run| !run.contains(['│', '─'])).map(|run| bare(run)).collect();
+        for words in [t!("usr.remove_1"), t!("usr.remove_last_admin", user = "anna")] {
+            assert!(said.contains(&bare(&kit::warned(&words))), "{code}: {words} in {said}\n{}", shown(&buf));
         }
     }
 

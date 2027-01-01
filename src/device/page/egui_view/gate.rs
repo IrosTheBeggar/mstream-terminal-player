@@ -9,9 +9,9 @@
 //! tones, a sentence a paragraph where the cells give it a line a row —
 //! what a chosen write puts on and the check it passed, what goes on and
 //! how long, what stays in the green, what goes and what may go wrong in the
-//! gold, Update all's boards, the format's four sentences, and the
-//! install's erase box with its cost under it. The cells' blank lines are
-//! the paragraphs' gaps.
+//! gold behind a warning's "!", Update all's boards, the format's four
+//! sentences, and the install's erase box with its cost under it. The
+//! cells' blank lines are the paragraphs' gaps.
 //!
 //! The answers are the cells' two at the window's foot, the kit's gate's
 //! ([`studio::answers_at`]): the safe one first and lit, named for what
@@ -273,13 +273,16 @@ const CARD_NAMES: [&str; 2] = ["/music", "device.txt"];
 /// tone at the kit's leading, its figures (a version, a size, a port, a
 /// name on the card) in the monospace a point under them, wrapped by words
 /// — or, a `line`, one line cut with an ellipsis. A sentence that starts
-/// with a figure (Update all's port) keeps the words' leading.
+/// with a figure (Update all's port) keeps the words' leading. One in the
+/// gold is a warning, led by its "!" in the words' face; the title in the
+/// gold is no sentence of the body.
 fn words_para(piece: &Piece, face: &Face) -> Para {
     let Piece::Words { text, tone, line } = piece else { return Para::new("", body(WORDS), face.pal.text) };
     let also: Vec<&str> = face.ports.iter().copied().chain(CARD_NAMES).collect();
     let runs = studio::figured(text, &also, body(WORDS), mono(FIGURES), *tone);
     let para = Para::runs(&runs).spaced(LINE);
-    if *line { para.rows(1) } else { para }
+    let para = if *line { para.rows(1) } else { para };
+    if *tone == face.pal.gold { para.led_by_warning(body(WORDS)) } else { para }
 }
 
 /// The erase box's cost: dim, 13 points on 18, its figures (a version in
@@ -617,6 +620,73 @@ mod tests {
         let out = says_the_cells_words(&probe, &mut page);
         assert_eq!(color_of(&out, &t!("dev.gate_all_more", n = 2)), pal.dim, "six lines, and 2 more");
         assert!(!drew(&out, "COM7 · serial 5B1F00COM7 · v0.7.0 → v0.8.0"));
+    }
+
+    /// The gates that warn, one up on each page: an install over other
+    /// firmware, a step back, a release newer than the pin and one behind
+    /// it, an erase, a local build and a format.
+    fn warning_gates() -> Vec<(Page, Ends)> {
+        let on_pin = || fixtures::old_on("COM3", "v0.8.0", "e127a6bf");
+        let release = |board: Board, tag: &str| with_next(board, Image::release(tag, Mode::Qio), false);
+        let facts = fixtures::local_facts("C:/builds/core2", "v0.8.0-5-g4e94418", Mode::Qio);
+        let boards = [
+            uiflow(),
+            release(on_pin(), "v0.7.0"),
+            release(on_pin(), "v0.9.0"),
+            release(fixtures::old("COM3", "v0.6.0"), "v0.7.0"),
+            with_next(fixtures::old("COM3", "v0.7.0"), Image::Pin(Mode::Qio), true),
+            fixtures::chosen(on_pin(), Image::Local("C:/builds/core2".into()), By::Sheet, Some(facts)),
+            exfat(),
+        ];
+        boards.into_iter().map(|board| gate_on(vec![board])).collect()
+    }
+
+    /// A gate's sentences in the gold are warnings, each led by its mark as
+    /// the cells lead it, in every language, its title in the same gold led
+    /// by none. The lines wrap in the mark's width less, and at the GUI's
+    /// floor the gate's last sentence still stands whole. A sentence that
+    /// opens on a figure has its mark in the words' face, not the figure's.
+    #[test]
+    fn a_gates_gold_sentences_are_led_by_their_mark_and_its_title_is_not_in_every_language() {
+        let codes = crate::setup::LANGS.map(|(code, _)| code);
+        let Some(code) = crate::setup::tests::in_own_process(&codes) else { return };
+        let (probe, pal) = (Headless::new(FLOOR), Pal::now());
+        for (mut page, _ends) in warning_gates() {
+            let gate = page.gate.clone().expect("a gate");
+            let sentences: Vec<(String, Color32)> = body_of(&gate, &pal)
+                .into_iter()
+                .filter_map(|(_, piece)| match piece {
+                    Piece::Words { text, tone, .. } => Some((text, tone)),
+                    Piece::Erase { .. } => None,
+                })
+                .collect();
+            let out = probe.settle(&mut page);
+            let said = studio::said::gold(&out);
+            let warnings: Vec<&String> = sentences.iter().filter(|(_, tone)| *tone == pal.gold).map(|(text, _)| text).collect();
+            assert!(!warnings.is_empty(), "{code}: {:?} warns", gate.kind);
+            for words in warnings {
+                assert!(said.contains(&crate::kit::warned(words)), "{code}, {:?}: {words:?} in {said:?}", gate.kind);
+            }
+            let title = cells::gate_title(&gate);
+            assert!(said.contains(&title), "{code}: the title asks, and has no mark: {title:?} in {said:?}");
+            let last = &sentences.last().expect("a sentence").0;
+            let whole = gate_shapes(&out).iter().any(|c| match &c.shape {
+                Shape::Text(t) => t.galley.text() == last && c.clip_rect.contains_rect(Rect::from_min_size(t.pos, t.galley.size())),
+                _ => false,
+            });
+            assert!(whole, "{code}, {:?} at the floor: {last:?} whole", gate.kind);
+        }
+        let (mut page, _ends) = gate_on(vec![uiflow()]);
+        page.gate.as_mut().expect("a gate").lines.push(("v0.7.0 may not read every setting.".into(), Tone::Gold));
+        let out = Headless::new(BOARD).settle(&mut page);
+        let marks: Vec<egui::FontId> = gate_shapes(&out)
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::Text(t) if t.galley.text() == "!" => Some(t.galley.job.sections[0].format.font_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marks, [body(WORDS), body(WORDS)], "{code}: the figure's sentence and the install's");
     }
 
     #[test]

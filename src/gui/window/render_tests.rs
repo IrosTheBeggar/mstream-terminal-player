@@ -298,6 +298,31 @@ fn a_collection_opens_at_any_face() {
     assert!(Font::new_at(&bytes, count).is_none(), "a face past the end opened");
 }
 
+/// A variable face draws at the weight it is set to, not at the one it
+/// opens in: Fedora's Noto Sans CJK opens in Thin. Checked on the one
+/// variable text face Windows has.
+#[test]
+fn a_variable_face_draws_at_the_weight_it_is_set_to() {
+    let _gpu = one_at_a_time();
+    let windows = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_default();
+    let Ok(bytes) = std::fs::read(windows.join("Fonts/bahnschrift.ttf")) else {
+        eprintln!("skipped: no variable face on this system");
+        return;
+    };
+    let ink = |weight: Option<f32>| {
+        let face = Font::new(&bytes).expect("a face the backend reads");
+        let face = match weight {
+            Some(weight) => face.at_weight(weight),
+            None => face,
+        };
+        let frame = frame_or_skip(render(vec![face], 8, vec![vec![Line::from("HIHIHIHI")]], TextureFormat::Rgba8Unorm))?;
+        Some(frame.pixels.as_chunks::<4>().0.iter().map(|px| u64::from(px[0].saturating_sub(GROUND[0]))).sum::<u64>())
+    };
+    let (Some(light), Some(own), Some(bold)) = (ink(Some(300.0)), ink(None), ink(Some(700.0))) else { return };
+    assert!(light * 5 < own * 4 && own * 5 < bold * 4, "the ink at 300, as it opens (400), and at 700: {light}, {own}, {bold}");
+    assert_eq!(ink(Some(400.0)), Some(own), "the weight it opens in");
+}
+
 /// Kana, hanzi and hangul draw in an English window, through the faces the
 /// window borrows for every language: each glyph's cells are inked and
 /// differ from what Hack alone draws there (its box for a glyph it lacks).
@@ -1742,7 +1767,8 @@ fn the_now_playing_cover_is_not_painted_over_its_pickers() {
                 open(gui, row);
                 if row == DjRow::Genres {
                     let genre = |name: &str| Genre { name: name.into(), track_count: Some(1) };
-                    let effects = gui.app.apply_event(Event::Genres(Vec::from(names.map(genre))));
+                    let (seq, genres) = (gui.app.dj_panel.genres_seq, Vec::from(names.map(genre)));
+                    let effects = gui.app.apply_event(Event::Genres { seq, genres });
                     gui.pend(effects);
                 }
             }

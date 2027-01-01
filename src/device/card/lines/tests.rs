@@ -1002,6 +1002,74 @@ fn a_runs_counts_are_said_to_the_end_and_once() {
     assert_eq!(said.matches("  10 of 10 files · ").count(), 1, "{said}");
 }
 
+/// A terminal that takes its first line only once all of a run was told, and
+/// Ctrl+C pressed `presses` times by then.
+struct Slow<'a> {
+    said: Vec<u8>,
+    told: Receiver<()>,
+    ctrl_c: &'a AtomicU8,
+    presses: u8,
+}
+
+impl Write for Slow<'_> {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        // Its sender is dropped once all was told: the wait ends then, and
+        // every later one at once.
+        let _ = self.told.recv();
+        self.ctrl_c.store(self.presses, Ordering::SeqCst);
+        self.said.write(line)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A command that looks at its run again only once all of it was told (its
+/// terminal slow to take a line, the machine busy) says every step of it all
+/// the same, and the count its waveforms ended at; so it does where Ctrl+C
+/// was pressed meanwhile.
+#[test]
+fn a_run_told_before_the_command_looks_is_said_step_by_step() {
+    let card = f::ready("E:", now());
+    let whole = |run: Run| Event::Card(Box::new(f::with(card.clone(), |c| c.run = Some(run))));
+    let count = |run: Run| Event::Progress { key: card.key.clone(), run };
+    let phase = |phase| Run { phase, ..Run::default() };
+    for presses in [0, 1] {
+        let done = Ended::Done { tracks: 5, took: 9, skipped: Vec::new(), plays: 0 };
+        let over = Event::Card(Box::new(f::with(card.clone(), |c| c.ended = Some(done))));
+        let verifying = count(phase(Phase::Verifying));
+        let run_of_it = [whole(phase(Phase::Listing)), whole(waves(0, 5)), count(waves(3, 5)), count(waves(5, 5)), verifying, over];
+        let (mut session, inbox, tell) = session_on(&card);
+        let (telling, told) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            inbox.recv_timeout(Duration::from_secs(30)).expect("the sync asked for");
+            run_of_it.into_iter().for_each(|event| tell.send(event).unwrap());
+            drop(telling);
+            (inbox, tell)
+        });
+        let ctrl_c = AtomicU8::new(0);
+        let (mut out, mut err) = (Slow { said: Vec::new(), told, ctrl_c: &ctrl_c, presses }, Vec::new());
+        let mut ask = |_: &str| None;
+        let mut io = Io { out: &mut out, err: &mut err, ask: &mut ask, ctrl_c: &ctrl_c };
+        let code = run(&mut session, Allow::default(), &Flags::default(), &mut io);
+        drop(worker.join().expect("the worker's side"));
+        let said = String::from_utf8_lossy(&out.said);
+        assert_eq!(code, 0, "{said}");
+        let steps = [
+            "listing Home's libraries…\n",
+            "asking Home for waveforms…\n",
+            "  3 of 5 waveforms\n",
+            "  5 of 5 waveforms\n",
+            "verifying the card…\n",
+            " synced in ",
+        ];
+        let at: Vec<Option<usize>> = steps.iter().map(|step| said.find(step)).collect();
+        assert!(at.iter().all(Option::is_some) && at.is_sorted(), "{said}");
+        assert_eq!(String::from_utf8_lossy(&err).contains("stopping "), presses > 0);
+    }
+}
+
 /// A session on the test's channels, `card` the command's and told: the
 /// worker's inbox, and its reports to tell.
 fn session_on(card: &CardView) -> (Session, Receiver<worker::In>, std::sync::mpsc::Sender<Event>) {
@@ -1184,6 +1252,8 @@ fn no_yes_is_sent_once_its_card_is_gone() {
         let (mut term, mut asked) = (Term::new(), 0);
         let mut ask = |_: &str| {
             asked += 1;
+            // Told after a report of a run, where a look ends: read as well.
+            tell.send(Event::Progress { key: "F:".into(), run: Run::default() }).unwrap();
             tell.send(Event::Gone { key: card.key.clone() }).unwrap();
             tell.send(Event::Card(Box::new(card.clone()))).unwrap();
             Some(true)

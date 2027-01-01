@@ -34,7 +34,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use super::panel::STRONG;
 use crate::kit::theme::th;
-use crate::kit::{STRIP_BUCKETS, bucket_glyph, snap_bucket};
+use crate::kit::{STRIP_BUCKETS, WARN, bucket_glyph, snap_bucket, warned};
 
 /// The desk's corners: square, softened by a point or two.
 const RADIUS: u8 = 3;
@@ -228,6 +228,51 @@ pub(crate) fn style_once(ctx: &egui::Context, pal: &Pal) {
         style.interaction.tooltip_delay = 0.0;
     });
     ctx.data_mut(|d| d.insert_temp(id, true));
+}
+
+/// What the host has standing over a page this frame, which the page cannot
+/// see for itself: egui draws the page on a layer of its own, and the
+/// host's dialogs are in the cells or on the chrome's layer. The host notes
+/// it in the page's context ahead of each pass ([`note_above`]). A page
+/// whose host notes nothing (the setup wizard's) has nothing over it, and
+/// neither has the chrome, whose own windows share its context.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Above {
+    /// A modal that dims the whole window is up (`Gui::dims_the_window`): the
+    /// host's scrim lies over the page, and a modal of the page's own lays
+    /// none ([`modal_window`]).
+    pub window_dims: bool,
+    /// A dialog of the host's is up (`Gui::modal_open`), which has the
+    /// keyboard: the page's open field rests ([`field_box`]). The server
+    /// menu is none, under which typing goes on.
+    pub dialog: bool,
+}
+
+/// The host's word on what stands over the page whose context `ctx` is.
+pub(crate) fn note_above(ctx: &egui::Context, above: Above) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("above-the-page"), above));
+}
+
+/// What stands over the page, by the last word of its host.
+fn above(ctx: &egui::Context) -> Above {
+    ctx.data(|d| d.get_temp(Id::new("above-the-page"))).unwrap_or_default()
+}
+
+/// Rows of the list that the field with the keyboard narrows with every letter,
+/// as this pass draws them ([`Table::narrowed`]), for the host to note beside its
+/// caret (`Surface::note_narrowed`).
+fn note_narrowed(ctx: &egui::Context, rows: Rect) {
+    let id = Id::new("narrowed-rows");
+    ctx.data_mut(|d| {
+        let noted: &mut Option<Rect> = d.get_temp_mut_or_default(id);
+        *noted = Some(noted.map_or(rows, |noted| noted.union(rows)));
+    });
+}
+
+/// Those rows, all of them, taken by the host once a pass, or each of its runs,
+/// has drawn.
+pub(crate) fn take_narrowed(ctx: &egui::Context) -> Option<Rect> {
+    ctx.data_mut(|d| d.remove_temp::<Option<Rect>>(Id::new("narrowed-rows"))).flatten()
 }
 
 /// The pointing hand over a control a click acts on: the GUI shows it
@@ -560,16 +605,27 @@ pub(crate) fn label_at(ui: &Ui, pos: Pos2, s: &str, max_w: f32, pal: &Pal) -> Re
 /// canvas's 1.3 by default), in at most `rows` lines with the last cut
 /// with an ellipsis, a line that would end below `floor` left out whole
 /// rather than cut through (as the cells leave out a row past the column's
-/// end), a `lead` mark (a list's "−") standing in a column of its own with
-/// the lines wrapped beside it, and words with no spaces (a ticket) broken
-/// `anywhere` to fill each line.
+/// end), a `lead` mark (a list's "+", a warning's "!") standing in a column
+/// of its own with the lines wrapped beside it, and words with no spaces (a
+/// ticket) broken `anywhere` to fill each line.
 pub(crate) struct Para {
     parts: Vec<Run>,
     line: f32,
     rows: usize,
     floor: f32,
-    lead: Option<String>,
+    lead: Option<Leading>,
     anywhere: bool,
+}
+
+/// What stands before a [`Para`]'s words, and how far in they start.
+enum Leading {
+    /// This mark, in the first run's face, the words 8 points after it.
+    Mark(String),
+    /// A warning's "!", in this face, the words where [`WARN`] in it ends.
+    Warning(FontId),
+    /// A warning's "!" in a list of [`LIST_MARK`]s, in this face: in the
+    /// middle of their column, the words where theirs start.
+    Listed(FontId),
 }
 
 /// The canvas's prose leading: its body's line-height.
@@ -602,7 +658,24 @@ impl Para {
     /// `mark` in a column of its own before the words, 8 points from them,
     /// the wrapped lines hanging under the first one's words.
     pub(crate) fn lead(self, mark: &str) -> Para {
-        Para { lead: Some(mark.to_string()), ..self }
+        Para { lead: Some(Leading::Mark(mark.to_string())), ..self }
+    }
+
+    /// Led by a warning's "!" in `font`, the words' own, the wrapped lines
+    /// hanging under the first one's words. They start where the text "! "
+    /// puts them, not a list's 8 points after the mark, so a warning of
+    /// several lines and one set in a single line as text ([`warned`])
+    /// stand on one edge where they meet. The face is named, for a sentence
+    /// that opens on a figure ([`figured`]): the mark is the words'.
+    pub(crate) fn led_by_warning(self, font: FontId) -> Para {
+        Para { lead: Some(Leading::Warning(font)), ..self }
+    }
+
+    /// A warning: `s` led by its mark ([`Para::led_by_warning`]), or no
+    /// mark where there are no words.
+    pub(crate) fn warned(s: &str, font: FontId, color: Color32) -> Para {
+        let para = Para::new(s, font.clone(), color);
+        if s.is_empty() { para } else { para.led_by_warning(font) }
     }
 
     /// Lines broken at any letter, each filled to the width: a ticket, whose
@@ -639,27 +712,36 @@ impl Para {
     }
 
     /// Where its first line stands its baseline under its top, as
-    /// [`Para::paint`] lays it out: the deepest ascent among its runs, on
-    /// the pixel egui rounds it to, whichever of them that line holds. What
-    /// stands beside the line — words centred on its row ([`mid_on`]), a
-    /// scan's share, an LED leading it — stands on this. A paragraph of no
-    /// words has none, and stands it at its top.
+    /// [`Para::paint`] lays it out: the deepest ascent among its runs and
+    /// its lead's mark, on the pixel egui rounds it to, whichever of them
+    /// that line holds. What stands beside the line — words centred on its
+    /// row ([`mid_on`]), a scan's share, an LED leading it — stands on
+    /// this. A paragraph of no words has none, and stands it at its top.
     pub(crate) fn baseline(&self, ui: &Ui) -> f32 {
         let Some((_, font, _)) = self.parts.first() else { return 0.0 };
-        let (job, _) = self.job(ui, font, font.size * self.line);
+        let (job, _) = self.job(ui, font.size * self.line);
         first_baseline(&ui.painter().layout_job(job)).unwrap_or(0.0)
+    }
+
+    /// The face its lead's mark is set in: a warning's own, else the first
+    /// run's. None for no runs at all.
+    fn lead_font(&self) -> Option<&FontId> {
+        match &self.lead {
+            Some(Leading::Warning(font) | Leading::Listed(font)) => Some(font),
+            _ => self.parts.first().map(|(_, font, _)| font),
+        }
     }
 
     /// Its words as one job, lines `line_h` apart, every run of a line on
     /// one baseline ([`shared_baseline`]), and the line height the lead's
-    /// mark takes in `font`, the first run's face. Its first line is a
+    /// mark takes in its face ([`Para::lead_font`]). Its first line is a
     /// whole line tall, as the lead's is, so it stands on the deepest
     /// ascent among the runs even where the run that has it wraps to the
     /// next line.
-    fn job(&self, ui: &Ui, font: &FontId, line_h: f32) -> (LayoutJob, f32) {
+    fn job(&self, ui: &Ui, line_h: f32) -> (LayoutJob, f32) {
         let parts: Vec<&Run> = self.parts.iter().filter(|(s, ..)| !s.is_empty()).collect();
         let mut fonts: Vec<&FontId> = parts.iter().map(|(_, font, _)| font).collect();
-        fonts.push(font);
+        fonts.extend(self.lead_font());
         let mut heights = shared_baseline(ui, &fonts, Some(line_h));
         let lead_h = heights.pop().unwrap_or(line_h);
         let mut job = LayoutJob::default();
@@ -674,17 +756,28 @@ impl Para {
     fn paint_lines(self, ui: &Ui, at: Pos2, w: f32) -> (Rect, Vec<Rangef>) {
         let Some((_, font, color)) = self.parts.first().cloned() else { return (Rect::from_min_size(at, Vec2::ZERO), Vec::new()) };
         let line_h = font.size * self.line;
-        let (mut job, lead_h) = self.job(ui, &font, line_h);
+        let (mut job, lead_h) = self.job(ui, line_h);
         let indent = match &self.lead {
-            Some(mark) => {
-                let format = TextFormat { font_id: font.clone(), color, line_height: Some(lead_h), ..Default::default() };
-                let mut job = LayoutJob::single_section(mark.clone(), format);
+            Some(lead) => {
+                let (mark, face) = match lead {
+                    Leading::Mark(mark) => (mark.as_str(), &font),
+                    Leading::Warning(face) | Leading::Listed(face) => (WARN.trim_end(), face),
+                };
+                let format = TextFormat { font_id: face.clone(), color, line_height: Some(lead_h), ..Default::default() };
+                let mut job = LayoutJob::single_section(mark.to_string(), format);
                 // A whole line tall, so the mark stands on the words' baseline.
                 job.first_row_min_height = line_h;
                 let galley = ui.painter().layout_job(job);
-                let indent = galley.size().x + 8.0;
+                let (x, indent) = match lead {
+                    Leading::Mark(_) => (0.0, galley.size().x + 8.0),
+                    Leading::Warning(face) => (0.0, width_of(ui, WARN, face.clone())),
+                    Leading::Listed(face) => {
+                        let column = width_of(ui, LIST_MARK, face.clone());
+                        ((column - galley.size().x) / 2.0, column + 8.0)
+                    }
+                };
                 if at.y + galley.size().y <= self.floor {
-                    ui.painter().galley(at, galley, color);
+                    ui.painter().galley(at + vec2(x, 0.0), galley, color);
                 }
                 indent
             }
@@ -715,10 +808,12 @@ pub(crate) fn sentence(ui: &mut Ui, head: &str, tail: &str, pal: &Pal) {
 }
 
 /// A room's foot, one line across `rect`: what it is busy with in the
-/// accent wins, else its note — an error in gold, any other note dim —
-/// cut with an ellipsis where it runs long, its figures ([`figured`]: a
-/// version, a count, a time) in the monospace a point under its words, as
-/// the canvases set a figure in a note. Nothing at all draws nothing.
+/// accent wins, else its note — an error in gold behind its mark
+/// ([`warned`]), any other note dim — cut with an ellipsis where it runs
+/// long, its figures ([`figured`]: a version, a count, a time) in the
+/// monospace a point under its words, as the canvases set a figure in a
+/// note. A busy line with no words (the folder list asked for as one types)
+/// hides no note. Nothing at all draws nothing.
 pub(crate) fn note_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, pal: &Pal) {
     note_line_naming(ui, rect, busy, note, &[], pal);
 }
@@ -726,12 +821,13 @@ pub(crate) fn note_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(
 /// A [`note_line`] whose figures take in `also` too: the names no rule can
 /// tell from a word (the MP3 tab's ports).
 pub(crate) fn note_line_naming(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, also: &[&str], pal: &Pal) {
-    let (words, color) = match (busy, note) {
-        (Some(busy), _) => (busy, pal.accent),
-        (None, Some((note, is_err))) => (note.as_str(), if *is_err { pal.gold } else { pal.dim }),
+    let (words, color) = match (busy.filter(|busy| !busy.is_empty()), note) {
+        (Some(busy), _) => (Cow::Borrowed(busy), pal.accent),
+        (None, Some((note, true))) => (Cow::Owned(warned(note)), pal.gold),
+        (None, Some((note, false))) => (Cow::Borrowed(note.as_str()), pal.dim),
         (None, None) => return,
     };
-    note_in_naming(ui, rect, words, also, color);
+    note_in_naming(ui, rect, &words, also, color);
 }
 
 /// A note's one line from `rect`'s left, standing on `baseline`, in
@@ -756,7 +852,7 @@ fn note_in_naming(ui: &Ui, rect: Rect, words: &str, also: &[&str], color: Color3
 /// note, `story` (what the cursor's row is, in the room's words) in one
 /// run, cut with an ellipsis where it runs long.
 pub(crate) fn foot_line(ui: &Ui, rect: Rect, busy: Option<&str>, note: Option<&(String, bool)>, story: &[Run], pal: &Pal) {
-    if busy.is_some() || note.is_some() {
+    if busy.is_some_and(|busy| !busy.is_empty()) || note.is_some() {
         note_line(ui, rect, busy, note, pal);
     } else if !story.is_empty() {
         runs(ui, rect.left_center(), story, rect.width(), Align2::LEFT_CENTER);
@@ -788,10 +884,19 @@ pub(crate) fn state_line(ui: &Ui, row: Rect, lamp: Color32, parts: &[Run], right
     runs(ui, pos2(x, mid), parts, (end - x).max(1.0), Align2::LEFT_CENTER)
 }
 
+/// A warning's "!" by itself, typed in `font` and `ink`, centred on `x` and
+/// standing on `baseline`: where a mark has a column of its own beside the
+/// words, as a [`verdict`]'s has.
+pub(crate) fn bang(ui: &Ui, x: f32, baseline: f32, font: &FontId, ink: Color32) {
+    let galley = ui.painter().layout_no_wrap(WARN.trim_end().to_string(), font.clone(), ink);
+    let at = pos2(x - galley.size().x / 2.0, baseline - first_baseline(&galley).unwrap_or(0.0));
+    ui.painter().galley(at, galley, ink);
+}
+
 /// The server's word on what a form was given (a path checked, a client
 /// probed) or the form's own refusal, from `at`, its top left, `w` wide:
 /// behind its `mark` — the cells' "✓" as the canvas's check (`true`), or
-/// their "−" as a short rule (`false`), 6 points in, in `tone` — the words
+/// a warning's "!" ([`bang`], `false`), 6 points in, in `tone` — the words
 /// wrapped beside it in up to two lines of 13.5-point `tone`, `figures` in
 /// them (a version, a number) in the monospace. With no mark the words
 /// start at `at`. Each of its lines is a row of a [`Dialog`]'s body, as a
@@ -800,20 +905,22 @@ pub(crate) fn verdict(ui: &Ui, at: Pos2, w: f32, words: &str, figures: &[&str], 
     // The canvas's 12-point mark and the 8 points after it.
     let indent = if mark.is_some() { 20.0 } else { 0.0 };
     let parts = with_figures(words, figures, body(13.5), mono(12.5), tone);
-    let (drawn, lines) = Para::runs(&parts).rows(2).paint_lines(ui, at + vec2(indent, 0.0), w - indent);
+    let para = Para::runs(&parts).rows(2);
+    let baseline = at.y + para.baseline(ui);
+    let (drawn, lines) = para.paint_lines(ui, at + vec2(indent, 0.0), w - indent);
     for line in lines {
         body_row(ui, line.min, line.max);
     }
-    // On the middle of the first line's small letters, over the baseline
-    // its words and figures share (the words' ascent, the taller).
-    let face = metrics(ui, &body(13.5));
-    let centre = pos2(at.x + 6.0, at.y + face.ascent - face.small / 2.0);
     match mark {
-        Some(true) => check(ui, centre, tone),
-        Some(false) => {
-            ui.painter().line_segment([centre - vec2(4.0, 0.0), centre + vec2(4.0, 0.0)], Stroke::new(1.7, tone));
+        Some(true) => {
+            // On the middle of the first line's small letters, over the
+            // baseline its words and figures share (the words' ascent, the
+            // taller).
+            let face = metrics(ui, &body(13.5));
+            check(ui, pos2(at.x + 6.0, at.y + face.ascent - face.small / 2.0), tone);
         }
-        None => {}
+        Some(false) if !words.is_empty() => bang(ui, at.x + 6.0, baseline, &body(13.5), tone),
+        _ => {}
     }
     drawn.union(Rect::from_min_size(at, vec2(indent, 1.0)))
 }
@@ -958,8 +1065,8 @@ pub(crate) fn check(ui: &Ui, at: Pos2, color: Color32) {
 }
 
 /// The canvas's cross in its 12-point box, centred on `at`: the cells' "✗"
-/// as a mark beside words (a failed write's tab), which the panel's faces
-/// have no glyph for.
+/// as a mark beside words (a failed write's tab), the same whatever face
+/// is in use.
 pub(crate) fn cross(ui: &Ui, at: Pos2, color: Color32) {
     draw_icon(ui, at, Icon::Close, color);
 }
@@ -1017,6 +1124,12 @@ pub(crate) enum Icon {
     /// A filter's magnifier: a ring and its handle, stroked 1.4. The admin
     /// rooms' search box draws a 14-point one of its own ([`field_box`]).
     Glass,
+}
+
+/// A ring round `at`, half its `stroke` either side of `radius` as the canvas
+/// draws one. egui strokes a circle outside the radius it is given.
+pub(crate) fn circle_ring(painter: &egui::Painter, at: Pos2, radius: f32, stroke: Stroke) {
+    painter.circle_stroke(at, radius - stroke.width / 2.0, stroke);
 }
 
 /// `icon` in `color`, centred on `at`.
@@ -1097,8 +1210,67 @@ fn draw_icon(ui: &Ui, at: Pos2, icon: Icon, color: Color32) {
         // A ring of 3.5 at 5,5 and M7.7 7.7l3 3.
         Icon::Glass => {
             let stroke = Stroke::new(1.4, color);
-            painter.circle_stroke(p(5.0, 5.0), 3.5, stroke);
+            circle_ring(painter, p(5.0, 5.0), 3.5, stroke);
             painter.line_segment([p(7.7, 7.7), p(10.7, 10.7)], stroke);
+        }
+    }
+}
+
+/// The marks that say how a copy stands, the Rows board's (Rows.dc.html, R4):
+/// what the cells say with "✓", "↓", "◷", "!" and "×", drawn, so that no
+/// face's want of a symbol shows a box. Which copy wears which, and in what
+/// ink, is its face's to say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyShape {
+    /// It is there.
+    Check,
+    /// It is coming over: an arrow down.
+    Down,
+    /// It waits its turn: a clock.
+    Clock,
+    /// It went wrong: an exclamation mark.
+    Bang,
+    /// It was called off.
+    Cross,
+}
+
+/// The copy's mark `shape` in `ink`, in a box of 12 points centred on `at`,
+/// its strokes heavier than an [`Icon`]'s: it stands where the cells draw
+/// theirs bold.
+pub(crate) fn copy_mark(ui: &Ui, at: Pos2, shape: CopyShape, ink: Color32) {
+    let o = at - vec2(6.0, 6.0);
+    let p = |x: f32, y: f32| o + vec2(x, y);
+    let painter = ui.painter();
+    match shape {
+        // M2.2 6.3l2.6 2.6L9.8 3.6.
+        CopyShape::Check => {
+            painter.add(Shape::line(vec![p(2.2, 6.3), p(4.8, 8.9), p(9.8, 3.6)], Stroke::new(1.8, ink)));
+        }
+        // M6 1.5v8M2.5 6.2L6 9.7l3.5-3.5. The shaft is a path too: egui moves
+        // a line of its own onto whole pixels, off the middle of its head.
+        CopyShape::Down => {
+            let stroke = Stroke::new(1.7, ink);
+            painter.add(Shape::line(vec![p(6.0, 1.5), p(6.0, 9.5)], stroke));
+            painter.add(Shape::line(vec![p(2.5, 6.2), p(6.0, 9.7), p(9.5, 6.2)], stroke));
+        }
+        // A ring of 4.6 at 6,6 and M6 3.4V6h2.4.
+        CopyShape::Clock => {
+            let stroke = Stroke::new(1.5, ink);
+            circle_ring(painter, p(6.0, 6.0), 4.6, stroke);
+            painter.add(Shape::line(vec![p(6.0, 3.4), p(6.0, 6.0), p(8.4, 6.0)], stroke));
+        }
+        // M6 1.8v5.6, 1.9 wide, and a dot of 1.1. The bar is filled, to stand
+        // on whole pixels; at 100 % egui strokes so thin a box all the same,
+        // its soft end a pixel on, and the dot at 10, the canvas's 9.8, is
+        // what leaves a dark row between the two.
+        CopyShape::Bang => {
+            painter.rect_filled(Rect::from_min_max(p(5.05, 1.8), p(6.95, 7.4)), CornerRadius::ZERO, ink);
+            painter.circle_filled(p(6.0, 10.0), 1.1, ink);
+        }
+        // M3.4 3.4l5.2 5.2M8.6 3.4l-5.2 5.2.
+        CopyShape::Cross => {
+            painter.line_segment([p(3.4, 3.4), p(8.6, 8.6)], Stroke::new(1.7, ink));
+            painter.line_segment([p(8.6, 3.4), p(3.4, 8.6)], Stroke::new(1.7, ink));
         }
     }
 }
@@ -1754,7 +1926,7 @@ pub(crate) const RADIO_REACH: f32 = 8.0;
 /// cells' focus colours their chosen mark.
 pub(crate) fn radio_mark(ui: &Ui, at: Pos2, on: bool, lit: Color32, pal: &Pal) {
     ui.painter().circle_filled(at, 7.0, pal.ground);
-    ui.painter().circle_stroke(at, 6.5, Stroke::new(1.0, if on { lit } else { pal.edge_strong }));
+    circle_ring(ui.painter(), at, 6.5, Stroke::new(1.0, if on { lit } else { pal.edge_strong }));
     if on {
         ui.painter().circle_filled(at, 3.0, lit);
     }
@@ -1821,8 +1993,13 @@ fn draw_glyph(ui: &Ui, at: Pos2, glyph: Glyph, color: Color32) {
         }
         Glyph::User => {
             // A head (r 2.6 at 6,5), the shoulders' arc from 1.5,14 over to
-            // 10.5,14, and M12.6 4.4v4.2M10.5 6.5h4.2.
-            painter.circle_stroke(p(6.0, 5.0), 2.6, stroke);
+            // 10.5,14, and M12.6 4.4v4.2M10.5 6.5h4.2. The head is a path:
+            // a ring so small has eight corners of egui's, and shows them.
+            let head = (0..16).map(|k| {
+                let a = std::f32::consts::TAU * k as f32 / 16.0;
+                p(6.0 + 2.6 * a.cos(), 5.0 + 2.6 * a.sin())
+            });
+            painter.add(Shape::closed_line(head.collect(), stroke));
             let arc = (0..=12).map(|k| {
                 let a = std::f32::consts::PI * (1.0 + k as f32 / 12.0);
                 p(6.0 + 4.5 * a.cos(), 14.0 + 4.6 * a.sin())
@@ -1969,8 +2146,9 @@ fn foot_rows(ui: &Ui, at: Pos2, laid: &[Rect]) {
 /// one where its flag is set — `start` laid from the left, `end` ending at
 /// the right, a button that will not fit starting a row of its own — and
 /// with nothing at the start, `note` (a refusal) in gold at the first
-/// row's left, cut 16 points short of its first button. Button `k`,
-/// counting `start` first, is `id.with(k)`. The button clicked.
+/// row's left behind its mark ([`warned`]), cut 16 points short of its
+/// first button. Button `k`, counting `start` first, is `id.with(k)`. The
+/// button clicked.
 fn foot_at(ui: &Ui, id: Id, area: Rect, start: &[(&str, bool)], end: &[(&str, bool)], note: Option<&str>, pal: &Pal) -> Option<usize> {
     let (laid, _) = foot_rects(ui, start, end, area.width());
     let mut clicked = None;
@@ -1983,7 +2161,7 @@ fn foot_at(ui: &Ui, id: Id, area: Rect, start: &[(&str, bool)], end: &[(&str, bo
         let first = laid.iter().filter(|at| at.min.y <= 0.0).map(|at| at.min.x).fold(area.width() + FOOT_GAP, f32::min);
         let room = first - 16.0;
         if room > 16.0 {
-            text(ui, pos2(area.min.x, area.min.y + FORM_BUTTON_H / 2.0), note, body(13.0), pal.gold, room, Align2::LEFT_CENTER);
+            text(ui, pos2(area.min.x, area.min.y + FORM_BUTTON_H / 2.0), &warned(note), body(13.0), pal.gold, room, Align2::LEFT_CENTER);
         }
     }
     clicked
@@ -2064,6 +2242,11 @@ pub(crate) struct Input<'a> {
     pub caret: usize,
     /// The field has the page's keyboard: the accent's edge and the caret.
     pub focused: bool,
+    /// Open but away: the field that has the page's keyboard rests, for a
+    /// dialog over it has the keys. The resting edge, unlit by the pointer,
+    /// no caret and no composition; a long value stays scrolled as it was,
+    /// and all of it is back as the dialog goes.
+    pub away: bool,
     /// The input method's uncommitted text, drawn underlined before the
     /// caret while the field is focused.
     pub composition: &'a str,
@@ -2084,7 +2267,7 @@ pub(crate) struct Input<'a> {
 
 impl<'a> Input<'a> {
     pub(crate) fn new(value: &'a str, caret: usize) -> Self {
-        Input { value, caret, focused: false, composition: "", masked: false, mono: false, enabled: true, placeholder: "", search: false, lit: false }
+        Input { value, caret, focused: false, away: false, composition: "", masked: false, mono: false, enabled: true, placeholder: "", search: false, lit: false }
     }
 
     /// One of a page's own inputs: its value and its caret.
@@ -2129,8 +2312,8 @@ impl<'a> Input<'a> {
 pub(crate) struct Typed {
     /// The box's response: a click on it is the page's to focus the field.
     pub response: Response,
-    /// The foot of the caret, in egui's points, while the field is focused:
-    /// where the host floats the input method's candidates.
+    /// The foot of the caret, in egui's points, while the field is focused
+    /// and not away: where the host floats the input method's candidates.
     pub caret: Option<Pos2>,
 }
 
@@ -2191,7 +2374,10 @@ pub(crate) fn field_beside(ui: &mut Ui, id: Id, label: &str, input: &Input, box_
 /// window kept from pass to pass under `id` as a text field's is. Its look
 /// is [`field_look`] at [`FIELD_H`]: words of 14 points, 10 points in, and
 /// for a search box the admin rooms' 14-point magnifier, the words 30 in.
+/// Under a dialog of the host's ([`Above::dialog`]) it is away: two carets
+/// would stand on the screen, and only the dialog's is where letters go.
 pub(crate) fn field_box(ui: &Ui, id: Id, rect: Rect, input: &Input, pal: &Pal) -> Typed {
+    let input = &Input { away: input.away || above(ui.ctx()).dialog, ..*input };
     let sense = if input.enabled { Sense::click() } else { Sense::hover() };
     let mut response = ui.interact(rect, id, sense);
     if input.enabled {
@@ -2226,20 +2412,22 @@ pub(crate) struct FieldStyle {
 /// whether the pointer lights it (`hot`), the strong edge turning dim
 /// then. The magnifier, the placeholder dim while the line is empty, the
 /// value windowed to the caret and the steady caret stand as `style`
-/// puts them. The caret's foot while focused, where the host floats the
-/// input method's candidates.
+/// puts them; a field that is away ([`Input::away`]) rests. The caret's foot
+/// while focused and not away, where the host floats the input method's
+/// candidates.
 pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &FieldStyle, hot: bool, pal: &Pal) -> Option<Pos2> {
-    let hovered = input.enabled && hot;
+    let hovered = input.enabled && hot && !input.away;
     let focused = input.enabled && input.focused;
+    let typing = focused && !input.away;
     let (fill, edge, ink) = if input.enabled {
         let edge = if hovered {
             pal.dim
-        } else if focused {
+        } else if typing {
             pal.accent
         } else {
             pal.edge_strong
         };
-        (pal.ground, edge, if focused && input.lit { pal.accent } else { pal.text })
+        (pal.ground, edge, if typing && input.lit { pal.accent } else { pal.text })
     } else {
         (pal.panel, pal.edge, pal.dim)
     };
@@ -2278,9 +2466,13 @@ pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &Fie
     let memory = id.with("window");
     let offset = if focused {
         let last = ui.ctx().data(|d| d.get_temp::<f32>(memory)).unwrap_or(0.0);
-        let offset = scroll_to_caret(last, caret_x, galley.size().x, view.width());
-        ui.ctx().data_mut(|d| d.insert_temp(memory, offset));
-        offset
+        if typing {
+            let offset = scroll_to_caret(last, caret_x, galley.size().x, view.width());
+            ui.ctx().data_mut(|d| d.insert_temp(memory, offset));
+            offset
+        } else {
+            last
+        }
     } else {
         ui.ctx().data_mut(|d| d.remove::<f32>(memory));
         0.0
@@ -2295,7 +2487,7 @@ pub(crate) fn field_look(ui: &Ui, id: Id, rect: Rect, input: &Input, style: &Fie
         reach.galley(origin, galley, ink);
     }
 
-    focused.then(|| {
+    typing.then(|| {
         let x = (origin.x + caret_x).round();
         let h = font.size + 5.0;
         let bar = Rect::from_min_size(pos2(x, rect.center().y - h / 2.0), vec2(1.0, h));
@@ -2314,7 +2506,7 @@ fn magnifier(ui: &Ui, o: Pos2, side: f32, color: Color32) {
         return;
     }
     let stroke = Stroke::new(1.4, color);
-    ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+    circle_ring(ui.painter(), o + vec2(6.0, 6.0), 4.2, stroke);
     ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
 }
 
@@ -2331,12 +2523,12 @@ fn whole_glyph(galley: &egui::Galley, offset: f32) -> f32 {
 /// The line a field lays out, the caret's index in it and where the
 /// composition runs in it, both in characters: the value (or its bullets)
 /// with the composition (or its bullets) spliced in at the caret while
-/// the field is focused.
+/// the field is focused and not away.
 fn field_line(input: &Input) -> (String, usize, Range<usize>) {
     let bullets = |s: &str| -> String { s.chars().map(|_| MASK).collect() };
     let shown = if input.masked { bullets(input.value) } else { input.value.to_string() };
     let caret = input.caret.min(shown.chars().count());
-    if !(input.focused && input.enabled) || input.composition.is_empty() {
+    if !(input.focused && input.enabled) || input.away || input.composition.is_empty() {
         return (shown, caret, caret..caret);
     }
     let composing = if input.masked { bullets(input.composition) } else { input.composition.to_string() };
@@ -2486,6 +2678,7 @@ pub(crate) struct Table<'a> {
     headless: bool,
     height: Option<f32>,
     content: Option<Id>,
+    narrowed: bool,
 }
 
 /// What a table's pass saw.
@@ -2517,6 +2710,7 @@ impl<'a> Table<'a> {
             headless: false,
             height: None,
             content: None,
+            narrowed: false,
         }
     }
 
@@ -2590,6 +2784,14 @@ impl<'a> Table<'a> {
         Table { content: Some(key), ..self }
     }
 
+    /// `by_field`: every letter of the field that has the keyboard narrows the
+    /// list. Its rows are noted for the host then, the thumb's column with them,
+    /// for a list that fits has none and its rows stand there, and as far round
+    /// them as egui has a press be a row's ([`take_narrowed`]).
+    pub(crate) fn narrowed(self, by_field: bool) -> Self {
+        Table { narrowed: by_field, ..self }
+    }
+
     /// Lay the table out in what is left of `ui`, `draw_row` painting each
     /// row on screen: its view as many whole rows tall as fit, so it never
     /// ends on a sliver of one, and while the rows overflow it, they and
@@ -2597,7 +2799,7 @@ impl<'a> Table<'a> {
     /// thumb stands clear of the cursor's ring. A wheel's notch moves the
     /// view a row.
     pub(crate) fn show(self, ui: &mut Ui, pal: &Pal, mut draw_row: impl FnMut(&Ui, usize, &RowCtx)) -> TableShown {
-        let Table { id, cols, len, cursor, unmarked, look, row_h, trail, clickable, reveal, empty, headless, height, content } = self;
+        let Table { id, cols, len, cursor, unmarked, look, row_h, trail, clickable, reveal, empty, headless, height, content, narrowed } = self;
         let w = ui.available_width();
         let head_h = match (headless, look) {
             (true, _) => 0.0,
@@ -2674,12 +2876,20 @@ impl<'a> Table<'a> {
         }
         let mut shown = TableShown::default();
         let sense = if clickable { Sense::click() } else { Sense::hover() };
+        // How far beside a row egui still has a press be the row's: in a
+        // [`Dialog`] nowhere, for its own ground under the rows takes that press.
+        let in_a_window = ui.ctx().data(|d| d.get_temp::<Laying>(laying_key())).is_some();
+        let reach = if in_a_window { 0.0 } else { ui.style().interaction.interact_radius };
         let output = scroll.show_rows(ui, row_h, len, |ui, range| {
             shown.last_on_screen = range.end.saturating_sub(1);
             for i in range {
                 let (full, _) = ui.allocate_exact_size(vec2(ui.available_width() - bar, row_h), Sense::hover());
                 let rect = Rect::from_min_max(full.min, pos2((full.max.x - trail).max(full.min.x), full.max.y));
                 let trail_rect = Rect::from_min_max(pos2(rect.max.x, full.min.y), full.max);
+                if narrowed {
+                    let on_view = full.with_max_x(full.max.x + bar).intersect(ui.clip_rect());
+                    note_narrowed(ui.ctx(), on_view.expand(reach));
+                }
                 let response = ui.interact(rect, id.with("row").with(i), sense);
                 // The Stats page's controls show no hand yet, its rows
                 // among them; the rooms' do.
@@ -3765,20 +3975,29 @@ pub(crate) fn select_chip_look(ui: &Ui, rect: Rect, words: &str, hot: bool, lit:
     }
 }
 
-/// The marks a sentence of a list is led by in the cells: an upside's "+"
-/// and a downside's "−".
-const LIST_MARKS: [&str; 2] = ["+", "−"];
+/// The mark a sentence of a list is led by in the languages' own words: an
+/// upside's. A downside is a warning, and its mark is put on as it is drawn
+/// ([`Para::warned_listed`]).
+const LIST_MARK: &str = "+";
 
 impl Para {
     /// A sentence of a gate's or a form's in `font` and `color`: one the
-    /// cells lead with a "+" or a "−" and a space hangs its lines beside
-    /// the mark, as a list item does ([`Para::lead`]), the mark in the
-    /// line's colour; any other is set as it is.
+    /// cells lead with a "+" and a space hangs its lines beside the mark,
+    /// as a list item does ([`Para::lead`]), the mark in the line's colour;
+    /// any other is set as it is.
     pub(crate) fn listed(s: &str, font: FontId, color: Color32) -> Para {
         match s.split_once(' ') {
-            Some((mark, rest)) if LIST_MARKS.contains(&mark) => Para::new(rest.trim_start(), font, color).lead(mark),
+            Some((LIST_MARK, rest)) => Para::new(rest.trim_start(), font, color).lead(LIST_MARK),
             _ => Para::new(s, font, color),
         }
+    }
+
+    /// A warning among such sentences: its "!", narrower than their "+",
+    /// stands in the middle of their marks' column, and its words start
+    /// where theirs do, so the list has one edge ([`Para::warned`] is a
+    /// warning's anywhere else).
+    pub(crate) fn warned_listed(s: &str, font: FontId, color: Color32) -> Para {
+        Para { lead: Some(Leading::Listed(font.clone())), ..Para::new(s, font, color) }
     }
 }
 
@@ -4139,11 +4358,23 @@ impl Title {
 /// one: the scrim across `over`, taking every press there outside the
 /// window (what is under it is inert), and the window on its ground
 /// ([`window_ground`]) in an `edge` hairline (the strong edge, a gate's
-/// gold). For a gate that lays its own body out in it.
+/// gold). For a gate that lays its own body out in it. Where a modal of the
+/// host's dims the whole window ([`Above::window_dims`]) its scrim is the one
+/// that is painted, over this window too: two would show the page darker
+/// than the window beside it. What takes the presses stays.
 pub(crate) fn modal_window(ui: &mut Ui, over: Rect, window: Rect, edge: Color32, pal: &Pal) {
     let _scrim = ui.allocate_rect(over, Sense::click_and_drag());
-    ui.painter().rect_filled(over, 0.0, SCRIM);
+    page_scrim(ui, over);
     window_ground(ui, window, edge, pal);
+}
+
+/// The paint alone of a page's own scrim across `over` ([`modal_window`]'s),
+/// for a modal that takes its presses itself: Stats' question over a play,
+/// which a press beside it answers.
+pub(crate) fn page_scrim(ui: &Ui, over: Rect) {
+    if !above(ui.ctx()).window_dims {
+        ui.painter().rect_filled(over, 0.0, SCRIM);
+    }
 }
 
 /// The ground of a modal's window at `frame`: the canvas's shadow under it
@@ -5197,7 +5428,7 @@ pub(crate) fn star_row_width() -> f32 {
 /// resolves): its ink `size` across, stroked 1.3, centred on `at`.
 pub(crate) fn busy_ring(ui: &Ui, at: Pos2, size: f32, color: Color32) {
     const WEIGHT: f32 = 1.3;
-    ui.painter().circle_stroke(at, ((size - WEIGHT) / 2.0).max(0.0), Stroke::new(WEIGHT, color));
+    circle_ring(ui.painter(), at, (size - WEIGHT) / 2.0, Stroke::new(WEIGHT, color));
 }
 
 /// A quiet − or + that steps a level, centred on `at` (the volume's ends,
@@ -5271,6 +5502,17 @@ impl<'a> Gate<'a> {
     /// A control in `rect` that senses the click, where some of it is live;
     /// nothing where none of it is, and its face draws it at rest.
     pub(crate) fn sense(&self, ui: &Ui, rect: Rect, id: Id) -> Option<Response> {
+        self.sensed(ui, rect, id, Sense::click())
+    }
+
+    /// [`Gate::sense`] for a part of a control that is none itself and only
+    /// has a tooltip of its own: it senses the hover alone, so what lies under
+    /// it is hovered with it and takes the press.
+    pub(crate) fn sense_hover(&self, ui: &Ui, rect: Rect, id: Id) -> Option<Response> {
+        self.sensed(ui, rect, id, Sense::hover())
+    }
+
+    fn sensed(&self, ui: &Ui, rect: Rect, id: Id, sense: Sense) -> Option<Response> {
         if !self.live.iter().any(|live| live.intersect(rect).is_positive()) {
             return None;
         }
@@ -5281,7 +5523,7 @@ impl<'a> Gate<'a> {
         if self.under.is_some_and(|at| within(rect, at) && !stood_there(at)) {
             self.fresh.set(true);
         }
-        Some(ui.interact(rect, id, Sense::click()))
+        Some(ui.interact(rect, id, sense))
     }
 
     /// Whether a control came up under the pointer in this pass, or moved
@@ -5569,6 +5811,11 @@ impl RowLook {
     pub(crate) fn verb_id(&self, j: usize) -> Id {
         verb_id(self.id, self.slot, j)
     }
+
+    /// The id of the mark in the row's lead, by its slot too.
+    pub(crate) fn mark_id(&self) -> Id {
+        self.id.with(("mark", self.slot))
+    }
 }
 
 /// The id of verb `j` of slot `k` of the rows `id` ([`RowLook::verb_id`]).
@@ -5836,6 +6083,146 @@ impl LowSwitch<'_> {
             }
         }
         ui.painter().rect_stroke(outer, square(), Stroke::new(1.0, pal.edge_strong), StrokeKind::Inside);
+        shown
+    }
+}
+
+// ── Toggle chips: some of a few, each on or off by itself ─────────────────
+//
+// What Search's classes need, where [`LowSwitch`] is a choice of one. It
+// answers the pointer through a [`Gate`]. Nothing here knows the Library.
+
+/// How tall a chip stands, and how wide its lamp, the kit's [`led`], is
+/// (Search.dc.html:69).
+const TOGGLE_H: f32 = 20.0;
+const TOGGLE_LAMP: f32 = 6.0;
+/// The size of the chips' words; where the row is short of room, the step
+/// they shrink by, and the least they shrink to before they are cut.
+const TOGGLE_SIZE: f32 = 12.5;
+const TOGGLE_STEP: f32 = 0.5;
+const TOGGLE_LEAST: f32 = 11.0;
+
+/// The air of a row of chips: inside each at either end, between its lamp and
+/// its words, and between two of them.
+#[derive(Clone, Copy)]
+struct ChipAir {
+    pad: f32,
+    gap: f32,
+    apart: f32,
+}
+
+/// The board's air, and the less the chips have where the row is short of
+/// room.
+const CHIPS_AIRY: ChipAir = ChipAir { pad: 7.0, gap: 6.0, apart: 6.0 };
+const CHIPS_CLOSE: ChipAir = ChipAir { pad: 4.0, gap: 4.0, apart: 4.0 };
+
+/// How a row of chips stands in its room ([`ToggleChips::laid`]).
+struct ChipsLaid {
+    air: ChipAir,
+    size: f32,
+    /// How wide each chip's words stand, and whether the row cuts them there.
+    words: Vec<f32>,
+    cut: bool,
+}
+
+impl ChipsLaid {
+    /// How wide a chip stands round words `words` wide.
+    fn chip(&self, words: f32) -> f32 {
+        self.air.pad + TOGGLE_LAMP + self.air.gap + words + self.air.pad
+    }
+
+    /// How wide the row stands.
+    fn width(&self) -> f32 {
+        let chips: f32 = self.words.iter().map(|words| self.chip(*words)).sum();
+        chips + self.air.apart * self.words.len().saturating_sub(1) as f32
+    }
+}
+
+/// A row of chips on one 20-point line, each a toggle of its own: a lamp and
+/// its words, as they are written, in the body face. On, the lamp and the
+/// words are in the ok green, under the pointer too, so that the press that
+/// puts it out shows; off, the lamp is unlit and the words dim, in the text
+/// colour under the pointer. No frame and no fill but the keyboard's look
+/// round the one its hand is on, which keeps its own state through it. The
+/// words keep one face and weight however a chip stands, so nothing in the
+/// row ever moves.
+pub(crate) struct ToggleChips<'a> {
+    pub labels: &'a [String],
+    /// Which of them are on, one for each label.
+    pub on: &'a [bool],
+    /// The one the keyboard's hand is on, only while it is up.
+    pub held: Option<usize>,
+    /// The room the row has, from its left.
+    pub room: f32,
+}
+
+impl ToggleChips<'_> {
+    /// The row in its room: with the board's air; in a room too narrow for
+    /// that closer together, then in smaller words too, half a point at a
+    /// time down to [`TOGGLE_LEAST`]. Where that is still too wide the lamps
+    /// and the air stay, and the words share what those leave in proportion
+    /// to their widths, each cut at whole points, where egui cuts.
+    fn laid(&self, ui: &Ui) -> ChipsLaid {
+        let laid = |air: ChipAir, size: f32| {
+            let words = self.labels.iter().map(|label| width_of(ui, label, body(size))).collect();
+            ChipsLaid { air, size, words, cut: false }
+        };
+        let fits = |laid: &ChipsLaid| laid.width() <= self.room;
+        let mut row = laid(CHIPS_AIRY, TOGGLE_SIZE);
+        if fits(&row) {
+            return row;
+        }
+        row = laid(CHIPS_CLOSE, TOGGLE_SIZE);
+        while !fits(&row) && row.size > TOGGLE_LEAST {
+            row = laid(CHIPS_CLOSE, row.size - TOGGLE_STEP);
+        }
+        if !fits(&row) {
+            let words: f32 = row.words.iter().sum();
+            let share = (self.room - (row.width() - words)).max(0.0) / words.max(1.0);
+            row.words.iter_mut().for_each(|words| *words = (*words * share).floor());
+            row.cut = true;
+        }
+        row
+    }
+
+    /// The row from `at`, the middle of its left end. Each chip senses
+    /// through `gate` over the whole of its box, with the hand; a press on one
+    /// is told, and the face flips it. No tooltips: the words say it.
+    pub(crate) fn show(&self, ui: &Ui, gate: &Gate, id: Id, at: Pos2, pal: &Pal) -> TargetsShown {
+        let laid = self.laid(ui);
+        let line = Rangef::new(at.y - TOGGLE_H / 2.0, at.y + TOGGLE_H / 2.0);
+        let font = body(laid.size);
+        let mid = caps_mid(ui, line, &font);
+        let lamp_mid = led_mid(ui, mid, &font, false);
+        let mut shown = TargetsShown::default();
+        let mut x = at.x;
+        for (place, (label, &words)) in self.labels.iter().zip(&laid.words).enumerate() {
+            let rect = Rect::from_x_y_ranges(x..=x + laid.chip(words), line);
+            x = rect.max.x + laid.air.apart;
+            let (on, held) = (self.on.get(place) == Some(&true), self.held == Some(place));
+            let response = gate.sense(ui, rect, id.with(place));
+            let hot = gate.hot(response.as_ref());
+            if held {
+                cursor_look(ui, rect, pal);
+            }
+            let (lamp, ink) = match (on, hot) {
+                (true, _) => (pal.ok, pal.ok),
+                // On the raised fill the unlit lamp would hardly show.
+                (false, _) if held => (pal.edge_strong, if hot { pal.text } else { pal.dim }),
+                (false, true) => (pal.unlit, pal.text),
+                (false, false) => (pal.unlit, pal.dim),
+            };
+            let from = rect.min.x + laid.air.pad;
+            led(ui, pos2(from + TOGGLE_LAMP / 2.0, lamp_mid), lamp);
+            // Whole, the words have a point to spare.
+            let room = if laid.cut { words } else { words + 1.0 };
+            text(ui, pos2(from + TOGGLE_LAMP + laid.air.gap, mid), label, font.clone(), ink, room, Align2::LEFT_CENTER);
+            let Some(response) = response else { continue };
+            shown.targets.push((rect, place));
+            if let Some(at) = gate.took(ui, Some(&response)) {
+                shown.pressed = Some((at, place));
+            }
+        }
         shown
     }
 }
@@ -7045,10 +7432,14 @@ mod tests {
         let story = [("music → /srv/backup".to_string(), body(13.0), pal.text)];
         let row = |y: f32| Rect::from_min_size(pos2(0.0, y), vec2(500.0, NOTE_H));
         let note = ("could not reach the server".to_string(), true);
-        let out = pass(&ctx, vec2(600.0, 200.0), Vec::new(), &mut |ui| {
+        let out = pass(&ctx, vec2(600.0, 240.0), Vec::new(), &mut |ui| {
             foot_line(ui, row(0.0), None, None, &story, &pal);
             foot_line(ui, row(40.0), Some("saving…"), Some(&note), &story, &pal);
             foot_line(ui, row(80.0), None, Some(&note), &story, &pal);
+            // A busy line with no words is none: the folder list asked for
+            // as one types blanked the note, and the story with it.
+            foot_line(ui, row(120.0), Some(""), Some(&note), &story, &pal);
+            foot_line(ui, row(160.0), Some(""), None, &story, &pal);
         });
         let drawn = texts(&out);
         // The rows each line stands on, told by its middle, which sits within
@@ -7064,9 +7455,29 @@ mod tests {
                 })
                 .collect::<Vec<f32>>()
         };
-        assert_eq!(rows(&story[0].0), [0.0], "the story on the first row alone: {drawn:?}");
+        assert_eq!(rows(&story[0].0), [0.0, 160.0], "the story with nothing else to say alone: {drawn:?}");
         assert_eq!(rows("saving…"), [40.0], "busy wins over the note");
-        assert_eq!(rows(&note.0), [80.0], "the note over the story");
+        assert_eq!(rows("! could not reach the server"), [80.0, 120.0], "the note, an error behind its mark, over the story");
+    }
+
+    /// A form's refusal, in the gold beside its button, leads with the mark
+    /// as the cells' does (Users' password said it with one in the terminal
+    /// and without in the window), and is cut to the same room.
+    #[test]
+    fn a_foots_refusal_leads_with_its_mark_and_is_cut_short_of_the_button() {
+        let ctx = context();
+        let pal = Pal::now();
+        let long = "the server refused it ".repeat(12);
+        let row = |y: f32| Rect::from_min_size(pos2(20.0, y), vec2(500.0, FORM_BUTTON_H));
+        let out = pass(&ctx, vec2(600.0, 240.0), Vec::new(), &mut |ui| {
+            let _ = foot_at(ui, Id::new("probe-refused"), row(20.0), &[], &[("Save", true)], Some("a password is needed"), &pal);
+            let _ = foot_at(ui, Id::new("probe-long"), row(100.0), &[], &[("Save", true)], Some(long.as_str()), &pal);
+        });
+        let drawn = texts(&out);
+        let at = |s: &str| drawn.iter().find(|(t, _)| t.starts_with(s)).unwrap_or_else(|| panic!("{s} drawn: {drawn:?}")).1;
+        assert!((at("! a password is needed").min.x - 20.0).abs() < 0.5, "from the row's left: {drawn:?}");
+        let button = ctx.read_response(Id::new("probe-long").with(0usize)).expect("the button").rect;
+        assert!(at("! the server refused it").max.x <= button.min.x - 16.0 + 0.5, "16 short of the button: {drawn:?}");
     }
 
     #[test]
@@ -7159,6 +7570,8 @@ mod tests {
             let _ = verdict(ui, pos2(10.0, 10.0), 300.0, "reachable — Transmission 4.0.6", &["4.0.6"], pal.ok, Some(true));
             let _ = verdict(ui, pos2(10.0, 100.0), 300.0, &long, &[], pal.gold, Some(false));
             let _ = verdict(ui, pos2(400.0, 10.0), 300.0, "checking the path…", &[], pal.dim, None);
+            // Nothing to say has no mark: a "!" alone would warn of nothing.
+            let _ = verdict(ui, pos2(400.0, 100.0), 300.0, "", &[], pal.gold, Some(false));
         });
         let drawn = texts(&out);
         let at = |s: &str| drawn.iter().find(|(t, _)| t.starts_with(s)).unwrap_or_else(|| panic!("{s} drawn: {drawn:?}")).1;
@@ -7174,8 +7587,76 @@ mod tests {
                 .filter(|r| r.is_positive() && r.min.x >= x0 && r.max.x <= x1)
                 .count()
         };
-        assert_eq!(marks_in(5.0, 25.0), 2, "a check and a dash, each before its words");
+        assert_eq!(marks_in(5.0, 25.0), 1, "the check before its words, and no dash before the others");
+        let bangs: Vec<Rect> = drawn.iter().filter(|(t, _)| t == "!").map(|(_, r)| *r).collect();
+        assert_eq!(bangs.len(), 1, "a warning's mark, typed, and none for no words: {drawn:?}");
+        assert!((bangs[0].center().x - 16.0).abs() < 0.5, "where the check stands: {:?}", bangs[0]);
+        let stands = |s: &str| baselines(&out).into_iter().find(|(t, _)| t.starts_with(s)).expect("drawn").1[0].1;
+        assert!((stands("!") - stands("connection failed")).abs() < 0.6, "on its words' baseline");
         assert_eq!(marks_in(395.0, 415.0), 0, "and none for the third");
+    }
+
+    /// A warning's paragraph starts its words where the text "! " puts
+    /// them, so one under a warning set in a single line stands on its edge
+    /// (the Libraries room's Name window has the two), and its wrapped lines
+    /// hang under them. Its mark is the words' face, on their baseline, where
+    /// a figure in the monospace comes first; and no words have no mark.
+    #[test]
+    fn a_warnings_paragraph_starts_its_words_where_its_marks_text_would() {
+        let ctx = context();
+        let ink = Color32::WHITE;
+        let long = "nobody signs in until a user is added ".repeat(4);
+        let out = pass(&ctx, vec2(800.0, 400.0), Vec::new(), &mut |ui| {
+            let _ = Para::new(&warned("one line"), body(13.0), ink).paint(ui, pos2(10.0, 10.0), 700.0);
+            let _ = Para::warned(&long, body(13.0), ink).paint(ui, pos2(10.0, 60.0), 300.0);
+            let parts = figured("3 of them failed", &[], body(13.0), mono(12.5), ink);
+            let _ = Para::runs(&parts).led_by_warning(body(13.0)).paint(ui, pos2(10.0, 200.0), 300.0);
+            let _ = Para::warned("", body(13.0), ink).paint(ui, pos2(10.0, 300.0), 300.0);
+        });
+        // Where each letter of each line of the text that starts with `s`
+        // stands across the screen.
+        let letters = |s: &str| -> Vec<Vec<f32>> {
+            let text = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if t.galley.text().starts_with(s) => Some(t),
+                _ => None,
+            });
+            let text = text.unwrap_or_else(|| panic!("{s:?} not drawn: {:?}", texts(&out)));
+            text.galley.rows.iter().map(|row| row.row.glyphs.iter().map(|g| text.pos.x + row.pos.x + g.pos.x).collect()).collect()
+        };
+        let edge = letters("! one line")[0][2];
+        let rows = letters("nobody signs in");
+        assert!(rows.len() > 1, "it wraps");
+        for row in &rows {
+            assert!((row[0] - edge).abs() < 1.0, "every line starts at {edge}: {}", row[0]);
+        }
+        assert!((letters("3 of them failed")[0][0] - edge).abs() < 1.0, "the figure's line too");
+        let bangs: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if t.galley.text() == "!" => Some(t.galley.job.sections[0].format.font_id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bangs, [body(13.0), body(13.0)], "one mark a warning, in the words' face, and none for no words");
+        let stands = |k: usize, s: &str| baselines(&out).into_iter().filter(|(t, _)| t.starts_with(s)).nth(k).expect("drawn").1[0].1;
+        // The first text that starts so is the single line, then the long one's.
+        assert!((stands(2, "!") - stands(0, "3 of them")).abs() < 0.6, "the mark on the figure's baseline");
+    }
+
+    /// Words set smaller than the mark that leads them (a sentence that is a
+    /// figure alone) stand on its baseline: its face counts in how deep
+    /// their first line stands. Were theirs alone counted, they would stand
+    /// higher, and the mark hang under them.
+    #[test]
+    fn words_smaller_than_their_mark_stand_on_its_baseline() {
+        let ctx = context();
+        let out = pass(&ctx, vec2(400.0, 100.0), Vec::new(), &mut |ui| {
+            let _ = Para::new("small", body(10.0), Color32::WHITE).led_by_warning(body(16.0)).paint(ui, pos2(10.0, 20.0), 300.0);
+        });
+        let lines = baselines(&out);
+        let on = |s: &str| lines.iter().find(|(t, _)| t == s).unwrap_or_else(|| panic!("{s:?} drawn: {lines:?}")).1[0].1;
+        assert!((on("!") - on("small")).abs() < 0.1, "one baseline: {} and {}", on("!"), on("small"));
     }
 
     #[test]
@@ -7397,6 +7878,71 @@ mod tests {
             assert_eq!(one_line(tag), line, "{tag:?}");
         }
         assert!(matches!(one_line("Intro"), Cow::Borrowed(_)), "copied only where something is dropped");
+    }
+
+    /// The rows of a list that a field narrows are told to the host, those on
+    /// view and the thumb's column with them, for once the list is narrowed and
+    /// the thumb gone, rows stand there; and the 5 points round them where egui has
+    /// a press be a row's, which in a window it is not: the window's own ground is
+    /// right under the pointer there. No other list tells any, and once taken they
+    /// are gone.
+    #[test]
+    fn a_narrowed_tables_rows_are_told_to_the_host_once() {
+        let ctx = context();
+        const TOP: f32 = 20.0;
+        let size = vec2(600.0, TOP + 250.0);
+        let told_in = |in_a_window: bool, len: usize, narrowed: bool, press: Option<Pos2>| {
+            let (mut told, mut opened) = (None, None);
+            // (egui brings a bar in over a few passes.)
+            for turn in 0..11 {
+                let button = |pos: Pos2, pressed: bool| {
+                    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() }
+                };
+                let events = match (turn, press) {
+                    (8, Some(at)) => vec![egui::Event::PointerMoved(at)],
+                    (9, Some(at)) => vec![button(at, true)],
+                    (10, Some(at)) => vec![button(at, false)],
+                    _ => Vec::new(),
+                };
+                let size = if in_a_window { vec2(600.0, 600.0) } else { size };
+                pass(&ctx, size, events, &mut |ui| {
+                    let mut list = |ui: &mut Ui| {
+                        ui.add_space(TOP);
+                        let table = Table::new(Id::new("probe-narrowed").with((len, narrowed)), &[], len).headless();
+                        let shown = table.narrowed(narrowed).show(ui, &Pal::now(), |_, _, _| {});
+                        opened = opened.or(shown.row);
+                    };
+                    if in_a_window {
+                        let over = Rect::from_min_size(Pos2::ZERO, size);
+                        let _ = Dialog::new(Id::new("probe-window"), over, 400.0, "Path").show(ui, &Pal::now(), &mut list);
+                    } else {
+                        list(ui);
+                    }
+                    told = take_narrowed(ui.ctx());
+                    assert_eq!(take_narrowed(ui.ctx()), None, "taken once");
+                });
+            }
+            (told, opened)
+        };
+        let told = |len: usize, narrowed: bool, press: Option<Pos2>| told_in(false, len, narrowed, press);
+        for (len, foot, what) in [(3, 120.0, "three rows of 40"), (20, 240.0, "six whole rows of twenty, and the thumb")] {
+            let rows = told(len, true, None).0.expect(what).shrink(5.0);
+            let (from, to) = (pos2(0.0, TOP), pos2(size.x, TOP + foot));
+            assert!(rows.min.distance(from) < 0.5 && rows.max.distance(to) < 0.5, "{what}: {rows:?}");
+        }
+        for (up, row) in [(4.0, Some(0)), (6.0, None)] {
+            let at = pos2(300.0, TOP - up);
+            let (rows, opened) = told(3, true, Some(at));
+            assert_eq!((opened, rows.is_some_and(|rows| rows.contains(at))), (row, row.is_some()), "a press {up} points over the first row");
+        }
+        let in_a_window = told_in(true, 3, true, None).0.expect("the window's rows");
+        for (up, row) in [(-1.0, Some(0)), (1.0, None), (4.0, None)] {
+            let at = pos2(in_a_window.center().x, in_a_window.min.y - up);
+            let (rows, opened) = told_in(true, 3, true, Some(at));
+            assert_eq!((opened, rows.is_some_and(|rows| rows.contains(at))), (row, row.is_some()), "in a window, a press {up} points over them");
+        }
+        assert_eq!(told(3, false, None), (None, None), "a list no field narrows");
+        assert_eq!(told(0, true, None), (None, None), "an empty one");
     }
 
     #[test]
@@ -8068,6 +8614,9 @@ mod tests {
         assert!(clicked.get());
     }
 
+    /// A list's sentences start on one edge whatever leads them: a warning
+    /// among the upsides has its "!" in the middle of their "+" column. A
+    /// dash is no mark any more: it is set as the words are.
     #[test]
     fn a_listed_sentence_hangs_beside_its_mark_and_any_other_is_set_as_it_is() {
         let ctx = context();
@@ -8076,11 +8625,23 @@ mod tests {
             let _ = Para::listed("+ Anyone can reach it", body(14.0), c).paint(ui, pos2(10.0, 10.0), 400.0);
             let _ = Para::listed("− Nobody signs in", body(14.0), c).paint(ui, pos2(10.0, 60.0), 400.0);
             let _ = Para::listed("+3 is no mark", body(14.0), c).paint(ui, pos2(10.0, 110.0), 400.0);
+            let _ = Para::warned_listed("Everyone has full control", body(14.0), c).paint(ui, pos2(10.0, 160.0), 400.0);
         });
         let drawn: Vec<String> = texts(&out).into_iter().map(|(t, _)| t).collect();
-        for w in ["+", "Anyone can reach it", "−", "Nobody signs in", "+3 is no mark"] {
+        for w in ["+", "Anyone can reach it", "− Nobody signs in", "+3 is no mark", "!", "Everyone has full control"] {
             assert!(drawn.iter().any(|t| t == w), "{w} drawn: {drawn:?}");
         }
+        let set = |w: &str| {
+            let text = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(t) if t.galley.text() == w => Some(Rect::from_min_size(t.pos, t.galley.size())),
+                _ => None,
+            });
+            text.unwrap_or_else(|| panic!("{w} not drawn: {drawn:?}"))
+        };
+        let (up, down) = (set("Anyone can reach it").min.x, set("Everyone has full control").min.x);
+        assert!((up - down).abs() < 0.6, "one edge: {up} and {down}");
+        let (plus, bang) = (set("+").center().x, set("!").center().x);
+        assert!((plus - bang).abs() < 0.6, "one column: {plus} and {bang}");
     }
 
     /// A picture is never sampled at under half its pixels (the window's
@@ -9156,14 +9717,15 @@ mod chrome_shared {
             let shapes = pass(&ctx, 0.0, Vec::new(), &mut |ui| busy_ring(ui, at, size, pal.gold));
             let ring = match shapes.as_slice() {
                 [c] => match &c.shape {
-                    Shape::Circle(ring) => (ring.center, ring.stroke, ring.fill),
+                    Shape::Circle(ring) => (ring.center, ring.stroke, ring.fill, ring.radius),
                     other => panic!("a ring: {other:?}"),
                 },
                 other => panic!("one ring: {other:?}"),
             };
-            assert_eq!(ring, (at, Stroke::new(1.3, pal.gold), Color32::TRANSPARENT), "{size}: stroked, unfilled, on its middle");
-            let ink = shapes[0].shape.visual_bounding_rect();
-            assert!((ink.width() - size).abs() < 0.01 && (ink.height() - size).abs() < 0.01, "{size} across: {ink:?}");
+            assert_eq!((ring.0, ring.1, ring.2), (at, Stroke::new(1.3, pal.gold), Color32::TRANSPARENT), "{size}: stroked, unfilled, on its middle");
+            // egui's stroke lies outside its radius, which the box egui gives
+            // for the shape does not say.
+            assert!((2.0 * (ring.3 + ring.1.width) - size).abs() < 0.01, "{size} across: {ring:?}");
         }
     }
 
@@ -9627,7 +10189,8 @@ mod frame_pieces {
     }
 
     /// What a pass inked, shape by shape: the box its points span (a ring's
-    /// whole circle), the width it is stroked in or none for a fill, and its
+    /// is the circle down the middle of its stroke, which egui draws outside
+    /// its radius), the width it is stroked in or none for a fill, and its
     /// ink.
     fn inked(out: &egui::FullOutput) -> Vec<(Rect, Option<f32>, Color32)> {
         let solid = |mode: &egui::epaint::ColorMode| match mode {
@@ -9640,7 +10203,7 @@ mod frame_pieces {
                 Shape::LineSegment { points, stroke } => (Rect::from_two_pos(points[0], points[1]), Some(stroke.width), stroke.color),
                 Shape::Path(path) if path.fill == Color32::TRANSPARENT => (Rect::from_points(&path.points), Some(path.stroke.width), solid(&path.stroke.color)),
                 Shape::Path(path) => (Rect::from_points(&path.points), None, path.fill),
-                Shape::Circle(ring) => (Rect::from_center_size(ring.center, Vec2::splat(2.0 * ring.radius)), Some(ring.stroke.width), ring.stroke.color),
+                Shape::Circle(ring) => (Rect::from_center_size(ring.center, Vec2::splat(2.0 * ring.radius + ring.stroke.width)), Some(ring.stroke.width), ring.stroke.color),
                 Shape::Rect(r) => (r.rect, None, r.fill),
                 other => panic!("no mark's shape: {other:?}"),
             })
@@ -9935,7 +10498,7 @@ mod frame_pieces {
         if input.search {
             let o = pos2(rect.min.x + 10.0, rect.center().y - 7.0);
             let stroke = Stroke::new(1.4, pal.dim);
-            ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2, stroke);
+            ui.painter().circle_stroke(o + vec2(6.0, 6.0), 4.2 - stroke.width / 2.0, stroke);
             ui.painter().line_segment([o + vec2(9.2, 9.2), o + vec2(12.5, 12.5)], stroke);
             view.min.x = rect.min.x + 30.0;
         }
@@ -10118,7 +10681,7 @@ mod frame_pieces {
         assert_eq!(edge(&out), Some(pal.accent), "the accent's edge while focused");
         let o = pos2(left + 9.0, mid - 6.0);
         let ring = out.shapes.iter().any(|c| match &c.shape {
-            Shape::Circle(ring) => (ring.center - (o + vec2(5.0, 5.0))).length() < 1e-3 && ring.radius == 3.5 && ring.stroke == Stroke::new(1.4, pal.dim),
+            Shape::Circle(ring) => (ring.center - (o + vec2(5.0, 5.0))).length() < 1e-3 && (ring.radius - 2.8).abs() < 1e-3 && ring.stroke == Stroke::new(1.4, pal.dim),
             _ => false,
         });
         assert!(ring, "the 12-point magnifier 9 in, dim");
@@ -10735,6 +11298,98 @@ mod frame_pieces {
         }
     }
 
+    /// Under a modal of the host's that dims the whole window a page's modal
+    /// paints its window and no scrim: the host's lies over the page and its
+    /// modal alike. What takes the presses beside the window stays, so the
+    /// page under it wakes for none. The host's modal gone, or up and dimming
+    /// nothing, the scrim is painted as ever. Two scrims would show a room
+    /// under the servers' form darker than the window round it.
+    #[test]
+    fn a_pages_modal_lays_no_scrim_under_one_that_dims_the_window() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let over = Rect::from_min_size(pos2(20.0, 10.0), vec2(360.0, 180.0));
+        let window = Rect::from_min_size(pos2(100.0, 50.0), vec2(200.0, 100.0));
+        let beneath = Rect::from_min_size(pos2(30.0, 20.0), vec2(40.0, 20.0));
+        let at = beneath.center();
+        let woke = Cell::new(false);
+        let mut drawn = Vec::new();
+        for above in [Above::default(), Above { window_dims: false, dialog: true }, Above { window_dims: true, dialog: true }] {
+            let mut run = |ui: &mut Ui| {
+                note_above(ui.ctx(), above);
+                let response = ui.interact(beneath, Id::new("probe-beneath"), Sense::click());
+                woke.set(woke.get() || response.hovered() || pressed(&response));
+                modal_window(ui, over, window, pal.edge_strong, &pal);
+            };
+            let _ = rig.pass(vec![moved(pos2(390.0, 195.0))], &mut run);
+            drawn.push(rig.pass(Vec::new(), &mut run).shapes);
+            for events in [vec![moved(at)], vec![button(at, Primary, true)], vec![button(at, Primary, false)]] {
+                let _ = rig.pass(events, &mut run);
+            }
+            assert!(!woke.get(), "{above:?}: the page's control beside the window hovered or pressed");
+        }
+        let scrim = |shape: &Shape| matches!(shape, Shape::Rect(r) if r.fill == SCRIM);
+        assert!(drawn[0] == drawn[1] && drawn[0].iter().any(|c| scrim(&c.shape)), "its own scrim where nothing dims the window: {:?}", drawn[1]);
+        let ground: Vec<_> = drawn[0].iter().filter(|c| !scrim(&c.shape)).cloned().collect();
+        assert!(!ground.is_empty() && drawn[2] == ground, "the window alone, as it was: {:?} for {ground:?}", drawn[2]);
+    }
+
+    /// A page's open field under a dialog of the host's rests: the strong
+    /// edge, under the pointer too, no caret drawn or given, none of the
+    /// input method's letters and a lit field's ink the text's. Its long
+    /// value stays where it was scrolled to, and as the dialog goes it is
+    /// drawn as it was before, caret and all, though the caret would not
+    /// have brought it there again. Without it an Admin form's field and the
+    /// servers' form over it showed a caret each.
+    #[test]
+    fn a_pages_open_field_rests_under_a_dialog_and_is_as_it_was_after() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let id = Id::new("probe-away");
+        let rect = Rect::from_min_size(pos2(20.0, 40.0), vec2(200.0, FIELD_H));
+        let long = "/Volumes/NAS/Field Recordings 2024/a very long folder name/track.flac";
+        let end = long.chars().count();
+        let look = |rig: &mut Rig, above: Above, caret: usize, composition: &str| {
+            let foot = Cell::new(None);
+            let mut run = |ui: &mut Ui| {
+                note_above(ui.ctx(), above);
+                foot.set(field_box(ui, id, rect, &Input::new(long, caret).lit().focused(true, composition), &pal).caret);
+            };
+            // The pointer on it, known from the pass before.
+            let _ = rig.pass(vec![moved(rect.center())], &mut run);
+            (rig.pass(Vec::new(), &mut run).shapes, foot.get())
+        };
+        let edge = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().find_map(|c| match &c.shape {
+                Shape::Rect(r) if r.rect == rect && r.stroke.width == 1.0 => Some(r.stroke.color),
+                _ => None,
+            })
+        };
+        let words = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().find_map(|c| match &c.shape {
+                Shape::Text(t) => Some((t.pos, c.clip_rect, t.galley.text().to_string(), t.galley.job.sections[0].format.color)),
+                _ => None,
+            })
+        };
+        let inked = |shapes: &[egui::epaint::ClippedShape]| shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == pal.accent));
+
+        // Scrolled to its end, then the caret back into it, still in view.
+        let _ = look(&mut rig, Above::default(), end, "");
+        let (before, foot) = look(&mut rig, Above::default(), end - 6, "");
+        assert!(foot.is_some() && inked(&before), "with the keys: its caret");
+        assert_eq!(edge(&before), Some(pal.dim), "lit by the pointer on it");
+        let (at, clip, text, ink) = words(&before).expect("its words");
+        assert!(at.x < rect.min.x && ink == pal.accent, "scrolled, in the accent: {at:?}");
+
+        let away = Above { window_dims: true, dialog: true };
+        let (rests, caret) = look(&mut rig, away, end - 6, "\u{304b}\u{306a}");
+        assert!(caret.is_none() && !inked(&rests), "under a dialog: no caret");
+        assert_eq!(edge(&rests), Some(pal.edge_strong), "at rest, the pointer on it or not");
+        assert_eq!(words(&rests), Some((at, clip, text, pal.text)), "its words where they stood, no composition among them");
+
+        assert_eq!(look(&mut rig, Above::default(), end - 6, ""), (before, foot), "the dialog gone: as it was");
+    }
+
     /// A window laid on the chrome reports a press off it as its catcher's
     /// and one on its frame as its frame's, each once, on the press; a press
     /// on a control laid after it over the frame is the control's alone, and
@@ -11289,5 +11944,517 @@ mod frame_pieces {
             assert_eq!(*got.borrow(), TargetsShown::default(), "{room}: and it takes nothing");
             dead.set(false);
         }
+    }
+
+    /// Every text a pass drew: its words, its box, its face, its ink, and the
+    /// width it was cut at where it was cut.
+    fn lines(out: &egui::FullOutput) -> Vec<(String, Rect, FontId, Color32, Option<f32>)> {
+        let line = |c: &egui::epaint::ClippedShape| match &c.shape {
+            Shape::Text(t) => {
+                let (job, rect) = (&t.galley.job, Rect::from_min_size(t.pos, t.galley.size()));
+                let format = &job.sections[0].format;
+                Some((t.galley.text().to_string(), rect, format.font_id.clone(), format.color, t.galley.elided.then_some(job.wrap.max_width)))
+            }
+            _ => None,
+        };
+        out.shapes.iter().filter_map(line).collect()
+    }
+
+    /// A row of chips stands 20 points tall from where it is asked to, 6 apart,
+    /// each a lamp 7 in on the middle of the words' small letters, its words 6
+    /// after that in the body face, and 7 after them. On, the two are in the
+    /// ok green; off, unlit and dim. The keyboard's hand puts its raised fill
+    /// and its ring round a chip and changes nothing else of it but the unlit
+    /// lamp, which is a shade that shows on that fill. Under the pointer, with
+    /// the hand, an off chip's words are in the text colour and an on one's
+    /// stay green, the ring stays, no other fill comes and nothing moves; and
+    /// there is no tooltip. A press on a chip is told once, whatever its
+    /// state, and none off the live cells. Guards a hand that hides whether
+    /// its class is on, and a press on a lit chip that shows nothing.
+    #[test]
+    fn a_row_of_toggle_chips_shows_each_ones_state_under_the_hand_and_the_pointer_too() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let labels = ["Artists", "Albums", "Files", "Lyrics"].map(String::from);
+        let on = [true, true, false, false];
+        let all = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        let (held, dead) = (Cell::new(None), Cell::new(false));
+        let got = RefCell::new(TargetsShown::default());
+        let measured = RefCell::new((Vec::new(), 0.0, 0.0));
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, if dead.get() { &[] } else { &all }, true);
+            let font = body(12.5);
+            let mid = caps_mid(ui, Rangef::new(50.0, 70.0), &font);
+            measured.replace((labels.iter().map(|label| width_of(ui, label, font.clone())).collect(), led_mid(ui, mid, &font, false), mid));
+            let chips = ToggleChips { labels: &labels, on: &on, held: held.get(), room: 2000.0 };
+            got.replace(chips.show(ui, &gate, Id::new("probe-chips"), pos2(8.0, 60.0), &pal));
+        };
+        let away = pos2(390.0, 190.0);
+        let ring = |out: &egui::FullOutput| {
+            let edge = |c: &egui::epaint::ClippedShape| match &c.shape {
+                Shape::Rect(r) if !r.stroke.is_empty() => Some((r.rect, r.stroke)),
+                _ => None,
+            };
+            out.shapes.iter().filter_map(edge).collect::<Vec<_>>()
+        };
+        for hand in [None, Some(0), Some(3)] {
+            held.set(hand);
+            let rest = rig.pass(vec![moved(away)], &mut run);
+            let (words, lamp_mid, mid) = measured.borrow().clone();
+            let shown = got.borrow().clone();
+            assert_eq!(shown.targets.iter().map(|(_, place)| *place).collect::<Vec<_>>(), [0, 1, 2, 3], "a press on each is its own");
+            let boxes: Vec<Rect> = shown.targets.iter().map(|(rect, _)| *rect).collect();
+            let lamps: Vec<(Rect, Color32)> = [pal.ok, pal.unlit, pal.edge_strong]
+                .into_iter()
+                .flat_map(|ink| filled(&rest, ink).into_iter().map(move |(rect, corners)| (rect, corners, ink)))
+                .map(|(rect, corners, ink)| {
+                    assert_eq!((rect.size(), corners), (vec2(6.0, 6.0), CornerRadius::same(1)), "the desk's lamp");
+                    (rect, ink)
+                })
+                .collect();
+            let at_rest = lines(&rest);
+            let mut x = 8.0;
+            for place in 0..4 {
+                let what = format!("the hand on {hand:?}, chip {place}");
+                let want = Rect::from_min_size(pos2(x, 50.0), vec2(7.0 + 6.0 + 6.0 + words[place] + 7.0, 20.0));
+                assert!(same_box(boxes[place], want), "{what}: {:?} for {want:?}", boxes[place]);
+                let lamp = Rect::from_center_size(pos2(x + 10.0, lamp_mid), vec2(6.0, 6.0));
+                let lit = if on[place] {
+                    pal.ok
+                } else if hand == Some(place) {
+                    pal.edge_strong
+                } else {
+                    pal.unlit
+                };
+                assert!(lamps.iter().any(|(rect, ink)| same_box(*rect, lamp) && *ink == lit), "{what}: its lamp: {lamps:?}");
+                let (says, rect, font, ink, cut) = &at_rest[place];
+                assert_eq!((says, font, *ink, cut), (&labels[place], &body(12.5), if on[place] { pal.ok } else { pal.dim }, &None), "{what}");
+                assert!((rect.min.x - x - 19.0).abs() < 0.01 && (rect.center().y - mid).abs() < 0.6, "{what}: its words 6 after the lamp: {rect:?}");
+                x = want.max.x + 6.0;
+            }
+            let hands: Vec<Rect> = hand.map(|place| boxes[place]).into_iter().collect();
+            assert_eq!((lamps.len(), hand_in(&rest)), (4, false), "a lamp each, and no hand");
+            assert_eq!(filled(&rest, pal.raised), hands.iter().map(|rect| (*rect, CornerRadius::same(3))).collect::<Vec<_>>(), "the hand's fill alone");
+            let rings: Vec<(Rect, Stroke)> = hands.iter().map(|rect| (*rect, Stroke::new(1.0, pal.accent))).collect();
+            assert_eq!(ring(&rest), rings, "and its ring");
+
+            for place in 0..4 {
+                let what = format!("the hand on {hand:?}, the pointer on chip {place}");
+                let at = boxes[place].center();
+                let out = rig.pass(vec![moved(at)], &mut run);
+                let mut want = at_rest.clone();
+                want[place].3 = if on[place] { pal.ok } else { pal.text };
+                assert_eq!(lines(&out), want, "{what}: its words' ink, and nothing moved");
+                let fills = |out: &egui::FullOutput| [pal.ok, pal.unlit, pal.edge_strong, pal.raised].map(|ink| filled(out, ink));
+                assert_eq!((fills(&out), ring(&out), hand_in(&out)), (fills(&rest), ring(&rest), true), "{what}: the lamps, the fill and the ring as they were");
+                rig.time += crate::kit::TIP_DELAY.as_secs_f64();
+                let out = rig.pass(Vec::new(), &mut run);
+                assert_eq!((got.borrow().tip, lines(&out).len()), (Tip::default(), 4), "{what}: no tooltip");
+                let _ = rig.pass(vec![button(at, Primary, true)], &mut run);
+                assert_eq!(got.borrow().pressed, Some((at, place)), "{what}: its press");
+                let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+                assert_eq!(got.borrow().pressed, None, "{what}: once");
+            }
+            // The gap between two chips is neither's.
+            let gap = pos2(boxes[0].max.x + 3.0, 60.0);
+            let _ = rig.pass(vec![moved(gap)], &mut run);
+            let out = rig.pass(vec![button(gap, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(gap, Primary, false)], &mut run);
+            assert!(got.borrow().pressed.is_none() && out.shapes == rest.shapes, "a press between two chips");
+
+            let _ = rig.pass(vec![moved(away)], &mut run);
+            dead.set(true);
+            let at = boxes[2].center();
+            let _ = rig.pass(vec![moved(at)], &mut run);
+            let out = rig.pass(vec![button(at, Primary, true)], &mut run);
+            let _ = rig.pass(vec![button(at, Primary, false)], &mut run);
+            assert!(out.shapes == rest.shapes && !hand_in(&out), "off the live cells, at rest");
+            assert_eq!(*got.borrow(), TargetsShown::default(), "and it takes nothing");
+            dead.set(false);
+        }
+    }
+
+    /// As its room narrows a row of chips stands closer together first, 4
+    /// points where there were 7 and 6; then its words are smaller, half a
+    /// point at a time, down to 11; and only then are they cut, all of them,
+    /// sharing what the lamps and the air leave in proportion to their
+    /// widths. It is as roomy as it can be in every one of those rooms, ends
+    /// inside it, and is one line of as many lamps whatever it gives up.
+    /// Guards a row in Russian or Japanese that runs into the queue, and one
+    /// long word cut to nothing beside short ones left whole.
+    #[test]
+    fn a_row_of_toggle_chips_closes_up_then_shrinks_and_only_then_cuts_its_words() {
+        let mut rig = Rig::new();
+        let pal = Pal::now();
+        let labels = ["Artists", "Albums", "Filenames", "Songs"].map(String::from);
+        let all = [Rect::from_min_size(Pos2::ZERO, vec2(2000.0, 200.0))];
+        let room = Cell::new(2000.0);
+        let got = RefCell::new(TargetsShown::default());
+        let widths = RefCell::new(Vec::new());
+        // The sizes the words may have, and their widths in each.
+        let sizes = [12.5, 12.0, 11.5, 11.0];
+        let mut run = |ui: &mut Ui| {
+            let gate = Gate::of(ui, &all, true);
+            widths.replace(sizes.map(|size| labels.iter().map(|label| width_of(ui, label, body(size))).collect::<Vec<f32>>()).to_vec());
+            let chips = ToggleChips { labels: &labels, on: &[true, false, true, false], held: None, room: room.get() };
+            got.replace(chips.show(ui, &gate, Id::new("probe-chips"), pos2(8.0, 60.0), &pal));
+        };
+        let _ = rig.pass(Vec::new(), &mut run);
+        let at_size = widths.borrow().clone();
+        let words = |k: usize| at_size[k].iter().sum::<f32>();
+        // Each step: how wide the row stands in it, its size, its air.
+        let airy = words(0) + 4.0 * 26.0 + 3.0 * 6.0;
+        let close = |k: usize| words(k) + 4.0 * 18.0 + 3.0 * 4.0;
+        let steps = [(airy, 0, 7.0, 6.0), (close(0), 0, 4.0, 4.0), (close(1), 1, 4.0, 4.0), (close(2), 2, 4.0, 4.0), (close(3), 3, 4.0, 4.0)];
+        assert!(steps.windows(2).all(|pair| pair[0].0 > pair[1].0 + 1.0), "each step is the narrower: {steps:?}");
+        for (k, (wide, size, pad, gap)) in steps.into_iter().enumerate() {
+            // The most room and the least it stands in as it does here.
+            let most = if k == 0 { 2000.0 } else { steps[k - 1].0 - 0.1 };
+            for given in [most, wide + 0.01] {
+                room.set(given);
+                let out = rig.pass(Vec::new(), &mut run);
+                let (drawn, boxes) = (lines(&out), got.borrow().targets.clone());
+                let mut x = 8.0;
+                for (place, (says, rect, font, _, cut)) in drawn.iter().enumerate() {
+                    let what = format!("step {k} in {given}: {says}");
+                    assert_eq!((font, cut), (&body(sizes[size]), &None), "{what}: whole");
+                    let want = Rect::from_min_size(pos2(x, 50.0), vec2(pad + 6.0 + gap + at_size[size][place] + pad, 20.0));
+                    assert!(same_box(boxes[place].0, want) && (rect.min.x - x - pad - 6.0 - gap).abs() < 0.01, "{what}: {boxes:?}");
+                    x = want.max.x + gap;
+                }
+                assert!((x - gap - 8.0 - wide).abs() < 0.01 && wide <= given, "step {k} in {given}: {x}");
+            }
+        }
+
+        // Too narrow for any: cut, as far as a few letters each.
+        for given in [close(3) - 0.1, close(3) - 12.0, close(3) - 0.3 * words(3)] {
+            room.set(given);
+            let out = rig.pass(Vec::new(), &mut run);
+            let (drawn, boxes) = (lines(&out), got.borrow().targets.clone());
+            let left = given - 4.0 * 18.0 - 3.0 * 4.0;
+            for (place, (says, rect, font, _, cut)) in drawn.iter().enumerate() {
+                let what = format!("cut in {given}: {says}");
+                let share = (at_size[3][place] / words(3) * left).floor();
+                let chip = boxes[place].0;
+                assert_eq!((says, font), (&labels[place], &body(11.0)), "{what}");
+                // egui leaves a word whole that is under a point too wide.
+                assert!(cut.map_or(at_size[3][place] < share + 1.0, |at| at == share), "{what}: at its share, {share}: {cut:?}");
+                assert!((chip.width() - 18.0 - share).abs() < 0.01 && (rect.min.x - chip.min.x - 14.0).abs() < 0.01, "{what}: the lamp and the air as they were: {chip:?}");
+                assert!(rect.max.x < chip.max.x - 3.0, "{what}: inside its chip: {rect:?} {chip:?}");
+            }
+            let lamps = filled(&out, pal.ok).len() + filled(&out, pal.unlit).len();
+            assert_eq!((lamps, drawn.len()), (4, 4), "in {given}: every chip and its lamp");
+            assert!(boxes.windows(2).all(|pair| (pair[1].0.min.x - pair[0].0.max.x - 4.0).abs() < 0.01), "in {given}: 4 apart: {boxes:?}");
+            assert!(boxes[3].0.max.x - 8.0 <= given + 0.01, "in {given}: the row ends in it: {boxes:?}");
+        }
+    }
+
+    /// Search's five classes stand whole on one line in the 368 points the
+    /// open queue leaves the room at the opening size, in every language and
+    /// every scale, in this system's UI face and in Noto Sans, whatever size
+    /// that sets them at. Guards a class cut in the window most people open,
+    /// in a language whose words for the five are longer than English's.
+    #[test]
+    fn searchs_classes_stand_whole_on_one_line_in_every_language() {
+        let langs = ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"];
+        let Some(lang) = crate::setup::tests::in_own_process(&langs) else { return };
+        let pal = Pal::now();
+        use rust_i18n::t;
+        let labels = [t!("gui.class.artists"), t!("gui.class.albums"), t!("gui.class.titles"), t!("gui.class.files"), t!("gui.class.lyrics")].map(String::from);
+        let all = [Rect::from_min_size(Pos2::ZERO, SCREEN)];
+        for (face, fonts) in crate::gui::browse::egui_view::tests::faces() {
+            for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
+                let what = format!("{lang} in {face} at {scale}");
+                let mut rig = Rig::new();
+                if let Some(fonts) = &fonts {
+                    rig.ctx.set_fonts(fonts.clone());
+                }
+                rig.ctx.set_zoom_factor(scale);
+                let mut shown = TargetsShown::default();
+                let mut run = |ui: &mut Ui| {
+                    let gate = Gate::of(ui, &all, true);
+                    let chips = ToggleChips { labels: &labels, on: &[true; 5], held: None, room: 368.0 };
+                    shown = chips.show(ui, &gate, Id::new("probe-chips"), pos2(8.0, 60.0), &pal);
+                };
+                let _ = rig.pass(Vec::new(), &mut run);
+                let out = rig.pass(Vec::new(), &mut run);
+                assert_eq!(out.pixels_per_point, scale, "{what}");
+                let drawn = lines(&out);
+                assert_eq!(drawn.iter().map(|line| line.0.clone()).collect::<Vec<_>>(), labels, "{what}");
+                for ((says, rect, _, _, cut), (chip, _)) in drawn.iter().zip(&shown.targets) {
+                    assert!(cut.is_none() && chip.y_range() == Rangef::new(50.0, 70.0), "{what}: {says} whole, on the line");
+                    assert!(rect.max.x <= chip.max.x - 4.0 + 0.01, "{what}: {says} inside its chip: {rect:?} {chip:?}");
+                }
+                assert!(shown.targets.windows(2).all(|pair| pair[1].0.min.x - pair[0].0.max.x >= 4.0 - 0.01), "{what}: apart: {:?}", shown.targets);
+                assert!(shown.targets[4].0.max.x <= 376.0, "{what}: in its 368 points: {:?}", shown.targets);
+            }
+        }
+    }
+}
+
+/// What a pass says in the gold, for the tests of a page's warnings.
+#[cfg(test)]
+pub(crate) mod said {
+    use super::*;
+
+    /// Each text of `out` in the gold. A warning's mark set beside its words
+    /// ([`Para::warned`], [`verdict`]) is put back before them, so a warning
+    /// reads "! words" however it was drawn, as it does in the cells; a mark
+    /// with no words beside it is a fault.
+    pub(crate) fn gold(out: &egui::FullOutput) -> Vec<String> {
+        let gold = Pal::now().gold;
+        let (mut marks, mut words) = (Vec::new(), Vec::new());
+        for clipped in &out.shapes {
+            let Shape::Text(text) = &clipped.shape else { continue };
+            let ink = text.galley.job.sections.first().map_or(text.fallback_color, |s| s.format.color);
+            if ink != gold {
+                continue;
+            }
+            if text.galley.text() == WARN.trim_end() {
+                marks.push(text.pos);
+            } else {
+                words.push((text.pos, text.galley.text().to_string()));
+            }
+        }
+        for mark in marks {
+            let beside = words.iter_mut().find(|(at, _)| (at.y - mark.y).abs() < 6.0 && at.x > mark.x && at.x - mark.x < 24.0);
+            let (_, said) = beside.unwrap_or_else(|| panic!("a mark with no words at {mark:?}"));
+            said.insert_str(0, WARN);
+        }
+        words.into_iter().map(|(_, said)| said).collect()
+    }
+}
+
+/// What a pass paints, pixel by pixel, as the window's GPU fills it: for a
+/// test of what is seen, where the shapes alone do not tell. A stroke's soft
+/// edge and a small dot's come of egui's tessellator, past the box its points
+/// span.
+#[cfg(test)]
+pub(crate) mod raster {
+    use egui::epaint::{Mesh, Primitive, Vertex};
+
+    use super::*;
+
+    /// A window's pixels, from its top left, each its red, green and blue
+    /// from nothing to 1.
+    pub(crate) struct Picture {
+        pub(crate) wide: usize,
+        pub(crate) high: usize,
+        pub(crate) pixels: Vec<[f32; 3]>,
+    }
+
+    impl Picture {
+        pub(crate) fn at(&self, x: usize, y: usize) -> [f32; 3] {
+            self.pixels[y * self.wide + x]
+        }
+    }
+
+    /// The pass `out` of `ctx`, over a window `size` points large and filled
+    /// with `ground`. Every pixel is taken at its middle, a triangle's edge
+    /// is one triangle's alone, and what is painted goes over what is there
+    /// in egui's own colours, as its shader mixes them. A cover is left out:
+    /// only the fonts' texture is read.
+    pub(crate) fn picture(ctx: &egui::Context, out: egui::FullOutput, size: Vec2, ground: Color32) -> Picture {
+        let ppp = out.pixels_per_point;
+        let (wide, high) = ((size.x * ppp).round() as usize, (size.y * ppp).round() as usize);
+        let part = |c: u8| f32::from(c) / 255.0;
+        let mut picture = Picture { wide, high, pixels: vec![[part(ground.r()), part(ground.g()), part(ground.b())]; wide * high] };
+        let atlas = ctx.fonts(|fonts| fonts.image());
+        for job in ctx.tessellate(out.shapes, ppp) {
+            let Primitive::Mesh(mesh) = &job.primitive else { continue };
+            if mesh.texture_id == egui::TextureId::default() {
+                fill(&mut picture, mesh, job.clip_rect, ppp, &atlas);
+            }
+        }
+        picture
+    }
+
+    /// `mesh` over `picture`, inside `clip`.
+    fn fill(picture: &mut Picture, mesh: &Mesh, clip: Rect, ppp: f32, atlas: &egui::ColorImage) {
+        let side = |a: [f64; 2], b: [f64; 2], p: [f64; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        // On the edge from `a` to `b`: the triangle's own where the edge is
+        // its top or runs down its left.
+        let owns = |a: [f64; 2], b: [f64; 2]| (a[1] == b[1] && b[0] > a[0]) || b[1] < a[1];
+        for corners in mesh.indices.as_chunks::<3>().0 {
+            let mut v: [&Vertex; 3] = corners.map(|k| &mesh.vertices[k as usize]);
+            let at = |v: &Vertex| [f64::from(v.pos.x * ppp), f64::from(v.pos.y * ppp)];
+            let mut area = side(at(v[0]), at(v[1]), at(v[2]));
+            if area < 0.0 {
+                v.swap(1, 2);
+                area = -area;
+            }
+            if area <= 0.0 {
+                continue;
+            }
+            let [a, b, c] = v.map(at);
+            let span = |k: usize, low: f32, high: f32, most: usize| {
+                let least = a[k].min(b[k]).min(c[k]).max(f64::from(low * ppp).round());
+                let last = a[k].max(b[k]).max(c[k]).min(f64::from(high * ppp).round());
+                (least.floor().max(0.0) as usize)..(last.ceil().max(0.0) as usize).min(most)
+            };
+            let (left, right) = ((clip.min.x * ppp).round() as usize, (clip.max.x * ppp).round() as usize);
+            let (top, foot) = ((clip.min.y * ppp).round() as usize, (clip.max.y * ppp).round() as usize);
+            for y in span(1, clip.min.y, clip.max.y, picture.high).filter(|y| (top..foot).contains(y)) {
+                for x in span(0, clip.min.x, clip.max.x, picture.wide).filter(|x| (left..right).contains(x)) {
+                    let p = [x as f64 + 0.5, y as f64 + 0.5];
+                    let shares = [side(b, c, p), side(c, a, p), side(a, b, p)];
+                    let edges = [owns(b, c), owns(c, a), owns(a, b)];
+                    if shares.iter().zip(edges).any(|(share, own)| *share < 0.0 || (*share == 0.0 && !own)) {
+                        continue;
+                    }
+                    let share = shares.map(|share| (share / area) as f32);
+                    let mix = |of: &dyn Fn(&Vertex) -> f32| (0..3).map(|k| share[k] * of(v[k])).sum::<f32>();
+                    let texel = sample(atlas, mix(&|v| v.uv.x), mix(&|v| v.uv.y));
+                    let ink = [0, 1, 2, 3].map(|k| mix(&|v| f32::from(v.color.to_array()[k]) / 255.0) * texel[k]);
+                    let under = &mut picture.pixels[y * picture.wide + x];
+                    for k in 0..3 {
+                        under[k] = ink[k] + under[k] * (1.0 - ink[3]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The fonts' texture at `u`, `v`, between its four nearest texels.
+    fn sample(atlas: &egui::ColorImage, u: f32, v: f32) -> [f32; 4] {
+        let [wide, high] = atlas.size;
+        let (x, y) = (u * wide as f32 - 0.5, v * high as f32 - 0.5);
+        let texel = |dx: usize, dy: usize| {
+            let near = |at: f32, by: usize, most: usize| (at.floor().max(0.0) as usize + by).min(most - 1);
+            atlas.pixels[near(y, dy, high) * wide + near(x, dx, wide)].to_array().map(|c| f32::from(c) / 255.0)
+        };
+        let (fx, fy) = ((x - x.floor()) * f32::from(x >= 0.0), (y - y.floor()) * f32::from(y >= 0.0));
+        let texels = [(0, 0, (1.0 - fx) * (1.0 - fy)), (1, 0, fx * (1.0 - fy)), (0, 1, (1.0 - fx) * fy), (1, 1, fx * fy)];
+        [0, 1, 2, 3].map(|k| texels.iter().map(|(dx, dy, share)| texel(*dx, *dy)[k] * share).sum())
+    }
+}
+
+/// Keep a copy's marks, and the kit's rings, as they are seen.
+#[cfg(test)]
+mod copy_marks {
+    use super::raster::{Picture, picture};
+    use super::*;
+
+    const SHAPES: [CopyShape; 5] = [CopyShape::Check, CopyShape::Down, CopyShape::Clock, CopyShape::Bang, CopyShape::Cross];
+    const SCREEN: Vec2 = vec2(40.0, 40.0);
+
+    /// `draw`'s paint in white on black, in a window of [`SCREEN`] at `ppp`
+    /// pixels a point.
+    fn seen(ppp: f32, mut draw: impl FnMut(&Ui)) -> Picture {
+        let ctx = egui::Context::default();
+        super::super::panel::fonts(&ctx);
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+        let mut out = ctx.run_ui(input, |ui| draw(ui));
+        out.textures_delta.clear();
+        assert_eq!(out.pixels_per_point, ppp);
+        picture(&ctx, out, SCREEN, Color32::BLACK)
+    }
+
+    /// Each mark keeps its ink, soft edges and all, inside its box of 12
+    /// points at every scale, on the middle of whole points and beside it,
+    /// and with its middle halfway across a pixel both ways (at 125 % a row
+    /// 20.4 down puts it there), so a row's lead of 20 holds it and nothing
+    /// beside it is touched; and it is bold: some of it is lit whole. Guards a
+    /// ring stroked outside its radius, as egui strokes one, which ran over
+    /// the box's edge, and a mark that greys, or grows past its box, on half
+    /// a pixel.
+    #[test]
+    fn a_copys_mark_keeps_its_ink_inside_its_twelve_points() {
+        for ppp in [1.0_f32, 1.25, 1.5, 1.75, 2.0, 3.0] {
+            let half = ((20.0 * ppp).round() + 0.5) / ppp;
+            for at in [pos2(20.0, 20.0), pos2(20.3, 19.6), pos2(half, half), pos2(20.0, half)] {
+                let own = Rect::from_center_size(at, vec2(12.0, 12.0));
+                for shape in SHAPES {
+                    let shot = seen(ppp, |ui| copy_mark(ui, at, shape, Color32::WHITE));
+                    let mut most = 0.0_f32;
+                    for (x, y) in (0..shot.high).flat_map(|y| (0..shot.wide).map(move |x| (x, y))) {
+                        let [lit, ..] = shot.at(x, y);
+                        most = most.max(lit);
+                        let pixel = Rect::from_min_size(pos2(x as f32, y as f32) / ppp, Vec2::splat(1.0 / ppp));
+                        assert!(lit < 0.004 || pixel.intersect(own).is_positive(), "{shape:?} at {ppp}, {at:?}: {lit} at {pixel:?}, out of {own:?}");
+                    }
+                    assert!(most > 0.95, "{shape:?} at {ppp}, {at:?}: nowhere lit whole: {most}");
+                }
+            }
+        }
+    }
+
+    /// Every ring of the kit's ends where its board has it, measured by its
+    /// ink: the farthest pixel lit by half, up and to the left of its middle
+    /// where nothing else of the mark is, stands within a pixel inside the
+    /// board's edge and no more than a quarter of one past it, at 100, 125,
+    /// 150 and 200 %. Every one of them was half its stroke too wide, for
+    /// egui strokes a circle outside its radius; the box egui gives for the
+    /// shape counts half of the stroke, so a test of that box saw nothing.
+    #[test]
+    fn a_ring_ends_where_its_board_has_it() {
+        let (at, white, pal) = (pos2(20.0, 20.0), Color32::WHITE, Pal::now());
+        // Each ring's middle from its mark's, and how far from there it goes.
+        type Ring<'a> = (&'a str, Vec2, f32, &'a dyn Fn(&Ui));
+        let rings: [Ring; 7] = [
+            ("a busy ring of 10", Vec2::ZERO, 5.0, &|ui: &Ui| busy_ring(ui, at, 10.0, white)),
+            ("a busy ring of 12", Vec2::ZERO, 6.0, &|ui: &Ui| busy_ring(ui, at, 12.0, white)),
+            ("the magnifier in 12", vec2(-1.0, -1.0), 4.2, &|ui: &Ui| draw_icon(ui, at, Icon::Glass, white)),
+            ("the magnifier in 14", vec2(-1.0, -1.0), 4.9, &|ui: &Ui| magnifier(ui, at - Vec2::splat(7.0), 14.0, white)),
+            ("a user's head", vec2(-2.0, -3.0), 3.35, &|ui: &Ui| draw_glyph(ui, at, Glyph::User, white)),
+            ("a choice's mark", Vec2::ZERO, 7.0, &|ui: &Ui| radio_mark(ui, at, true, white, &pal)),
+            ("a ring of 5 stroked 1.4", Vec2::ZERO, 5.7, &|ui: &Ui| circle_ring(ui.painter(), at, 5.0, Stroke::new(1.4, white))),
+        ];
+        for ppp in [1.0_f32, 1.25, 1.5, 2.0] {
+            for (what, off, edge, draw) in rings {
+                let shot = seen(ppp, |ui| draw(ui));
+                let mut far = 0.0_f32;
+                for (x, y) in (0..shot.high).flat_map(|y| (0..shot.wide).map(move |x| (x, y))) {
+                    let from = pos2(x as f32 + 0.5, y as f32 + 0.5) / ppp - (at + off);
+                    if from.x <= 0.0 && from.y <= 0.0 && shot.at(x, y)[0] > 0.5 {
+                        far = far.max(from.length());
+                    }
+                }
+                let past = (far - edge) * ppp;
+                assert!(past > -1.0 && past < 0.25, "{what} at {ppp}: its ink ends {past} pixels past {edge}");
+            }
+        }
+    }
+
+    /// The exclamation mark reads as a bar and a dot at 100 %, where a pixel
+    /// is a point: between the two a whole row of pixels is all but dark, a
+    /// fifth lit at the most. Guards the dot where the board has it, whose
+    /// soft edge greyed that row and drew the mark into one stick.
+    #[test]
+    fn the_exclamation_mark_keeps_its_dot_apart() {
+        let shot = seen(1.0, |ui| copy_mark(ui, pos2(20.0, 20.0), CopyShape::Bang, Color32::WHITE));
+        let rows: Vec<f32> = (14..26).map(|y| (0..shot.wide).map(|x| shot.at(x, y)[0]).fold(0.0, f32::max)).collect();
+        let lit = |rows: &[f32]| rows.iter().any(|row| *row > 0.8);
+        let apart = (1..rows.len() - 1).any(|k| rows[k] < 0.2 && lit(&rows[..k]) && lit(&rows[k + 1..]));
+        assert!(apart, "the bar, a gap, the dot, from the box's top: {rows:?}");
+    }
+
+    /// The arrow, the exclamation mark and the cross are the same either side
+    /// of their middle at every scale. Guards the arrow's shaft drawn as a
+    /// line of its own, which egui moves onto whole pixels: at 150 % it stood
+    /// half a pixel to the right of its head.
+    #[test]
+    fn the_even_marks_are_even_at_every_scale() {
+        for ppp in [1.0, 1.25, 1.5, 2.0, 3.0] {
+            for shape in [CopyShape::Down, CopyShape::Bang, CopyShape::Cross] {
+                let shot = seen(ppp, |ui| copy_mark(ui, pos2(20.0, 20.0), shape, Color32::WHITE));
+                for (x, y) in (0..shot.high).flat_map(|y| (0..shot.wide / 2).map(move |x| (x, y))) {
+                    let (one, other) = (shot.at(x, y)[0], shot.at(shot.wide - 1 - x, y)[0]);
+                    assert!((one - other).abs() < 0.02, "{shape:?} at {ppp}: {one} and {other} at {x}, {y} and across");
+                }
+            }
+        }
+    }
+
+    /// The clock's ring stands on the board's circle, half its stroke either
+    /// side of 4.6 points, and its hands meet at its middle.
+    #[test]
+    fn the_clocks_ring_stands_on_its_circle() {
+        let shot = seen(3.0, |ui| copy_mark(ui, pos2(20.0, 20.0), CopyShape::Clock, Color32::WHITE));
+        // Along the row left of its middle, which no hand is on.
+        let lit = |r: f32| shot.at(((20.0 - r) * 3.0).floor() as usize, 60)[0];
+        assert!(lit(4.6) > 0.95 && lit(3.2) < 0.05 && lit(5.8) < 0.05, "{:?}", [3.2, 4.6, 5.8].map(lit));
+        assert!(shot.at(60, 60)[0] > 0.95, "its hands at its middle");
     }
 }

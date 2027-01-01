@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Design of record** | The GUI's own: the columns, the banner's row and the looks have no record elsewhere in the family. `src/gui/mod.rs` (`draw_frame`'s Library arm, `draw_nav`, `draw_capture_banner`) and `src/gui/queue.rs` at `1746568d` (2026-11-28); the nav has since moved whole to `src/gui/nav.rs`. Its egui face (clauses 6–11) is the "Library Screen in egui" canvas (2026-11-30): Main.dc.html's AIR ROW, NAV, QUEUE PANEL and TOOLTIP patterns, the Nav, Queue, Floor and Wide boards, and the owner's rulings of 2026-12-01 and 2026-12-03; `src/gui/middle.rs` and the faces it hosts, hung on the chrome's pass by `src/gui/chrome.rs`. Files' egui face (clauses 12–17) is the same canvas's Main.dc.html ROOM HEAD, CONTROLS and ROWS patterns and its RoomHead, Rows, Density, Floor and Wide boards, with the owner's answers of 2026-12-08: `src/gui/files.rs` and `src/gui/files/egui_view.rs`, the room's slot in `src/gui/middle.rs`. The list rooms' egui face (clauses 29–35) is the same canvas's Lists and Artists boards and its RoomHead board's line one, the Albums and Moods boards for the strips' lines, and Main.dc.html's CONTROLS and ROWS patterns, with the owner's answers of 2026-12-15: `src/gui/library.rs` and `src/gui/library/egui_view.rs`, which draw what Files' face draws too with `src/gui/browse/egui_view.rs`. The walls' and the album's page's egui face (clauses 36–43) is the same canvas's Albums, Artists and AlbumTracks boards, its Moods, Wide and Floor boards for the grid, and Main.dc.html's CONTROLS and ROWS patterns, with the owner's answers of 2026-12-15: `src/gui/albums.rs` and `src/gui/albums/egui_view.rs`, on the same shared face, and `src/gui/window/covers.rs` for the covers' sharper copies. The scrim under a modal (clauses 18–19) is the owner's rulings 2, 3, 4 and 9 of 2026-12-01 and his answers of 2026-12-09, as the canvas's Moods, Playlists, AutoDJ, Discover and PeerRecs boards draw it under the cells' modals: `Gui::dims_the_window` in `src/gui/mod.rs`, the scrim in `src/gui/chrome.rs`. The modal layer's egui face (clauses 20–28) is the same canvas's TrackSheet, SheetLayers and PeerRecs boards and its Queue board's Recently played list, with the owner's rulings 2, 3, 4, 5 and 9 of 2026-12-01 and his answers of 2026-12-09: `src/gui/actions/egui_view.rs` (Open elsewhere's list in `links.rs` beside it) and `src/gui/dj/egui_view.rs`, their slots `actions::sheet_slot` and `dj::recent_slot`, hung on the chrome's pass with the frame. |
+| **Design of record** | The GUI's own: the columns, the banner's row and the looks have no record elsewhere in the family. `src/gui/mod.rs` (`draw_frame`'s Library arm, `draw_nav`, `draw_capture_banner`) and `src/gui/queue.rs` at `1746568d` (2026-11-28); the nav has since moved whole to `src/gui/nav.rs`. Its egui face (clauses 6–11) is the "Library Screen in egui" canvas (2026-11-30): Main.dc.html's AIR ROW, NAV, QUEUE PANEL and TOOLTIP patterns, the Nav, Queue, Floor and Wide boards, and the owner's rulings of 2026-12-01 and 2026-12-03; `src/gui/middle.rs` and the faces it hosts, hung on the chrome's pass by `src/gui/chrome.rs`. Files' egui face (clauses 12–17) is the same canvas's Main.dc.html ROOM HEAD, CONTROLS and ROWS patterns and its RoomHead, Rows, Density, Floor and Wide boards, with the owner's answers of 2026-12-08: `src/gui/files.rs` and `src/gui/files/egui_view.rs`, the room's slot in `src/gui/middle.rs`. On a connected server it adds the RoomHead board's read-only crumb and the Rows board's marks of copies, with the owner's answers of 2026-12-21: `src/gui/keep_doors.rs` says what the spot and the marks show. Its other rooms add the same there, and a card of theirs its copy's state, by the note on the Albums board. The list rooms' egui face (clauses 29–35) is the same canvas's Lists and Artists boards and its RoomHead board's line one, the Albums and Moods boards for the strips' lines, and Main.dc.html's CONTROLS and ROWS patterns, with the owner's answers of 2026-12-15: `src/gui/library.rs` and `src/gui/library/egui_view.rs`, which draw what Files' face draws too with `src/gui/browse/egui_view.rs`. The walls' and the album's page's egui face (clauses 36–43) is the same canvas's Albums, Artists and AlbumTracks boards, its Moods, Wide and Floor boards for the grid, and Main.dc.html's CONTROLS and ROWS patterns, with the owner's answers of 2026-12-15: `src/gui/albums.rs` and `src/gui/albums/egui_view.rs`, on the same shared face, and `src/gui/window/covers.rs` for the covers' sharper copies. Search's egui face, the same canvas's Search board on the same shared face, is search-room.md's to tell (its clauses 31–37). The scrim under a modal (clauses 18–19) is the owner's rulings 2, 3, 4 and 9 of 2026-12-01 and his answers of 2026-12-09, as the canvas's Moods, Playlists, AutoDJ, Discover and PeerRecs boards draw it under the cells' modals: `Gui::dims_the_window` in `src/gui/mod.rs`, the scrim in `src/gui/chrome.rs`. The modal layer's egui face (clauses 20–28) is the same canvas's TrackSheet, SheetLayers and PeerRecs boards and its Queue board's Recently played list, with the owner's rulings 2, 3, 4, 5 and 9 of 2026-12-01 and his answers of 2026-12-09: `src/gui/actions/egui_view.rs` (Open elsewhere's list in `links.rs` beside it) and `src/gui/dj/egui_view.rs`, their slots `actions::sheet_slot` and `dj::recent_slot`, hung on the chrome's pass with the frame. |
 | **Server API** | None of its own. The rooms, the queue and the picks ask what their own contracts say. |
-| **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. It owns where the frame stands and how it looks. What stands in it has its own contracts. The nav's rooms, rows and rise: library-rooms.md clause 37, discovery-page.md clause 2, peer-recommendations.md §1.1. The queue: track-actions.md clauses 17–22, multi-server.md clauses 32–34. The DJ's badges and the armed empty queue: auto-dj.md clauses 16, 60 and 62. An armed pick: sonic-path.md clauses 4 and 10–13, auto-dj.md clauses 4 and 65, discovery-page.md clause 14, peer-recommendations.md §1.1.9. Files' bar: browser-top-bar.md. Its rows' verbs: track-actions.md entry point 1 and clauses 5–6. Its door: add-from-youtube.md clause 30. Its offline words: multi-server.md clause 13 and its log of 2026-09-20. The list rooms' lists, strips, genre source and mood filters: library-rooms.md clauses 1–6, 10–15 and 21–38; their bar, their rows' verbs and their offline words: Files' contracts. The walls, their cards, their keys and the album's page: library-rooms.md clauses 2, 3, 6–12, 30, 31, 35 and 38, their bar browser-top-bar.md, the album's head and the order it gives way in discovery-page.md clauses 155 and 156. The modals the window dims under (clause 19) do what their own contracts say: the track sheet track-actions.md's, the mood filters library-rooms.md clause 32's, the others their rooms' (playlists.md, sonic-path.md, auto-dj.md, discovery-page.md, peer-recommendations.md, add-from-youtube.md, add-torrent.md, multi-server.md). What the modal layer draws does what its own contracts say too: the sheet and its layers track-actions.md clauses 1–16 and 23–31, peer-recommendations.md §1.9 and discovery-page.md clauses 102 and 140; the Recently played list auto-dj.md clauses 8, 16 and 68. |
-| **Status** | Extracted and its egui face built 2026-12-03. In the window egui draws the frame round every room, and on the session's own server Files inside it (2026-12-08) and the six list rooms, Artists, Genres, Recent, Rated, Last played and Most played, at their lists and inside a genre (2026-12-15), and the Albums room's wall, an artist's wall and an album's page opened from either (the same day). The other rooms and a peer's every room are still cells: each gets its egui face in a change of its own. In the window the whole window dims under a modal, on every screen (2026-12-09), and the track sheet, its layers and the empty queue's Recently played list are egui's (the same day); the other modals are still cells. |
+| **Already in this repo** | All of it: this contract is extracted from the code, its egui face with it. It owns where the frame stands and how it looks. What stands in it has its own contracts. The nav's rooms, rows and rise: library-rooms.md clause 37, discovery-page.md clause 2, peer-recommendations.md §1.1. The queue: track-actions.md clauses 17–22, multi-server.md clauses 32–34. The DJ's badges and the armed empty queue: auto-dj.md clauses 16, 60 and 62. An armed pick: sonic-path.md clauses 4 and 10–13, auto-dj.md clauses 4 and 65, discovery-page.md clause 14, peer-recommendations.md §1.1.9. Files' bar: browser-top-bar.md. Its rows' verbs: track-actions.md entry point 1 and clauses 5–6. Its door: add-from-youtube.md clause 30. Keep a copy's word, states, keys and marks on a connected server: discovery-page.md clauses 113, 153–155, 157, 158, 161 and 162. Its offline words: multi-server.md clause 13 and its log of 2026-09-20. The list rooms' lists, strips, genre source and mood filters: library-rooms.md clauses 1–6, 10–15 and 21–38; their bar, their rows' verbs and their offline words: Files' contracts. The walls, their cards, their keys and the album's page: library-rooms.md clauses 2, 3, 6–12, 30, 31, 35 and 38, their bar browser-top-bar.md, the album's head and the order it gives way in discovery-page.md clauses 155 and 156. Search, whole, its egui face with it: search-room.md. The modals the window dims under (clause 19) do what their own contracts say: the track sheet track-actions.md's, the mood filters library-rooms.md clause 32's, the others their rooms' (playlists.md, sonic-path.md, auto-dj.md, discovery-page.md, peer-recommendations.md, add-from-youtube.md, add-torrent.md, multi-server.md). What the modal layer draws does what its own contracts say too: the sheet and its layers track-actions.md clauses 1–16 and 23–31, peer-recommendations.md §1.9 and discovery-page.md clauses 102 and 140; the Recently played list auto-dj.md clauses 8, 16 and 68. |
+| **Status** | Extracted and its egui face built 2026-12-03. In the window egui draws the frame round every room, and inside it Files (2026-12-08), the six list rooms, Artists, Genres, Recent, Rated, Last played and Most played, at their lists and inside a genre (2026-12-15), the Albums room's wall, an artist's wall and an album's page opened from either (the same day), and Search with all its drill opens (2026-12-17, search-room.md); and since 2026-12-22 all of them on a connected server too. The other rooms are still cells: each gets its egui face in a change of its own. In the window the whole window dims under a modal, on every screen (2026-12-09), and the track sheet, its layers and the empty queue's Recently played list are egui's (the same day); the other modals are still cells. |
 
 ## Intent
 
@@ -33,12 +33,27 @@ to every room and the list about to play stay where they are.
   keys, they go back to the room.
 - **A pick armed**: the banner stands over the room, whichever room is
   chosen, and the room is a row shorter. The nav and the queue do not move.
+  It stays as the same server comes back, and goes with the server or the
+  account, as what is chosen for a sonic path does (sonic-path.md, States &
+  flows) *(2026-12-22)*.
 - **Key hints on**: the tips line takes the window's last row. The bar,
   Settings' line and the foot of the queue stand a row higher.
 - **A short window**: the nav's rooms rise, so that Settings stays alone on
   its row (clause 3), and the queue shows fewer rows (clause 4).
+- **Another server**: the room that is up opens afresh on it. A room left
+  under Stats, Now Playing, Admin or the MP3 Player does so as the Library
+  comes back, by whatever door, and once; the Library never comes over
+  another screen for it. Where the same server came back, a room left so is
+  opened only if its list was still on its way; any other is not opened
+  again. A room the new session has not gives way to Files *(2026-12-22)*.
+  What was asked of the server left fills nothing on this one, a folder no
+  more than a list *(2026-12-22)*.
+- **Something failed**: only the wait that it answers ends, and all else on
+  its way stays so (clause 44) *(2026-12-22)*.
 - **A peer's session**: the nav leaves out the rooms a peer has not
-  (library-rooms.md clause 37).
+  (library-rooms.md clause 37). What the others say there besides, their
+  read-only, Keep a copy's word and the copies' marks and states, is in
+  clauses 13, 15, 30, 37, 38 and 40.
 - **A modal, a sheet or a hung list up**: the frame stays drawn under it
   (clauses 5 and 10). In the window the whole window dims under a modal
   or a sheet, but not under a list that hangs (clause 18), and the track
@@ -67,7 +82,10 @@ to every room and the list about to play stay where they are.
    accent, from the room's first column, cut with the kit's mark so that
    one blank column is left before `[X]`. `[X]` has the room's last three
    columns, dim, bright and bold under the pointer. A press on it lets the
-   pick go (sonic-path.md clause 12, auto-dj.md clause 65). Its tooltip is
+   pick go (sonic-path.md clause 12, auto-dj.md clause 65), and with it
+   whatever is being typed in the room, a filter or Search's box, which
+   goes first *(2026-12-17, every pick; search-room.md clause 7)*. Its
+   tooltip is
    "cancel the pick", with " — Esc" after it while key hints are on. The
    words' last part, " · Esc cancels" in the banners that have it, shows
    only while key hints are on.
@@ -90,7 +108,8 @@ to every room and the list about to play stay where they are.
      room. The rest of the row takes nothing.
 
    No tooltip, no key named, and nothing greyed: a room the session cannot
-   use is absent.
+   use is absent. Its key is as dead as its row, on every screen: on Stats
+   or Admin it leaves the tab as it stands *(2026-12-22)*.
 
 ### The queue panel
 
@@ -141,19 +160,24 @@ to every room and the list about to play stay where they are.
      lights where the pointer is.
    - **Under the quit's gate** (mp3-player-screen.md clause 57), which lays
      no catcher over the window, the frame lights and a left press works
-     it.
-   - **The keys** never ask where the pointer is: they are the queue's
-     while it holds them (track-actions.md clause 19), else the room's.
+     it, but not on the gate's own box, where the press is the gate's
+     *(2026-12-22)*.
+   - **The keys** never ask where the pointer is: they are those of the
+     field being typed in, a room's filter or Search's box (search-room.md
+     clause 2), else the queue's while it holds them (track-actions.md
+     clause 19), else the room's.
 
 ### Drawn by egui in the window
 
 6. **In the desktop window, egui draws the frame** (the nav, a pick's
    banner and the queue panel) in the Studio look of the canvas, round
    every room. The room between them is the cells' until it has an egui
-   face of its own: on the session's own server Files has one (clauses
-   12–17), and so have the six list rooms at their lists and inside a
-   genre (clauses 29–35), and the walls of covers and an album's page, in
-   the Albums room and inside a list room (clauses 36–43).
+   face of its own: Files has one (clauses 12–17), and so have the six list
+   rooms at their lists and inside a genre (clauses 29–35), the walls of
+   covers and an album's page, in the Albums room and inside a list room
+   (clauses 36–43), and Search (search-room.md clauses 31–37), whoever's
+   server is browsed *(2026-12-22: on a connected one they were the
+   cells')*.
    - **Where it stands.** In the cells' own columns (clause 1), at any
      window size and scale. The figures below are points at the window's
      opening size, 100×30 cells of 8 by 16 points.
@@ -221,7 +245,8 @@ to every room and the list about to play stay where they are.
      of `clear` they give way: first the time, then all of it. The words
      stand where 13-point words stand by their capitals on the 20 points
      from the head's top, the band of line one in every room egui draws
-     (clauses 12, 29 and 36), so beside that line while no pick's banner
+     that has one (clauses 12, 29 and 36; Search has its field there, and a
+     line one only with no session), so beside that line while no pick's banner
      stands (under a banner the room's line one is a row lower): `clear`
      and the count on that baseline, QUEUE centred with `clear`. A
      hairline under the head (y 52).
@@ -305,10 +330,11 @@ to every room and the list about to play stay where they are.
       Nothing of the frame lights, shows the hand, hangs a tooltip or takes
       a press there. That holds under the server menu, where the cells'
       frame still lights, too (clause 5). A room egui draws, whether
-      Files, a list room, a wall or an album's page, is a part of the
-      frame here.
+      Files, a list room, a wall, an album's page or Search, is a part of
+      the frame here.
     - **Under the quit's gate** (clause 5) the frame lights and a left press
-      works it, as in cells. A right press opens no sheet there.
+      works it beside the gate's box, as in cells; under the box nothing of
+      it lights. A right press opens no sheet there.
     - **A drag** ends at any release of the left button the chrome hears,
       wherever the pointer is, when the pointer leaves the window and when
       the window loses the keyboard. One whose release nobody heard is
@@ -331,10 +357,23 @@ to every room and the list about to play stay where they are.
       for hanzi and one for hangul, where the system has them, the
       language's own script first: a title is in whatever script it was
       tagged in, and has the symbols it was tagged with (☯, ★). Their
-      letters stand centred on the capitals beside them. The semibold
-      sets kana, hanzi and hangul in each of those faces' bolds, where the
-      system keeps one and its semibold is heavier than its UI face, each
-      just ahead of its own regular (2026-12-10).
+      letters stand centred on the capitals beside them. The semibold is
+      the UI face's own, a file beside it or, on a Mac, whose one file has
+      every weight, that file at the semibold's weight (2026-12-22). A
+      Linux's UI face is Noto Sans, or else DejaVu Sans, wherever Debian,
+      Ubuntu, Fedora, Arch and Alpine keep it, and the semibold is of the
+      same family: its bold where the packages leave the semibold out
+      (2027-01-01). Where a system has no semibold at all, the regular
+      stands for it, its words as plain as the rest. The semibold sets
+      kana, hanzi and hangul in each of those faces' bolds, where the
+      system keeps one and its semibold is a heavier file than its UI
+      face's, each just ahead of its own regular (2026-12-10). A bold
+      stands on the semibold's capitals as its regular does on the UI
+      face's: where those two are of one family, no name moves as its row
+      lights (2026-12-22). A Mac's bolds are not asked: a name in kana,
+      hanzi or hangul keeps its regular letters there beside the semibold's
+      Latin (2027-01-01). The pages under the chrome (Stats, the MP3 Player,
+      Admin) and the setup wizard have the same faces (2026-12-22).
     - **Words too long for their place** are cut with an ellipsis, in any
       language: a name in the nav, a title, an opener.
     - **A tag's line breaks** and other control characters are not drawn, as
@@ -343,8 +382,9 @@ to every room and the list about to play stay where they are.
 
 ### Files drawn by egui
 
-12. **Files on the session's own server** is drawn by egui in the window,
-    inside the frame and a part of it. A peer's Files stays the cells'.
+12. **Files** is drawn by egui in the window, inside the frame and a part
+    of it, whoever's server is browsed *(2026-12-22: a connected server's
+    was the cells')*.
     - **Where.** In the room's columns (clause 1), from the row over its
       first to the bar. With T the top of the room's first row (y 32, or
       48 under a pick's banner), line one is T−4 to T+16, line two T+20 to
@@ -362,23 +402,55 @@ to every room and the list about to play stay where they are.
     dim, in the text colour under the pointer, where there is somewhere
     to go (browser-top-bar.md clause 1). The crumb 4 points after it, or
     at the room's left without it: "Files", a small solid chevron, the
-    path, in 13 points, dim, the last folder in the soft ink; at a
-    library's top "Files" alone, soft. The count at the right: `n items`,
-    or `n of m` under a filter, its figures in the monospace, dim. While
-    a folder lists there is none, and the line stands as though it had
-    gone (browser-top-bar.md clause 3). Add from YouTube's door word
-    stands 24 points after the crumb, in its tone (add-from-youtube.md
-    clause 30); under a modal, a popup or the quit's gate it keeps its
-    place, drawn at rest, and takes no press. Short of room, measured in
-    points: with the door the count goes first, where less than 8 points
-    would stand between it and the word; then the crumb is cut from the
-    left, to 96 points at the least, the word ending 8 points in at the
-    latest; then the word goes and the line is the plain one. Without the
-    door the count stays and the crumb is cut 16 points before it. The
-    word is measured in the semibold it lights in, so the pointer on it
-    moves nothing. A cut drops "Files ▸" whole first, an ellipsis in its
-    place, then the path's first letters, each whole. Disconnected,
-    "Files" alone, dim.
+    path, in 13 points, dim, the last folder in the soft ink; at `/`, the
+    top of a server of several libraries, "Files" alone, soft. The count
+    at the right: `n items`, or `n of m` under a filter, its figures in
+    the monospace, dim. While a folder lists there is none, and the line
+    stands as though it had gone (browser-top-bar.md clause 3). Add from
+    YouTube's door word stands 24 points after the crumb, in its tone
+    (add-from-youtube.md clause 30); under a modal, a popup or the quit's
+    gate it keeps its place, drawn at rest, and takes no press. Short of
+    room, measured in points: with the door the count goes first, where
+    less than 8 points would stand between it and the word; then the crumb
+    is cut from the left, to 96 points at the least, the word ending 8
+    points in at the latest; then the word goes and the line is the plain
+    one. Without the door the count stays and the crumb is cut 16 points
+    before it. The word has the room of the wider of its two faces, the
+    semibold it lights in and the regular it rests in, so the pointer on
+    it moves nothing and cuts nothing *(2026-12-22: it was the semibold's
+    alone)*. A cut drops "Files ▸" whole first, an ellipsis in its place,
+    then the path's first letters, each whole. Disconnected, "Files"
+    alone, dim.
+    - **On a connected server** *(2026-12-22)* the crumb ends in
+      " · read-only", dim, right after its last word, in every folder and
+      at `/`. In a folder below a library's top Keep a copy's spot stands
+      where the door would, 24 points after that: its word, or how the
+      folder's own copy stands (discovery-page.md clauses 153–155). The
+      word and `copying…` are in the accent; `kept` is in the ok green and
+      `yours` dim, each behind the kit's check; `waiting` and `stopping…`
+      are dim; `failed`, `stopped` and `refused` are in the gold behind
+      "! ". In all else it is the door's spot: its room, the text colour,
+      the semibold and the hand under the pointer, no tooltip, and at rest
+      with no press under a modal, a popup or the quit's gate. The line is
+      planned with the widest of all that may stand there, the word and each
+      state, so nothing else on it moves as a copy starts, runs and is kept,
+      with no press between. A hidden word (discovery-page.md clause 153)
+      leaves its room blank, so nothing on the line moves as a row is picked
+      up.
+    - **Short of room there** read-only goes first, where less than 8
+      points would stand between the spot and the count; then the count,
+      the crumb and the spot, as with the door. On a line with no spot
+      read-only goes where less than 16 points would stand between it and
+      the count, which stays, and then the crumb is cut as without the
+      door.
+    - **While a folder lists there**, with no count to give way to,
+      read-only stands only where it would beside a count of two figures,
+      measured by the words for 10. So as the folder lands its count comes
+      in at the right, where there is room for it, and neither read-only
+      nor the spot moves; on a line with no spot a long crumb is cut for it
+      then, as on your own server's. A count of fewer figures or more, or
+      one whose word takes another form, can still let read-only in or put
+      it out, where the room is that near.
 14. **Line two**, while a session is up.
     - **The filter at rest**: a box 120 points wide and 24 tall at the
       room's left, however wide the room, a magnifier and "filter", dim;
@@ -404,14 +476,24 @@ to every room and the list about to play stay where they are.
       come within 16 points of the filter, shuffle goes, then queue all;
       play stays.
 15. **The rows.** 20 points tall from the room's left. A lead slot of 20
-    points: the playing track's triangle in the ok green, a folder's
-    outline, dim, else nothing. The name 24 points in, 13 points: `..`
-    dim at rest, the others in the text colour, the playing one in the ok
-    green and the semibold. A track's length at the right, 8 points in,
-    in the monospace, dim, on the name's baseline. At rest every name, a
-    folder's and `..` too, ends 8 points before the room of the wider of
-    its length and "99:59", so that names stand cut alike down the list
-    and nothing moves as the pointer comes and goes.
+    points: the playing track's triangle in the ok green, where it plays
+    from the server browsed *(2026-12-22)*: another server's song of the
+    same path is another recording, and marks no row here; else, on a
+    connected server, the mark of the row's copy where it has one
+    *(2026-12-22)*; else a folder's outline, dim; else nothing. The name
+    24 points in, 13 points: `..` dim at rest, the others in the text
+    colour, the playing one in the ok green and the semibold. A track's
+    length at the right, 8 points in, in the monospace, dim, on the name's
+    baseline. At rest every name, a folder's and `..` too, ends 8 points
+    before the room of the wider of its length and "99:59", so that names
+    stand cut alike down the list and nothing moves as the pointer comes
+    and goes.
+    - **A copy's mark** (discovery-page.md clauses 113 and 162) is the
+      kit's, 12 points on the slot's middle, its shape and its ink by how
+      the copy stands (docs/ui-kit.md, Glyphs). It keeps its ink however
+      the row stands, under the pointer and the ring too. It is no
+      control: the row under it lights and takes the press, left or right.
+      The slot has a tooltip, the state's words alone.
     - **Under the pointer** the row takes the raised fill and its name the
       semibold. A track that is not the cursor's, with no pick armed,
       shows its four verbs in the length's place, 20 points each, 4 apart,
@@ -443,9 +525,12 @@ to every room and the list about to play stay where they are.
       servers' add form (multi-server.md clause 13 and its log of
       2026-09-20). A button is as wide as its words want, never wider than
       the room less 8 points, and lights in the hot accent with the hand.
+      No key works the rows that were there, in either face, until the same
+      server is back *(2026-12-17)*.
 17. **The pointer and the keys in Files.** Clause 10 holds for the room:
     under the servers' add form and Add torrent's windows too it is dead
-    and unlit, and under the quit's gate a left press works it.
+    and unlit, and under the quit's gate a left press beside the gate's
+    box works it.
     - **A press on a row** plays, opens or climbs as Enter does; on a
       verb it does that verb. It acts on the row that was on screen as
       it came down, and on nothing where no row stood there or that row's
@@ -458,34 +543,40 @@ to every room and the list about to play stay where they are.
       only scroll is the model's: the wheel, the keys and the thumb move
       that one view.
     - **The keys** are the cells' (browser-top-bar.md; the list-cursor
-      law, docs/ui-kit.md), and the ring follows the keyboard's cursor.
+      law, docs/ui-kit.md), `C` and, on a connected server, `c` among them
+      (discovery-page.md clauses 157 and 158), and the ring follows the
+      keyboard's cursor.
     - **The open filter's caret** is where the input method floats its
       words. While a modal is up the caret is the modal's: there is none
       under a song's sheet, save in its picker's New playlist field, where
       the input method floats its words (clause 24), and under Add from
-      YouTube's window it is the window's link field.
+      YouTube's window it is the window's link field. There is none under
+      quick config or the empty queue's Recently played list either, which
+      have every key *(2026-12-17, in both faces; auto-dj.md clause 58)*.
     - **Tooltips** are words alone (clause 11), on back, the filter at
       rest, the clear, the three verbs and a row's four, each naming its
-      key while key hints are on; the sheet's dots name none. The crumb,
-      the count, the door's word, a kept filter's words, the rows, the
-      thumb and the tall buttons have none: their words or their places
-      say it.
+      key while key hints are on; the sheet's dots name none, and nor does
+      a copy's mark (clause 15). The crumb, the count, the door's word,
+      Keep a copy's and the state in its place, a kept filter's words, the
+      rows, the thumb and the tall buttons have none: their words or their
+      places say it.
 
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
     exists keep the Library's frame, Files, the list rooms, the walls, the
-    album's page and the modals in cells, as clauses 1–5 and the rooms' and
-    the modals' own contracts tell it.
+    album's page, Search and the modals in cells, as clauses 1–5 and the
+    rooms' and the modals' own contracts tell it.
 
 ### The list rooms drawn by egui
 
-29. **Artists, Genres, Recent, Rated, Last played and Most played on the
-    session's own server** are drawn by egui in the window at their lists,
-    and so are a genre's songs, inside the frame and a part of it as Files
-    is (clause 12). An artist's wall and an album's page inside these rooms
-    have faces of their own (clauses 36–43), and every one of them stays
-    the cells' on a peer's session. The room goes from one face to the
-    other as the drill moves: a press aimed at an artist's row, heard as
-    the wall came up in the list's place, does nothing.
+29. **Artists, Genres, Recent, Rated, Last played and Most played** are
+    drawn by egui in the window at their lists, and so are a genre's songs,
+    inside the frame and a part of it as Files is (clause 12), whoever's
+    server is browsed *(2026-12-22: a connected server's were the cells')*.
+    A connected server has the first three of them (library-rooms.md
+    clauses 23 and 37). An artist's wall and an album's page inside these
+    rooms have faces of their own (clauses 36–43). The room goes from one
+    face to the other as the drill moves: a press aimed at an artist's row,
+    heard as the wall came up in the list's place, does nothing.
     - **Where.** Files' columns and bands: line one T−4 to T+16, line two
       T+20 to T+44. Then the lines kept for the strips (clause 32), 20
       points each from T+48, and under them the rows, whole rows of 20
@@ -516,6 +607,14 @@ to every room and the list about to play stay where they are.
     still draw. Nothing on this line gives way: in every language the
     longest name, `mood` and a count of five figures stand whole, 16 points
     and more between the last two, at 100 columns with the queue open.
+    - **On a connected server** *(2026-12-22)* the name of Artists, Genres
+      and Recent ends in " · read-only", dim, in the regular, as Files'
+      crumb does (clause 13), while the list is on its way too. No `mood`
+      stands there: the filters are for your own server's lists alone
+      (library-rooms.md clause 30). Short of room, 16 points kept before
+      the count, read-only goes, then the count, and then the name is cut.
+      Inside a genre line one says neither read-only nor anything of
+      copies.
     - **Inside a genre**: the way back, one button, Files' back chevron in
       its slot of 20 points and "Genres" 4 points after it, both dim, both
       in the text colour under the pointer and the word in the semibold; a
@@ -523,8 +622,11 @@ to every room and the list about to play stay where they are.
       after the word, and the genre's name 6 points after that, both in the
       text colour, the name in the semibold. The name alone gives way: cut
       with an ellipsis 16 points before the count, or 8 points in from the
-      room's right while there is none. "Genres" is measured in the
-      semibold it lights in, so the pointer on it moves nothing.
+      room's right while there is none. "Genres", as the word of every way
+      back, has the room of the wider of its two faces, the regular it rests
+      in and the semibold it lights in, so the pointer on it moves nothing
+      and it is whole at rest *(2026-12-17: it was the semibold's alone, and
+      a figure can be the wider in the regular, as "1" is in Segoe UI)*.
 31. **Line two** is Files' (clause 14): the filter at rest, open or kept,
     and the verbs over a list that holds tracks, so never over artists or
     genres. A drill, or the way back, by the pointer closes the filter, as
@@ -566,8 +668,9 @@ to every room and the list about to play stay where they are.
       the dwell its tooltip names the letter a press lands on.
 33. **The rows** are Files' (clause 15), under the kept lines, with the same
     thumb and the same ring. A song's row is Files' whole: the playing
-    triangle, "artist - title", the length, and its four verbs under the
-    pointer, on this list's entry.
+    triangle, or on a connected server the mark of its copy *(2026-12-22)*,
+    "artist - title", the length, and its four verbs under the pointer, on
+    this list's entry.
     - **An artist's row** is its name alone, 24 points in.
     - **A genre's row** is its name and, 5 points after it, its songs'
       number, "(9)", dim in the monospace at 12 points. The gap is measured
@@ -614,14 +717,16 @@ to every room and the list about to play stay where they are.
 ### The walls and the album's page drawn by egui
 
 36. **The Albums room's wall, an artist's wall inside a list room, and an
-    album's page opened from either, on the session's own server** are drawn
-    by egui in the window, inside the frame and a part of it as Files is
-    (clause 12). A peer's stay the cells', and so do the albums Search
-    opens in its own room; one opened from Discover opens in the Albums
-    room (discovery-page.md clause 61), so its page is this one. Between a
-    list, a wall and an album's page the room goes from one face to the
-    next as the drill moves, and a press aimed at what stood there before
-    does nothing.
+    album's page opened from either** are drawn by egui in the window,
+    inside the frame and a part of it as Files is (clause 12), whoever's
+    server is browsed *(2026-12-22: a connected server's were the cells')*.
+    An album opened from a search stays in Search, whose own face draws it,
+    with the rows of this one and its line one's words (search-room.md
+    clauses 22, 34 and 35) *(2026-12-17: it was the cells')*; one opened
+    from Discover opens in the Albums room (discovery-page.md clause 61),
+    so its page is this one. Between a list, a wall and an album's page the
+    room goes from one face to the next as the drill moves, and a press
+    aimed at what stood there before does nothing.
     - **Where.** Files' columns and bands: line one T−4 to T+16, line two
       T+20 to T+44. On a wall the lines kept for the strips, 20 points each
       from T+48, then the cards to the bar. An album's page keeps no line:
@@ -658,6 +763,16 @@ to every room and the list about to play stay where they are.
     and the artist, on an artist's the year alone, and the artist only
     where the album is another's. Each is one line, cut with an ellipsis at
     the cover's width.
+    - **On a connected server** *(2026-12-22)* a card whose album has a
+      copy says how that stands on the second line, in place of the year
+      and the artist (discovery-page.md clause 162). The words and the ink
+      are line one's (clause 13), at the line's 12.5 points: "! " before
+      the three troubles, and the kit's check, 10 points, before `kept` and
+      `yours`, the word 6 after it. A cancelled copy says so too, dim,
+      where on line one it leaves the word. The state keeps its ink however
+      the card stands, under the pointer and the ring too, and stands while
+      the cover is on its way. It has no tooltip and is no control: a press
+      on it opens the album, as anywhere on the card.
     - **Under the pointer** the card stands on a raised tile with corners
       of 3, its name in the semibold, with the hand.
     - **The keyboard's card**, only while it holds it: the same tile with
@@ -701,6 +816,17 @@ to every room and the list about to play stay where they are.
       16 points kept, the count goes, then the way back shrinks to its
       chevron, its word and the pointer going together, then the name is
       cut. No `mood`.
+    - **On a connected server** *(2026-12-22)* an artist's wall has Keep a
+      copy's word, or how the copy of all they made stands (discovery-page.md
+      clauses 153 and 154), 24 points after the count, or after the name
+      where the count has gone, looking and working as on Files' line
+      (clause 13). It goes last of all: the name is cut to 96 points first.
+      The pager keeps its 16. With a card held the word is hidden and its
+      room stands blank. There is no word before the albums have landed,
+      for only they say whether one of them is the artist's own; how a copy
+      stands is said as soon as it is known. So the line is laid out once more as
+      they land. The Albums room's wall has neither, and no wall says
+      read-only.
 39. **Line two and the strips.** Line two is Files' (clause 14), with no
     verbs on a wall, whose albums are no songs, and with Files' own over an
     album's songs. The strips are the list rooms' (clause 32), on the
@@ -719,23 +845,38 @@ to every room and the list about to play stay where they are.
     the way back, the year and the count back as far as they fit without
     it. A credit the way back already names is said only once its word has
     gone.
+    - **On a connected server** *(2026-12-22)* Keep a copy's word, or how
+      the album's copy stands (discovery-page.md clauses 153 and 154), is
+      24 points after what stands before it, the year or what is left of
+      the line, looking and working as on Files' (clause 13). It goes last
+      of all: the name is cut to 96 points first. The count keeps 8 points
+      clear of it in place of 16, the word drawn or hidden, so the count
+      does not come and go as a song is held. The word waits for the
+      credit, and the line is laid out once more as the two come. The page
+      does not say read-only.
 41. **An album's rows** are Files' (clause 15), `..` leading them, with the
-    same length, verbs, ring and thumb. A song is its number and its title.
-    The number is in the monospace at 12 points, dim, at the right of a
-    column that starts 24 points in and is as wide as the album's widest;
-    the title 8 points after it. A filter moves no title, and an album
-    whose songs have no number has no column. `..` starts where names
-    start. A song of another artist's says him after its title,
-    " · Orbit", dim, and the two are cut as one; the gap is measured from
-    the title in the semibold, so the artist does not move as the row
-    lights. The number and the artist keep their ink however the row
-    stands. Which number, and whose name: library-rooms.md clause 2.
+    same length, verbs, ring and thumb, and on a connected server the same
+    marks of copies *(2026-12-22)*. A song is its number and its title. The
+    number is in the monospace at 12 points, dim, at the right of a column
+    that starts 24 points in and is as wide as the album's widest; the
+    title 8 points after it. A filter moves no title, and an album whose
+    songs have no number has no column. `..` starts where names start. A
+    song of another artist's says him after its title, " · Orbit", dim, and
+    the two are cut as one; the gap is measured from the title in the
+    semibold, so the artist does not move as the row lights. The number and
+    the artist keep their ink however the row stands. An artist the verbs
+    would leave no letter of goes while they are up, in either face
+    *(2026-12-17; search-room.md clause 23)*. Which number, and whose name:
+    library-rooms.md clause 2.
 42. **While there is nothing to show.**
     - **A wall's list first on its way**: line one is the name, an artist's
-      behind his way back, with no count, no `mood` and no pager; no line
+      behind the way back, with no count, no `mood` and no pager, but on a
+      connected server how the copy stands, where that is known; no line
       two and no strip; and the searching shape and "loading albums…" on
-      the cards' first 20 points. A mood's new list leaves the old cards
-      and their count up until it lands (library-rooms.md clause 34).
+      the cards' first 20 points. Where the list did not come, "Nothing
+      here yet" is there instead, dim *(2026-12-22)*. A mood's new list
+      leaves the old cards and their count up until it lands
+      (library-rooms.md clause 34).
     - **A wall with no card**: "(no albums in the library)", dim, there, or
       "(nothing here)" where a filter or a mood left none, under line one,
       line two and the strips that stand, so the way back is on screen. The
@@ -765,7 +906,8 @@ to every room and the list about to play stay where they are.
     - **Tooltips** are the filter's, the verbs', the letters' and a cut
       strip's, as in the other rooms. A card has none, so a name cut under
       its cover is read whole on the album's page; nor has the way back,
-      `mood` or the pager.
+      `mood`, the pager or, on a connected server, a card's state and Keep
+      a copy's word. A mark on an album's page has its words, as in Files.
 
 ### The modal layer drawn by egui
 
@@ -780,6 +922,9 @@ to every room and the list about to play stay where they are.
       quit's gate, the modal's own tooltip). A modal that clears its room's
       width on its rows (docs/ui-kit.md, Modal) stands in its window, the
       cleared ground dimmed beside it.
+    - **One scrim**: a page that egui draws (Stats, the MP3 Player, Admin)
+      stays in sight under it, cut round a modal of the cells', and a modal
+      of the page's own lays none while this one is up *(2026-12-22)*.
     - **Spared**: the window's last row while it carries the quit's
       countdown, or the tips, which then name the modal's keys (with key
       hints on, and always on the MP3 Player tab); and Peer recs' clip
@@ -1025,7 +1170,7 @@ to every room and the list about to play stay where they are.
     of it ripens.
 28. **The pointer and the keys under the modal layer.** While a window of
     it stands it holds the whole window, all but the quit's gate's
-    buttons, which stand over it, as a popup holds it: the strip, the
+    box, which stands over it, as a popup holds it: the strip, the
     server menu, quick config and the frame claim nothing and light
     nothing, the bar is unlit, and a page beneath, Admin's, stays drawn
     and hears none of the pointer (admin-screen.md clause 36).
@@ -1049,6 +1194,34 @@ to every room and the list about to play stay where they are.
     `MSTREAM_WINDOW_CELLS=1`, a terminal and the frames before the window
     exists draw the sheet, its layers and the Recently played list in
     cells, as their own contracts tell it, on the kit's `Clear`.
+
+### When something fails
+
+44. **A failure ends only the wait it answers** *(2026-12-22)*, in both
+    faces and in every room. Rooms wait side by side, and what goes wrong in
+    one says nothing of what is on its way to another: a press is lost only
+    where its own answer did not come.
+    - **What was waited for** waits no longer, and the bar says why. A folder
+      that was opened is left again, for the one it was opened from, with its
+      rows and the cursor where they were; one shown from another room has
+      none before it, and stays with no rows. A list stays with none, but
+      for a mood's, whose old rows stand and whose choice is put back
+      (library-rooms.md clause 34). A search, similar songs, a sonic path and
+      Discover's halves say so in their room, as search-room.md clauses 10
+      and 11, now-playing.md clause 12, sonic-path.md clause 41 and
+      discovery-page.md clause 83 have it.
+    - **What nobody waits for any more** fails in silence: a folder or a list
+      since left, or whatever a server since left was asked for its rooms.
+    - **What no room waits for** is always said, and changes nothing else: a
+      playlist not saved, made, renamed or deleted (playlists.md clauses 50
+      and 51), a seek refused.
+    - **Every wait at once** ends only with the session: its sign-in is no
+      longer taken, or its server, or the tunnel to it, does not answer. A
+      connected server's guest ticket that ran out ends none of the rooms'
+      (multi-server.md clause 27). A sign-in that another server refuses
+      ends none here, but for Auto DJ's list of genres as it loads
+      (auto-dj.md clause 48), and one that this session had before ends what
+      else was asked with it.
 
 ## Wording
 
@@ -1074,6 +1247,7 @@ to every room and the list about to play stay where they are.
 | `gui.srv.offline` · `offline_hint` · `retry` | {server} is offline — couldn't connect (behind "! ") · Try again, or pick another server. · Try again |
 | `gui.no_server` · `gui.srv.add` | no server saved — run `mstream-player setup`, or: `mstream-player gui --server <address>` · Add a server |
 | `gui.ytdl.door` · `gui.ytdl.word.adding` / `added` / `failed` | add from YouTube · adding / added / failed |
+| `gui.srv.read_only` · `gui.discover.keep.keep_word` · `gui.discover.mark.*` | read-only · keep a copy · a copy's state in a word (discovery-page.md's Wording) |
 | `path_modal.tip_close` · `gui.act.rate` | Close — Esc (a window's close; " — Esc" only while key hints are on) · Rate (a star's tooltip) |
 
 A banner's words are its pick's: `gui.sonic.pick_banner_start` and
@@ -1082,25 +1256,30 @@ A banner's words are its pick's: `gui.sonic.pick_banner_start` and
 time and the lengths are figures, and the song's words are the track's.
 In Files "Files" is the nav's `gui.nav.files`; the filter's tooltip is
 its word and `f`, the verbs' theirs and `p`, `A` and `S`; a failed add's
-spot is `failed` behind "! ", and an added one has the kit's check
-before it. A list room's name, "Albums" on the wall's line one, and
-"Genres", "Artists" and "Albums" on the ways back to them, are the nav's
-too; the words of the moods' strip are library-rooms.md's. An album's dash
-before its credit and its dots before a year and an artist are marks, not
-words. The path, the names and the filter are the server's and the user's.
-The words of the sheet, its layers and the Recently played list are their
-own contracts' (track-actions.md, discovery-page.md clause 140,
+spot is `failed` behind "! ", and an added one has the kit's check before
+it; the state of a copy on a connected server, on a line one or on a card,
+has the one, the other or neither (clauses 13 and 37). The " · " before
+read-only is a mark. A list room's name, "Albums" on the wall's line one,
+and "Genres", "Artists" and "Albums" on the ways back to them, are the
+nav's too; the words of the moods' strip are library-rooms.md's. An album's
+dash before its credit and its dots before a year and an artist are marks,
+not words. The path, the names and the filter are the server's and the
+user's. The words of the sheet, its layers and the Recently played list are
+their own contracts' (track-actions.md, discovery-page.md clause 140,
 auto-dj.md); the window's close and the stars' tooltip are the table's.
+Search's words, its classes' and its counts' among them, are
+search-room.md's.
 
 ## Out of scope here
 
 - **The rooms**: what stands between the nav and the queue is each room's
   contract, and its egui face a change of its own. Files' face is here
   (clauses 12–17), the list rooms' (clauses 29–35) and the walls' with the
-  album's page (clauses 36–43), what each does its own contracts'. A
-  peer's Files, lists, walls and album pages are still the cells', with
-  their read-only line one and their keep marks, and so are the albums
-  that Search opens in its own room.
+  album's page (clauses 36–43), what each does its own contracts'. Search
+  has one contract for both, search-room.md, its face in clauses 31–37
+  there, the albums it opens with it *(2026-12-17: these were the cells')*.
+  A connected server's have the same faces *(2026-12-22: they were the
+  cells')*.
 - **The Library's other modals, sheets and hung lists**: the track sheet,
   its layers and the empty queue's Recently played list are egui's
   (clauses 20–27); the others stay cells on the scrim until their rooms'
@@ -1108,7 +1287,9 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   list among them. Over a room egui draws they cut the room, which the
   scrim dims round them (clause 18): Add from YouTube's window over Files,
   the Filters over the Albums wall, Artists, Recent and Rated, the servers'
-  add form that Add a server opens.
+  add form that Add a server opens, and over every such room Keep a copy's
+  window, with Where copies land and Into a folder, and the Copies list
+  (discovery-page.md clauses 157–159).
 - **The page layer** (Stats, the MP3 Player, Admin, the setup wizard):
   nothing of it changes.
 
@@ -1124,9 +1305,18 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   faces read is one each: `files::has_back` (back), `files::count` (the
   count, none while a folder lists), `ytdl_here::door_spot` (the door's
   word, its press only where the door works) and
-  `servers::disconnected_view` (the words with no session). `library::draw`
-  draws the list rooms (`src/gui/library.rs`), and both of their faces read
-  one `library::count`, `strips` (which strips stand, and the lines egui
+  `servers::disconnected_view` (the words with no session); and on a
+  connected server `files::marks` (the copies asked about),
+  `keep_doors::row_marks` (the marks of the rows on view),
+  `keep_doors::page_spot` (Keep a copy's word or the folder's copy, its
+  press only where nothing lies over the line) and
+  `keep_doors::read_only_tail`. The cells draw line one there in
+  `files::draw_peer_crumb`. The other rooms read the same there, their
+  copies asked about by `library::list_marks`, `albums::wall_marks` and
+  `tracks_marks` and `search::marks`, and a card's told by
+  `App::keep_card_mark`. `library::draw` draws the list rooms
+  (`src/gui/library.rs`), and both of their faces read one
+  `library::count`, `strips` (which strips stand, and the lines egui
   keeps for them), `window` (the rows on view), `empty_words` and
   `nothing_matched`. `albums::draw` draws the walls and the album's page
   (`src/gui/albums.rs`), and both of their faces read one `albums::grid`
@@ -1136,7 +1326,9 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   the page held inside what there is, its covers asked for, the rows on
   view), `wall_count`, `no_cards`, `card_lines` (a card's two lines),
   `song_words` (a song's number, title and artist) and `album_head`. Both
-  heads give way by one ladder, `keep_doors::LADDER`.
+  heads give way by one ladder, `keep_doors::LADDER`, and so does Search's
+  place line. `search::draw` draws Search (`src/gui/search.rs`); what both of
+  its faces read is in search-room.md's notes.
 - **egui**: `src/gui/middle.rs` is the host (the frame's slot in the cells'
   draw order, its parts, the room's controls that reach into it, the place
   the Recently played list hangs from) and `src/gui/middle/egui_view.rs` the
@@ -1150,21 +1342,41 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   from `files::view`, and the list rooms' `src/gui/library/egui_view.rs`,
   drawn from `library::view`; the walls' and the album's page's are
   `src/gui/albums/egui_view.rs`, drawn from `albums::wall_view` and
-  `album_view`. Each has a line one of its own, and a wall its cards, over
+  `album_view`; and Search's `src/gui/search/egui_view.rs`, drawn from
+  `search::view`. Each has a line one of its own, or in Search its field, its
+  chips and its place line, and a wall its cards, over
   what `src/gui/browse/egui_view.rs` draws for all of them with one `Pen`
-  (the bands and the kept lines, `geom`; the way back by name, `mood`, the
-  count, line two with the genres' switch, the strips, the rows, what the
-  room says with no list). `middle::face_of` says which of the four faces
-  the room up has, once a frame. A wall's cards take their covers from
-  `cover::egui_view::sharp_picture`, which tells the chrome's host what is
-  wanted sharper; the window's cover board (`window/covers.rs`) has its
-  worker make it. `middle::room_slot` is the room's place in the cells'
-  draw order: it reads the strips and windows the list once a frame by the
-  whole rows the face draws, or reads a wall's page, measured on the
-  window's own cells (`Panel::cells`), and the face lays the room out by
-  that reading; and while the filter takes the keys it notes the caret
-  there, which `middle::caret_after_pass` moves to where the pass drew it
-  only if the surface's caret count has not moved since.
+  (the bands and the kept lines, `geom`; the way back by name, `WayBack`, on
+  whichever line it stands; an album's line one, `album_line`, which is
+  Search's place line too, and how such a line gives way in points, `fit`;
+  the page's spot, `HeadSpot`, a control named after the page, whose
+  looks, `spot_look`, a card's state wears too; `mood`, the count, line two
+  with the genres' switch, the strips, the rows, what the room says with no
+  list). `Rows` takes its rows from the pane by `Places`: all of them after
+  the first few, or those at the places given, where a list hides some
+  (Search's menu); its `marks` are the copies' of the rows on view, by
+  their place there, none on the session's own server, and a wall's `Cards`
+  have the cards' the same way. `middle::face_of` says which of the five
+  faces the room up has, once a frame, whoever's server is browsed. A
+  wall's cards take their covers from `cover::egui_view::sharp_picture`,
+  which tells the chrome's host what is wanted sharper; the window's cover
+  board (`window/covers.rs`) has its worker make it. `middle::room_slot` is
+  the room's place in the cells' draw order: it reads the strips and
+  windows the list once a frame by the whole rows the face draws, or reads
+  a wall's page, measured on the window's own cells (`Panel::cells`), and
+  the face lays the room out by that reading. On a connected server it does
+  what the cells' draw does besides its paint (`peer_duties`, each room's
+  its own: `library::duties`, `albums::wall_duties` and `page_duties`,
+  `search::duties`): it asks how the page's copies stand, then, on a page
+  that has a spot, settles it by the answers so far; a frame without them
+  would let the marks, their poll and the word's visit go. So Files, a wall
+  and an album's page ask while their list is on its way too. The lists and
+  Search, which have no copy of their own to ask for, ask nothing then, as
+  in cells. And while the filter, or Search's box, takes the keys it notes
+  the caret there, which `middle::caret_after_pass` moves to where the pass
+  drew it only if the surface's caret count has not moved since. The cell
+  is let go as the room goes from one face to another (`MiddleUi.face`), so
+  no field starts where the last one's caret stood.
 - **The scrim**: `Gui::dims_the_window` says which modals dim, in both
   faces, each family's `dims` keeping the gate its draw has; the inert
   stash in `draw_frame` reads it, and `Surface::drop_tips` drops the
@@ -1173,7 +1385,10 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   the scrim is cut round: `Surface::windows_since` the mark, a band
   given as its window (`Surface::overlay_banded`), Peer recs' band row
   (`PeerRecsUi.band_row`, noted as the room draws) and the last row.
-  `chrome::draw` paints it, a part of the whole window.
+  `chrome::draw` paints it, a part of the whole window. A page that egui
+  draws hears of it from its host (`Gui::above_the_page`), so that its own
+  modal lays none, and the window's post-processor cuts the page round
+  what the cells stacked on it (`Paint::holes`).
 - **The modal layer**: its slots stand where the cells would draw it,
   `actions::sheet_slot` among the modals and `dj::recent_slot` among the
   DJ's layers. Each keeps the cells' draw's duties (the sheet's
@@ -1205,11 +1420,14 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   `ModelRows` (rows over a model's window, each known by its place on
   view, a press given to what the last pass drew there), the icons for
   back, play, add next, queue all, a folder and the filter's magnifier,
-  `small_pointer`, `mark_sized`, `field_look` and `tall_button_look`. For
+  `small_pointer`, `mark_sized`, `field_look` and `tall_button_look`; and on
+  a connected server `copy_mark` with its `CopyShape`s, `Gate::sense_hover`
+  (a slot that has a tooltip and is no control) and `RowLook::mark_id`. For
   the list rooms: `letters` (the strip of `#` and A to Z) and `LowSwitch`
   (one of a few, 24 points tall). For the walls: the forward chevron,
   back's mirror; a card's tile is `raised_box`, and `cursor_look` with the
-  ring. For the modal layer: `Window` (a window
+  ring. For Search: `ToggleChips` (some of a few, each on or off by itself).
+  For the modal layer: `Window` (a window
   on the chrome, centred or held under a row), `lay` (its catcher, its
   frame's guard and its ground, `window_ground`), `close`, `window_title`,
   `list_row_look` (a row's look apart from its press), `danger_ink`,
@@ -1220,15 +1438,18 @@ auto-dj.md); the window's close and the stars' tooltip are the table's.
   controls, all but the thumb. A press egui took ends "taken by egui".
   Files' are the head's controls, then each row followed by its verbs, so
   a dump names the verb on a verb's cells and the row on the rest of it;
-  the door's word is named only where it takes a press. A list room's are
-  line one's, line two's, the moods' strip and its clear, the letters, each
-  by the row it jumps to, then the rows as Files'; `mood` and the strip's
-  words say the same act. A wall's are its cards first, each by its place
-  on the page, then line one's, an arrow of the pager's only where it
-  works, line two's and the strips'. The modal layer's name each window's
-  catcher first, then its frame (`Guard`), then its controls as they
-  stack, a layer's after the sheet's; a thumb and the controls of a sheet
-  at rest under a layer are not named.
+  the door's word, and on a connected server Keep a copy's (`KeepWord`),
+  there, on an album's page and on an artist's wall, are named only where
+  they take a press, and a copy's mark or a card's state never is. A list
+  room's are line one's, line two's, the moods' strip and its clear, the
+  letters, each by the row it jumps to, then the rows as Files'; `mood` and
+  the strip's words say the same act. A wall's are its cards first, each by
+  its place on the page, then line one's, an arrow of the pager's only
+  where it works, line two's and the strips'. Search's are its field, its
+  chips, the way back inside a drill, and its rows. The modal layer's name
+  each window's catcher first, then its frame (`Guard`), then its controls
+  as they stack, a layer's after the sheet's; a thumb and the controls of a
+  sheet at rest under a layer are not named.
 
 ## Open questions
 
@@ -1238,15 +1459,16 @@ the other contracts are the chrome plan's.
 
 1. **Emoji** (R1) have no colour in the queue's titles, Files' names and
    the list rooms' (songs, artists and genres), the names on the cards and
-   on an album's page, the sheet's title, Song Info's facts, the picker's
+   on an album's page, Search's hits, its box and its place line, the
+   sheet's title, Song Info's facts, the picker's
    names and the Recently played list's songs, as on the bar's card: egui
    draws outlines, and the systems' emoji are colour pictures. One that a
    face here has is drawn plain (on Windows the symbol face has all but the
    newer ones): 🎵 is a plain ♪, ❤️ a plain heart. Any other is a box, as
    🥰 is. The window's cells draw them in colour.
-2. **The pages' faces** (R2): Stats, the MP3 Player and Admin have a face
-   for Japanese or Chinese only while the player speaks it. The chrome has
-   one for every script in every language (clause 11).
+2. **The pages' faces** (R2). Settled 2026-12-22: Stats, the MP3 Player and
+   Admin have a face for every script in every language, as the chrome has
+   (clause 11).
 3. **Words that multi-server.md and the code do not share** (R4): the empty
    queue's label, and a queue row's keys (its log, 2026-12-03).
 4. **Long labels** (R5) are cut with an ellipsis, as the kit cuts them
@@ -1264,17 +1486,25 @@ the other contracts are the chrome plan's.
      own words are cut, and a long run of moods: a room's name, `mood`, the
      count, "Genres" and the switch's words stand whole in every language at
      the opening size (clauses 30 and 31). With none, the line that says no
-     server is saved is cut in the app's own words, there and in Files, and
-     so is the offline line where the server's name is long (clause 16).
+     server is saved is cut in the app's own words, there, in Files, in the
+     Albums room and in Search, and so is the offline line where the
+     server's name is long (clause 16).
    - On the Albums room's wall the count is the one of the app's own words
      that is cut, where five figures, a pager of three digits a side or a
      long language leave it no room before `mood` with the queue open at
      100 columns. Its figures are never cut in part, but the second of
      "1234 из 12345" can go whole (clause 38). An artist's wall and an
      album's page drop their count instead.
+   - In Search, with a session up, the app's own words stand whole at the
+     opening size, the classes' chips set closer and their names smaller
+     where a language is long (search-room.md clause 33). In a narrower room the
+     chips' names can be cut. The count on its place line goes whole where it
+     does not fit.
 5. **The frame under the quit's gate** lights and takes presses, as the
    cells' does, and the strip with them (the chrome plan's R4). So a press
-   on `clear` empties the queue there, and asks nothing.
+   on `clear` empties the queue there, and asks nothing. The gate's own box
+   takes its presses *(2026-12-22)*; whether the gate holds the rest of the
+   window too, as a dialog, is the owner's to say.
 6. **Popups over egui** (the chrome plan's R10) are still to be ruled on.
    The server menu and quick config float over the frame, which stays drawn
    beneath them.
@@ -1300,8 +1530,9 @@ the other contracts are the chrome plan's.
     Ruling 1 (20-point rows) is for the rooms' lists; the nav keeps the
     cells' 16-point lines, and a queue item its three cell rows. Rulings 2,
     3, 4 and 9 are the modals'. Ruling 6 ("! " before every gold line) is a
-    change of its own, and 8 the Albums wall's. Ruling 10 (Sonic path's
-    verbs on two rows) ends what clause 6 says of *Save as playlist…*, when
+    change of its own (*done 2026-12-22, in every room and on the other
+    pages, in both faces*: docs/ui-kit.md, Warnings), and 8 the Albums
+    wall's. Ruling 10 (Sonic path's verbs on two rows) ends what clause 6 says of *Save as playlist…*, when
     that room has its egui face.
   - **The looks the canvas chose that the cells do not have**, each the
     plan's decision as built:
@@ -1458,7 +1689,7 @@ the other contracts are the chrome plan's.
       inside the ring (D-S2-14);
     - a folder's outline in its lead slot (D-S2-15);
     - "Files" alone at a library's top in the soft ink, as a leaf
-      (D-S2-16);
+      (D-S2-16) *(2026-12-22: it is at `/`, as clause 13 says now)*;
     - line two's filter a box at rest, the whole line open and a chip once
       kept, and the verbs measured in their semibold (D-S2-19);
     - `added` led by the kit's check (D-S2-23);
@@ -1466,7 +1697,8 @@ the other contracts are the chrome plan's.
       (D-S2-29);
     - `..` dim only at rest (D-S2-31).
   - **How it is hosted**, the plan's decisions too:
-    - the room is a part of the frame, on the session's own server alone,
+    - the room is a part of the frame, on the session's own server alone
+      *(since 2026-12-22 on a connected server too: that day's entry)*,
       drawn wherever the frame is (D-S2-1, D-S2-2);
     - its part is the room's columns from the row over its first to the
       bar; the air before the queue's rule is nobody's (D-S2-3);
@@ -1580,7 +1812,7 @@ the other contracts are the chrome plan's.
     - a page is ten rows, where sixteen show;
     - Esc with the cursor stowed does nothing;
     - after a session expires, the keys still walk and act on the rows no
-      longer shown;
+      longer shown (mended 2026-12-17, the entry on Search);
     - while the queue holds the keys the open filter still types;
     - where a filter leaves only `..`, the typed letters pick the cursor
       up on it, so type, Enter, Enter climbs out of the folder.
@@ -1863,7 +2095,8 @@ the other contracts are the chrome plan's.
       Recently played list opens with its cursor where the pointer lit
       it, and the wheel steps that cursor wherever the pointer is;
     - under the quit's gate a press on its words is the layer's beneath,
-      and closes the sheet (open question 5);
+      and closes the sheet (open question 5). *(No longer, since
+      2026-12-22: the gate's box takes it.)*
     - at 100×24 with key hints off the cells' lead sheet can cover the
       band's row (peer-recommendations.md §1.9.2);
     - a note that lands on the bar while a modal is up is dimmed with the
@@ -1995,7 +2228,8 @@ the other contracts are the chrome plan's.
       Gothic, Noto Sans CJK and NanumGothic are asked now; still regular
       in MS Gothic, SimSun, Gulim and the other faces with no bold, and
       on a Mac, whose semibold is SF at its regular weight, beside which
-      a bold would stand heavier than the Latin)*.
+      a bold would stand heavier than the Latin; the semibold is heavier
+      there since 2026-12-22, and these stay regular, 2027-01-01)*.
 - **2026-12-15 — The six list rooms drawn by egui in the window (clauses
   29–35).** D-S4-1 to D-S4-22 are the list rooms' plan's decisions, Q-S4-1
   to Q-S4-3 its questions to the owner.
@@ -2088,7 +2322,7 @@ the other contracts are the chrome plan's.
     - a server switched while another screen is up leaves the room with no
       drill: back on the Library it reads as an empty room, "Nothing here
       yet", and asks the new server nothing until its nav row is pressed,
-      in both faces;
+      in both faces *(no longer: 2026-12-22)*;
     - the album's page and Playlists still count `0 items` while they
       load, until their own changes *(the album's page no longer does: the
       next entry)*.
@@ -2194,3 +2428,269 @@ the other contracts are the chrome plan's.
       takes its page;
     - the moods' clear, pressed while the filter's field is open, leaves
       the field open, as in the entry before.
+- **2026-12-17 — Search drawn by egui in the window** (clauses 2, 6, 9, 10,
+  17, 30 and 36). Its contract is search-room.md, behaviour and face in one
+  file, whose log has the owner's four answers, the plan's decisions and
+  where the two faces part. What it changed here:
+  - **An album opened from a search is egui's** on the session's own
+    server, in Search's own room, with the rows of clause 41 and the words
+    of clause 40 on its place line. Clause 36 and Out of scope left it to
+    the cells. A peer's is theirs still *(egui's too since 2026-12-22: that
+    day's entry on a connected server's other rooms)*.
+  - **The way back's word has the room of the wider of its two faces**, on
+    every wall, genre and album's page (clause 30): measured by the semibold
+    it lights in, "11 matches" read "11 match…" at rest in Segoe UI, with
+    the room empty beside it.
+  - **Quick config and the empty queue's Recently played list take the caret
+    of the field under them** (clause 17), in both faces, Files' filter as
+    Search's box: the input method stayed on under quick config, and the
+    spaces of a paste pressed its rows.
+  - **The banner's `[X]` lets any pick go over any prompt** (clause 2), in
+    both faces. The prompt took the press, and the pick stood.
+  - **With no session Files' keys rest** (clause 16), in both faces, as the
+    list rooms' did and Search's do: Enter replaced the queue with songs no
+    row showed. `m` is the playing track's then in every room, and the tips
+    line under Files and Search is the one every room has.
+  - **The shared pieces learned a line of their own**: the way back, the
+    count and an album's line stand on the line they are given, and the rows
+    can stand for some of a pane's. Files', the lists', the walls' and the
+    album's page's own output did not change but for the way back's word.
+- **2026-12-22 — A connected server's Files drawn by egui in the window**
+  (clauses 6, 12, 13, 15 and 17). Q-S7-1 to Q-S7-3 are the plan's
+  questions to the owner.
+  - **The owner's three answers of 2026-12-21.**
+    - Files first, and a connected server's other five rooms next (Q-S7-1).
+    - Its path is cut by letters from the left, as the own server's is: one
+      law for Files in the window, whoever's server (Q-S7-2). The cells
+      keep whole folders (library-rooms.md clause 16).
+    - Keep a copy's word, or how the folder's copy stands, stays drawn
+      under a dialog or a popup, at rest and with no press, in both faces
+      (Q-S7-3; discovery-page.md clauses 153 and 154), as the door's word
+      does since Q-S2-6. It was hidden there.
+  - **By his earlier answers**, not asked again: a folder's copy in trouble
+    leads with "! " (ruling 6 of 2026-12-01); a mark's tooltip is its words
+    alone (ruling 7); the spot keeps 8 points before the count (Q-S2-7);
+    and no count stands while a folder lists (Q-S2-4).
+  - **What it has that the own server's has not**: read-only after the
+    crumb; Keep a copy's spot where the door's word stands, which is never
+    there on a connected server; and the copies' marks in the rows' leads.
+    Line two, the rows, their verbs and what the room says with no list
+    are the own server's. The door's word and Keep a copy's are one kind of
+    spot under two names, so a press aimed at the one, heard as the session
+    moved to the other's server, does nothing.
+  - **Fixed on the way, in egui only**: a spot has the room of the wider of
+    its two faces, the door's too (clause 13). In a face whose regular is
+    the wider an ellipsis cut the word until the pointer came.
+  - **What the review mended**, before the change was merged: while a folder
+    listed, with no count in its way, read-only stood wherever it fitted by
+    itself. At the opening size, on a path of a common length, it came as
+    the folder was opened and went as it landed, and the word jumped by its
+    width each time, about 65 points in English. It keeps clear of a count
+    of two figures now (clause 13).
+  - **Where the two faces part**:
+    - the path's cut, by letters here and by whole folders in the cells;
+    - with no spot on the line the count stays here and the path is cut,
+      where the cells drop the count first;
+    - while a folder lists the cells leave no room for the count to come, so
+      read-only can stand there for as long and go as the folder lands, and
+      the word moves with it;
+    - the cells keep 2 columns before the count where egui keeps 8 points,
+      so in the same window they can have given up a piece that stands
+      here;
+    - a state on line one, which the cells lead with its row's glyph, all
+      but `copying…` and `stopping…`, and egui as clause 13 says;
+    - a row's mark, which takes the selection's colours under the cells'
+      cursor and keeps its ink here;
+    - a mark's tooltip, which in the cells says the glyph too, but for
+      `copying…` and `stopping…`.
+  - **Left as they are**:
+    - read-only gives way first, in both faces, so at the opening size with
+      the queue open it has gone in most languages, on all but a short path,
+      wherever the word or a state stands;
+    - Keep a copy's window, Where copies land, the folder chooser and the
+      Copies list are still the cells', on the scrim over the room;
+    - a mark's tooltip hangs under its row, as every tooltip does, and lies
+      over the marks of the next two rows and the start of their names;
+    - the playing triangle is told by the path alone, in both faces and in
+      every room but Discover, which asks for the server too: a connected
+      server's song with the path of the one that plays from another server
+      leads with the triangle, in place of its copy's mark *(until later
+      the same day: this log's entry on the playing song)*.
+  - **What a guest's lapsed ticket does to a folder that lists**, in both
+    faces, is multi-server.md clause 27's, and its log's of the same day.
+- **2026-12-22 — A title in any script, on every page and in the cells'
+  rooms** (clause 11; open question 2 settled).
+  - **The pages.** Stats, the MP3 Player and Admin drew a box for each letter
+    of a Japanese, Chinese or Korean name unless the player spoke Japanese or
+    Chinese, and Korean was boxes even then. They have the chrome's faces
+    now, and so has the setup wizard, where a folder named in hanzi or in
+    hangul was boxes. What was drawn before is where it was: the faces added
+    are asked last.
+  - **The cells' rooms** counted a word's letters for its cells, and a
+    Japanese or a Chinese letter takes two. In both languages the bar's
+    verbs, the filter's words, the way back out of a genre, a song's rating
+    and facts, the playlists' and the servers' verbs and Sonic path's were
+    each drawn over by the word after them, and a press on a word's second
+    half did nothing. They are measured in cells now, and so are the tables
+    of the Stats page, where the server that a song was heard from was drawn
+    over the second half of its name.
+  - **Not mended here**: Admin's rooms in cells count letters too; an emoji
+    is still a box or has no colour (open question 1).
+- **2026-12-22, later — A connected server's other rooms drawn by egui in
+  the window** (clauses 6, 12, 13, 15, 29, 30, 33, 36–38 and 40–43;
+  search-room.md clauses 28, 31 and 35): Artists, Genres, Recent, the
+  walls, the albums' pages and Search. D-S7b-1 to D-S7b-20 are the plan's
+  decisions.
+  - **Nothing was asked of the owner**: earlier answers settle it.
+    These rooms come after Files (Q-S7-1); the word and the state stand at
+    rest under a dialog or a popup (Q-S7-3); a trouble leads with "! "
+    (ruling 6 of 2026-12-01); a mark's tooltip is its words alone (ruling
+    7); and no count stands while a list is on its way (Q-S2-4). Which of
+    the rooms say read-only is multi-server.md clause 26's, and what goes
+    first on a short line discovery-page.md clause 155's.
+  - **What they have that your own server's have not**: read-only on three
+    names; Keep a copy's spot on an artist's wall and on an album's page; a
+    copy's mark in a song's lead; and its state in the year's place on a
+    card. All else is one view for both, and your own server's rooms are
+    drawn as they were.
+  - **Turned on together** (D-S7b-1). The five rooms share the walls and
+    the album's page: one at a time would have put a page of cells behind a
+    wall of egui's.
+  - **A line stands still while a copy runs** (D-S7b-6; clause 13), in
+    Files too, where it did not. "waiting" is narrower than "keep a copy",
+    and the line was planned by whichever stood on it: read-only and the
+    count came back as a copy started, with nobody's hand on anything, and
+    went again where it was cancelled. On an album's page it would have
+    been the way back's word, and the name beside it would have jumped.
+  - **Each page's spot has a name of its own** (D-S7b-5): an album's, an
+    artist's wall's, and each folder's. They can stand at one place, and a
+    press aimed at an album's word, heard as its artist's wall came up under
+    it, would have opened the window for all of theirs; one on a folder's,
+    as Backspace brought the folder above, for that. It does nothing.
+  - **Where the two faces part**, besides what the entry on Files names of
+    the path, the marks and the states' glyphs:
+    - the line is planned here by the wider of the word and the state, and
+      in cells by what stands on it, so there what gave way for the word
+      can come back as a copy starts, and go again as the word does;
+    - read-only after a list's name is dim here, and in cells as bold as
+      the name;
+    - the count keeps 8 points clear of an album's spot here, as in Files,
+      and 2 columns in cells;
+    - under the cells' cursor a card's state takes the selection's colours,
+      and here it keeps its ink, as a row's mark does.
+  - **Left as they are**, in both faces:
+    - an artist's line one is laid out once more as the albums land, for
+      the word comes with them, and an album's as its credit does;
+    - the word costs the line what it gives way for: by the plan's sums, in
+      Segoe UI at the opening size with the queue open, an album its count,
+      and often its year and the way back's word;
+    - Keep a copy's own windows and the Copies list are the cells', on the
+      scrim over these rooms as over Files.
+- **2026-12-22 — The quit's gate's box is its own** (clauses 5, 10, 17 and
+  28; open question 5). A press on its words worked the row, the queue's
+  song or the sheet's catcher behind them. The box takes its presses now,
+  in both faces, and under it nothing of the window's frame lights
+  (mp3-player-screen.md clause 57). Beside the box the frame answers as
+  before.
+- **2026-12-22 — A dead key is dead on every screen** (clause 3). With a
+  peer's session up, `6` for Playlists, pressed on Stats, Admin or the MP3
+  Player, put that tab away and showed the Library, with nothing opened. It
+  asks now whether the nav has the room, as its row does, before anything
+  moves.
+- **2026-12-22 — A room asks the server it comes back to** (States & flows,
+  "Another server"; library-rooms.md, peer-recommendations.md §1.1.8). A
+  session that landed while Stats or Now Playing was up opened no room, and
+  what brought the Library back opened none either: Artists read "Nothing
+  here yet" until its nav row was pressed, and Playlists stayed up on a
+  peer, which has none. The room is opened now, before it is drawn. Peer
+  recs had a cure of its own, which drew the room empty first, and Search
+  one for its box; the first is gone, the second stands. A room the new
+  server has not gives way to Files by the nav's own rule, so Sonic path
+  does too, which stayed up with no row of its own. As the same server comes
+  back a room left so stands as it was, but for one whose list was still on
+  its way when the sign-in ran out: it counted as asked, and stood empty.
+- **2026-12-22 — The playing song knows its server** (clause 15;
+  discovery-page.md clause 55). The triangle, the green and the semibold
+  went by the song's path alone, in Files, the lists, the albums' pages and
+  Search, in both faces, and in the playlists, which are the cells'. With
+  two servers that have a song under one path, a row was marked for a song
+  that nobody heard, and on a connected server its copy's mark gave way for
+  it. The queue's row that plays says which server the song is from. Where
+  the queue has no such row, the path alone still tells. Discover told a
+  connected server's songs from your own already, and now another saved
+  server's too.
+- **2026-12-22 — A folder knows its server** (States & flows, "Another
+  server"). The lists and the search did since 2026-09-26, and a folder did
+  not: two servers with a "music" each, and the one left answered while the
+  first folder of the next was on its way. Its rows stood there, under the
+  next one's name. They are let go by now. And no answer of the server left
+  says any longer that this one's guest ticket works: its parent could be
+  asked for more tickets than the two in a row that it is asked for.
+  Nor is a folder asked for before a sign-in that had to be made anew taken
+  for the first one after it: where that came late, Files opened at a folder
+  that had been left again, and let its own go by.
+- **2026-12-22 — A failure ends only the wait it answers** (clause 44;
+  library-rooms.md clause 34, search-room.md clause 11, sonic-path.md clause
+  41, discovery-page.md clauses 83 and 161). An error said nothing of what had
+  failed, so any error ended every wait there was. A playlist that could not
+  be renamed, or a seek refused, put back the way into the folder that was on
+  its way, and the press on it was lost; a mood's choice went the same way, a
+  list said "(nothing here)" until it came, and a path that there was none
+  found. Each failure names what was asked now. What is said has not changed
+  by this, but for one: what failed for a list, a folder or a path since left,
+  or for a server since left, is no longer said over what is up.
+  With that, three waits had nothing left to end them, and end by themselves:
+  the first folder of a server whose tunnel does not open or whose pairing
+  code is gone, and a path whose end was changed as it was plotted. And the
+  line "loading …" goes as a list that is in hand is opened over the one it
+  was of.
+  The Albums wall and an artist's went on saying "loading albums…" after their
+  list had been refused, until their room was opened again. They say "Nothing
+  here yet" now, as the list rooms do (clause 42).
+  A sign-in that is refused says whose it is, and not what was asked with it.
+  One of another server's, which Auto DJ plays from or a queued song is on,
+  ended the path on its way, Discover's halves and what Peer recs waited for:
+  Get it, pressed again there, started a second job. Each of them goes by the
+  sign-in that it was asked with now.
+  Left as it is: a folder, or a mood, asked for twice before anything came.
+  The first of the two to fail ends the wait, though the other may still
+  answer; the folder is shown then, where nothing was pressed meanwhile.
+- **2026-12-22 — A page stays in sight under a dialog** (clause 18). A
+  dialog or a tooltip of the cells' blanked the whole of an egui
+  page that it touched, on Stats, the MP3 Player and Admin, and the scrim
+  dimmed bare ground. The page is cut round it now, as this frame always
+  was, and hears none of the pointer while it is up. Two of the entries
+  before said otherwise: the one on the scrim, of the page under every
+  modal, and the one on the track sheet, of the modals that are still the
+  cells'. Whether the chrome's popups may float over a page is still the
+  owner's to say (open question 6).
+- **2026-12-22 — A Mac's semibold is semibold** (clause 11). Whatever
+  wears it, a heading, the row under the pointer, the song that plays, was
+  drawn there as plain as the rest: a Mac keeps every weight of its UI face
+  in one file, which opens in the regular, and the semibold was read as the
+  file opens. It is set at 600 now, on the pages and in the setup wizard
+  too, and its words take the room of that weight's letters.
+- **2026-12-22 — A bold in kana, hanzi or hangul stands where its regular
+  does** (clause 11). It was centred on the capitals by its own letters, and
+  a title in hangul went a pixel down on Windows as its row lit, at 125 %
+  and 150 %.
+- **2027-01-01 — Kana, hanzi and hangul stay regular on a Mac** (clause 11).
+  Their bolds were left out there on 2026-12-10, when their ink came a
+  pixel under the row's foot and the semibold beside them was no heavier
+  than the rest. They were tried again beside the heavier semibold, each
+  raised until the letters it is measured on ended no lower than the
+  regular's. In Japanese and Korean every line stayed in its row. In Chinese
+  (Hiragino Sans GB) the bold is about a pixel taller than the regular at a
+  pixel a point: in the queue a title that played ended a pixel under its
+  row, and the lit word of the strip stood a pixel and a half higher than at
+  rest. So none of them is asked there, and a title with Latin words in it
+  is semibold in those alone as its row lights.
+- **2027-01-01 — A Linux's headings are in the face of the rest** (clause 11).
+  The window looked for Noto Sans and for DejaVu Sans in two folders each,
+  and for the semibold apart from the regular. Debian, Ubuntu and Arch leave
+  Noto Sans's semibold out of the package that has its regular: a heading,
+  the row under the pointer and the song that plays were in DejaVu's bold
+  there, or as plain as the rest. On Fedora neither family was found, and
+  every word was in egui's own face, which has no semibold. The window looks
+  now where each of them keeps its fonts, and takes the semibold, or else the
+  bold, of the family it found.

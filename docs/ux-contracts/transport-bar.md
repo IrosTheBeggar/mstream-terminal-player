@@ -87,11 +87,16 @@ opens the queue.
    steps fill as the rounding falls. `-` and `+` brighten under the
    pointer; the cells do not.
 7. **The note** on the bottom row from column 24, W−70 columns wide (30 at
-   100): one line, cut with the kit's mark. The shell's own note outranks
-   the App's news; the shell's is dim, its error gold; the App's Info dim,
+   100): one line, cut with the kit's mark. The newest of the shell's own
+   note and the App's news shows, the shell's where one answer brought both,
+   and the other again once it is gone; why the session is to leave its
+   server outranks what that server answers (multi-server.md clause 23); the
+   next key or button is done with a note of the shell's under the App's
+   *(2026-12-22)*; the shell's is dim, its error gold; the App's Info dim,
    Busy in the accent, a landing's Success in the ok green, Plain in the
-   text colour (discovery-page clause 118). Now Playing, which has no bar,
-   writes its note on a row of its own.
+   text colour (discovery-page clause 118). An error of either leads with
+   "! ", inside the note's columns *(2026-12-22)*. Now Playing, which has no
+   bar, writes its note on a row of its own.
 8. **The card**, 44 columns at the right edge, four rows: the cover, eight
    by four cells, the playing track's picture once it is decoded and an
    empty dim frame until then; four lines from two columns past it — the
@@ -183,9 +188,9 @@ opens the queue.
     cells fill and unlit beyond, with no look of their own under the
     pointer; the readout in the monospace, dim, at its slot's right. The
     note in its slot as the kit sets a page's note: its words at 13 points,
-    its figures in the monospace, in its tone (clause 7, the accent amber),
-    on the readout's baseline, as the cells' bottom row stands both, so its
-    tails stay inside the bar.
+    its figures in the monospace, in its tone (clause 7, the accent amber;
+    an error's "! " is among its words), on the readout's baseline, as the
+    cells' bottom row stands both, so its tails stay inside the bar.
 19. **The card**: the cover 64 points square at the opening size, the
     picture made into a texture once at the size the slot draws it, with
     the desk's corners; until it is decoded, a hairline square in the
@@ -262,9 +267,9 @@ each half on its own, as the plan's decision D13 drew it:
    drawn there, and keeps its chevron.
 8. **The card's byline** (R20) never names the album.
 9. **The quit's countdown** (R21) overwrites the bottom row.
-10. **The note** (R22): a long note is cut at its 30 cells; the shell's
-    note hides the App's news with no timer; "reaching …" is dim, not
-    busy.
+10. **The note** (R22): a long note is cut at its 30 cells; no note goes
+    by a timer; "reaching …" is dim, not busy. *(2026-12-22: the shell's
+    note no longer hides the App's news, clause 7.)*
 11. **Keyed tooltips on the buttons** (R24), shown only with key hints on.
 12. **Hard-coded English** (R7): the auto-dj word, `BPM`.
 13. **The bar under an Admin room's egui modal** (the transport spec's
@@ -354,3 +359,16 @@ each half on its own, as the plan's decision D13 drew it:
   the two faces part on it. Left as it is: the cells still name the hand
   over that control, which shows nowhere while the pointer is out of the
   window.
+- **2026-12-22 — The newest note shows (clause 7, open question 10).** The
+  shell's note, "Saved office" for one, stood until a room was picked on
+  the left, and all that the App said in the meantime was hidden under it:
+  a song that would not play, "Auto DJ stopped", the answer to a press on
+  repeat. Whichever came last shows now, in the bar and on Now Playing.
+  What the App says twice in the same words is no news the second time; what
+  the shell does is, after a press.
+- **2026-12-22 — An error leads with "! " (clauses 7 and 18).** The note
+  told a failure by its gold alone, and every line in the gold is to lead
+  with "! " (docs/ui-kit.md, Warnings). It does in both faces and on Now
+  Playing, the shell's and the App's alike; the other news have none. What
+  is fitted to the note's columns before it is kept gives up two of them
+  for it, and a longer form of an error is said only where it fits with it.

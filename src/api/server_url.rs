@@ -76,6 +76,12 @@ pub fn crosses_the_internet_unencrypted(url: &str) -> bool {
     }
 }
 
+/// Whether a request can be sent to `url` at all: an address that was written
+/// into the config by hand may have no scheme, or another one.
+pub fn takes_requests(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
 /// Which scheme to assume when none was typed. Guessing `http` for an address
 /// that could be public would quietly downgrade every later request, so only
 /// addresses that *cannot* be public get it.
@@ -118,13 +124,22 @@ pub fn is_local_host(host: &str) -> bool {
     if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
-    // mDNS names resolve on the LAN and nowhere else.
-    if host.ends_with(".local") {
+    // mDNS names resolve on the LAN and nowhere else. The others are no
+    // public domains either: `.lan` is what routers call their own, and
+    // `.home.arpa` and `.internal` are set aside for private networks.
+    if [".local", ".lan", ".home.arpa", ".internal"].iter().any(|end| host.ends_with(end)) {
         return true;
     }
 
     match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        // 100.64.0.0/10 is routed nowhere on the internet: a tailnet's
+        // machines have their addresses there, and it encrypts what they say.
+        Ok(IpAddr::V4(ip)) => {
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64)
+        }
         Ok(IpAddr::V6(ip)) => {
             // is_unique_local and is_unicast_link_local are still unstable,
             // so test the prefixes directly: fc00::/7 and fe80::/10.
@@ -156,6 +171,12 @@ mod tests {
         assert_eq!(normalize("127.0.0.1:3000").unwrap(), "http://127.0.0.1:3000");
         assert_eq!(normalize("attic.local:3000").unwrap(), "http://attic.local:3000");
         assert_eq!(normalize("nas:3000").unwrap(), "http://nas:3000");
+        assert_eq!(normalize("nas.lan:3000").unwrap(), "http://nas.lan:3000");
+        assert_eq!(normalize("server.home.arpa").unwrap(), "http://server.home.arpa");
+        assert_eq!(normalize("100.101.102.103:3000").unwrap(), "http://100.101.102.103:3000");
+        // Beside them, and public.
+        assert_eq!(normalize("100.128.0.1:3000").unwrap(), "https://100.128.0.1:3000");
+        assert_eq!(normalize("lan.example.com").unwrap(), "https://lan.example.com");
     }
 
     #[test]
@@ -220,6 +241,9 @@ mod tests {
         // would be noise on every single sign-in.
         assert!(!crosses_the_internet_unencrypted("http://192.168.1.71:3999"));
         assert!(!crosses_the_internet_unencrypted("http://attic.local:3000"));
+        assert!(!crosses_the_internet_unencrypted("http://nas.lan:3000"));
+        assert!(!crosses_the_internet_unencrypted("http://nas.internal:3000"));
+        assert!(!crosses_the_internet_unencrypted("http://100.101.102.103:3000"));
         assert!(!crosses_the_internet_unencrypted("http://[::1]:3000"));
         assert!(!crosses_the_internet_unencrypted("not a url"));
     }

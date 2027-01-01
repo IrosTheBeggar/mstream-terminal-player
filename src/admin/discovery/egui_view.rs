@@ -690,7 +690,7 @@ fn servers(ui: &mut Ui, room: &Room, s: &DiscoveryStatus, look: &Look, pal: &Pal
     let empty = if room.filter_on && !room.catalog.peers.is_empty() { t!("p2p.empty_filter") } else { t!("p2p.empty_servers") };
     let now = unix_now();
     let table = Table::new(Id::new("disc-servers"), &cols.cols, rows.len()).cursor(room.sel).row_height(look.row_h).empty(&empty);
-    let drawn = table.show(ui, pal, |ui, i, row| {
+    let drawn = table.narrowed(room.filter_focus && typing.live).show(ui, pal, |ui, i, row| {
         let peer = &room.catalog.peers[rows[i]];
         server_row(ui, room, peer, &cols, row, now, pal);
         // The server's own words under the pointer, as the cells' tip (a
@@ -981,11 +981,11 @@ fn act_icon(ui: &Ui, at: Pos2, key: char, color: Color32) {
             path(vec![p(5.5, 7.0), p(3.0, 9.5), p(5.5, 12.0)]);
         }
         'g' => {
-            painter.circle_stroke(p(7.0, 7.0), 5.0, stroke);
+            studio::circle_ring(painter, p(7.0, 7.0), 5.0, stroke);
             path(vec![p(4.5, 7.0), p(9.5, 7.0)]);
         }
         'b' => {
-            painter.circle_stroke(p(7.0, 7.0), 5.0, stroke);
+            studio::circle_ring(painter, p(7.0, 7.0), 5.0, stroke);
             path(vec![p(3.5, 3.5), p(10.5, 10.5)]);
         }
         _ => {}
@@ -1126,7 +1126,7 @@ fn compose(ui: &Ui, over: Rect, c: &Compose, pal: &Pal, composition: &str, pass:
         }
         if let Some(error) = &c.error {
             ui.add_space(8.0);
-            para(ui, w, &[(error.clone(), body(13.5), pal.gold)]);
+            Para::warned(error, body(13.5), pal.gold).show_in(ui, w);
         }
         ui.add_space(18.0);
         let send = t!("p2p.compose_send");
@@ -1291,6 +1291,7 @@ mod tests {
     use super::*;
     use crate::api::types::DiscoveryRecovery;
     use crate::gui::window::studio::begin;
+    use crate::gui::window::studio::said::gold;
     use crate::kit::clipboard::{Copied, catch};
 
     /// The room's region at the window's opening size (100×30 cells of 8×16
@@ -1381,6 +1382,27 @@ mod tests {
 
     fn has(words: &[String], s: &str) -> bool {
         words.iter().any(|w| w.contains(s))
+    }
+
+    /// What the room's forms refuse with, each in the gold behind one mark;
+    /// the gates, gold from the frame in, have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let ctx = context();
+        let mut room = on();
+        let mut warnings = |modal: Modal| {
+            room.modal = modal;
+            gold(&settle(&ctx, &mut room, LARGE).0).into_iter().filter(|s| s.starts_with('!')).collect::<Vec<_>>()
+        };
+        for modal in refused_forms() {
+            let what = format!("{modal:?}");
+            assert_eq!(warnings(modal), ["! the server said no"], "{what}");
+        }
+        for gate in [Modal::Leave, Modal::Block(hex("7e11aa93b0"))] {
+            let what = format!("{gate:?}");
+            assert_eq!(warnings(gate), Vec::<String>::new(), "{what}");
+        }
     }
 
     #[test]
@@ -1806,10 +1828,14 @@ mod tests {
         assert_eq!(caret(&ctx, &mut room, ""), None);
         handle_key(&mut room, key(KeyCode::Char('/')));
         inside(&ctx, "disc-filter", caret(&ctx, &mut room, ""));
+        let row = spot(&ctx, Id::new("disc-servers").with("row").with(0));
+        let narrowed = studio::take_narrowed(&ctx).expect("its rows, for letters still being composed there");
+        assert!(narrowed.contains_rect(row) && !narrowed.intersects(spot(&ctx, Id::new("disc-filter"))), "{narrowed:?} {row:?}");
         handle_key(&mut room, key(KeyCode::Enter));
         assert_eq!(caret(&ctx, &mut room, ""), None, "the filter let go of the keys");
         handle_key(&mut room, key(KeyCode::Char('j')));
         inside(&ctx, "disc-ticket", caret(&ctx, &mut room, ""));
+        assert_eq!(studio::take_narrowed(&ctx), None, "a friend's ticket narrows no list");
         // The input method's text stands before the caret, in the focused
         // field only.
         let plain = caret(&ctx, &mut room, "").expect("a caret");
@@ -1828,7 +1854,10 @@ mod tests {
         handle_key(&mut room, key(KeyCode::Esc));
         room.act(Act::Federate(hex("7e11aa93b0")));
         room.apply(Done::Libraries(Ok(vec!["music".into(), "vinyl".into()])));
+        room.filter_focus = true;
         inside(&ctx, "disc-compose-message", caret(&ctx, &mut room, ""));
+        assert_eq!(studio::take_narrowed(&ctx), None, "nor does a dialog's field the one under it");
+        room.filter_focus = false;
         handle_key(&mut room, key(KeyCode::Tab));
         assert_eq!(caret(&ctx, &mut room, ""), None, "a library has the keyboard's focus, not a field");
         handle_key(&mut room, key(KeyCode::Esc));

@@ -108,9 +108,15 @@ from ONE server: the DJ's.
 4. **Choose** ("Let me choose") hands off to the library under the banner "Pick the
    opening song — choose a track anywhere in the library"; the DJ switches
    on when a row lands, not before; the pick is track one and the sonic
-   seed; the user stays where the pick was made. Esc cancels the pick and
-   leaves the DJ off. In the desktop window the banner, clause 65's too,
-   stands on the row under the strip (library-shell.md clause 8).
+   seed; the user stays where the pick was made. In the GUI the room that
+   is up stays up under the banner, its filter, its count and its way back
+   its own; asked on Now Playing, the pick brings Files up *(both
+   2026-12-22)*. Esc cancels the pick and
+   leaves the DJ off, on every screen, once what stands on top is closed
+   *(2026-12-22; sonic-path clause 12)*: the screen stays up, for this pick
+   was asked from no room, and the next Esc leaves it. In the desktop
+   window the banner, clause 65's too, stands on the row under the strip
+   (library-shell.md clause 8).
 5. The opening seed is **one-shot**: it opens exactly one session and is
    consumed by the queue clear that starts it, so no later empty-queue
    start can replay it. A seed that cannot open (its track gone, its
@@ -533,9 +539,10 @@ from ONE server: the DJ's.
     tries again.
 33. **A network failure** is silent (an offline queue end is normal),
     logged once per outage, and the pick is remembered as **owed** and
-    retried when the connection returns; the queue **parks** at its end
-    instead of stopping (the multi-server contract's hold, clause 37
-    there, is the same posture).
+    retried when the connection returns: as the DJ's server is connected
+    again *(2026-12-22)*, or as its tunnel comes up (clause 35). The queue
+    **parks** at its end instead of stopping (the multi-server contract's
+    hold, clause 37 there, is the same posture).
 34. A working pick clears every warning budget and the owed-pick flag.
 35. **The DJ's server behind a tunnel** (a Quick Connect server, a direct
     peer): a tunnel that is dialling or down means the pick is owed from
@@ -660,9 +667,21 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     has both kinds; a search line that takes every letter typed; the list
     — the ones already chosen first — checkboxes toggling the draft, at
     most 200; "{count} selected". Per library. Nothing chosen is the
-    filter off; the way it cuts and the kind are kept. Its empty states:
+    filter off; the way it cuts and the kind are kept. The list is the one
+    asked for last: what comes late for another kind, or from another
+    server, changes nothing *(2026-12-22)*. Its empty states:
     "No genres found on this server." · "No genres match "{query}"." ·
-    "Could not load genres". Gated `Needs server 6.7.1+`.
+    "! Could not load genres", the reason dim under it. A 401 that comes
+    while the list loads is taken for its answer *(2026-12-22)*, for it does
+    not say what it refuses: the reason is "session expired — sign in
+    again", and a list that comes after all still fills the sheet. A peer's
+    guest ticket that ran out gives the same reason, though it is renewed
+    with nobody signing in (multi-server.md clause 27): opened again, the
+    sheet asks anew. Where the DJ's server cannot be asked yet, the reason
+    is "that server is not reachable yet"; with no server for the DJ yet,
+    and none connected, it is "Auto DJ needs a server — connect to one
+    first." No other server is asked instead *(2026-12-22)*. Gated `Needs
+    server 6.7.1+`.
 49. **Skip words** (the keyword filter, clause 26) — the words, or `Off`.
     Its sheet: the kit's text input — a 3-row card that takes every letter
     typed (hint: e.g. "live" or "remix") — with `+` framed beside it;
@@ -703,6 +722,8 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     so the three differ — a pick's badge, title, artist and length a row —
     with the pool they were drawn from as the foot's note ("{n} tracks in
     the sonic pool"). How a setting gets judged before it is committed to.
+    A preview that could not be made says so and why, and Preview picks can
+    be pressed again, with no session up too *(2026-12-22)*.
 54. **The floor** *(rewritten 2026-11-17)*: the room's rows always stand
     whole, with no scroll bar. What the height affords beyond them comes
     back in one order, each whole or not at all, a later one taken where
@@ -754,7 +775,13 @@ is new; the Seeds sheet and its pick are clauses 64–66.)*
     does whichever screen they stand over, its tooltips dropped, and in
     the desktop window they lay the scrim over the whole window
     (library-shell.md clauses 18–19). Quick config and First song's list
-    lay none: the window beneath them rests undimmed.
+    lay none: the window beneath them rests undimmed. Every key is quick
+    config's while it is up, so a field left open beneath it, a room's
+    filter or Search's box, loses the input method's caret with them: the
+    input method is off, and the desktop window types no paste
+    *(2026-12-17)*. The field's look stays, its accent edge where it has one
+    and the caret painted after its words. Put away, the field has the keys
+    and the input method again where they stood.
 59. **Learn from skips and Seeds** *(new 2026-11-17)* — Sonic
     similarity's two sub-rows, under it in MATCH (E-AutoDJ). **Learn from
     skips** is a switch, `[✓]` / `[ ]` at the values' edge, with its line
@@ -897,8 +924,9 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
       Either way the sheet comes back.
     - **Esc and `[X]`** let the pick go and return the same way, once the
       pick is gone. Esc takes one layer at a time — whatever holds the
-      keys first (a filter being typed, a standing filter, a Search query
-      being edited), then the pick — while `[X]` cancels the pick
+      keys first (a window, a filter being typed, a standing filter, a
+      Search query being edited, a dialog or a field of the screen's own),
+      then the pick — while `[X]` cancels the pick
       outright, in one click.
     - Re-entering the Auto DJ room through the nav disarms a stale pick
       and opens the room without the sheet (sonic-path clause 13); the MP3
@@ -1045,8 +1073,10 @@ pick in place of its Add song sheet. What the lists DO is clause 23.)*
       where it would show neither all its songs nor five of them above
       the bar, as the cells' does. A press on a song picks it, and a press
       anywhere off it, the chip among it, closes it. It lays no scrim: the
-      window beneath stands at rest, undimmed and dead, and no tooltip of
-      it ripens. Where it holds fewer songs than it has, the kit's thumb
+      window beneath stands at rest, undimmed and dead, no tooltip of it
+      ripens, and a field open in it looks as it did and has not the input
+      method's caret, in either face (clause 58; 2026-12-17). Where it
+      holds fewer songs than it has, the kit's thumb
       shows where they stand; the keys and the wheel walk the cursor. The
       First song question's own Recently played list stays the cells'.
     - **The nav's `•`** (entry point 2) is an LED in the ok green, and the
@@ -1991,7 +2021,10 @@ where this player differs, the build settled it so:
     drop what was typed, and the opening question's answers already cope
     with a queue that filled while it was up. The remote's other commands
     (`/pause`, `/resume`, `/next`, `/previous`, `/loop`) still go through
-    an open mode — a session of their own.
+    an open mode — a session of their own. *(2026-12-22: `/loop` alone
+    does. A pause or a resume pauses or plays and ticks nothing, where it
+    ticked the genre or the library in hand, or Remember, and a next or a
+    previous moves on; the mode stays as it was.)*
 
 ## Deviations log
 
@@ -2625,3 +2658,74 @@ where this player differs, the build settled it so:
   under quick config, First song's list and the empty queue's Recently
   played list too now, in either face, so the clause holds as written,
   and the Recently played list's two faces no longer part on it.
+- **2026-12-17 — Quick config and the Recently played list take the input
+  method's caret from the field under them** (clauses 58 and 68), in either
+  face; the field's edge and its painted caret stay. The field kept it, so
+  the window kept its input method on and typed a paste: over an open box in
+  Search, quick config came up from the bar's chevron, and the spaces of a
+  pasted line brought its hand up and pressed the setting under it.
+  First song's list needs no such rule: it hangs in the Auto DJ room alone,
+  which has no field of its own under it.
+
+  With it, a pick is let go over any prompt (clauses 4 and 65): the banner's
+  `[X]`, and the MP3 Player tab as it opens, end the filter or the search
+  being typed and the pick in one, for all five picks and not the seeds'
+  alone; and no pick goes home while it still stands.
+- **2026-12-22 — A Genres list that was refused says so** (clause 48), in
+  the GUI's sheet and in the terminal player's picker. A 401 left it on
+  "loading genres…" until it was closed: the failure of 2026-09-21 is of
+  any other kind. And one from a DJ's server that is not the one browsed no
+  longer signs the user out of the one browsed, unless it was asked without
+  a token (multi-server.md clause 27), so nothing else would tell of it.
+- **2026-12-22 — An owed pick is asked for as the DJ's server is connected
+  again** (clause 33). The queue had run out while that server did not
+  answer. Only a tunnel that came up asked for the pick again: with a server
+  at an address of its own, connected once more by Try again, nothing played
+  until the user started a song. The pick is asked for now as the server
+  answers. While another server is the one connected, it is owed still.
+- **2026-12-22 — Esc lets the DJ's picks go on every screen, under what
+  stands on top** (clauses 4 and 65; sonic-path clause 12). Add song's
+  stayed armed on Now Playing, Stats and Admin while Esc left the screen.
+  "Let me choose" had the other fault: Esc took that pick first, from
+  under the servers' form, the server menu, Add torrent's question or the
+  Stats page's period list, which stayed up, and before a standing filter
+  and the queue panel. The other picks waited for a row merely held in the
+  Auto DJ room, Add torrent and Add from YouTube, and in Manage servers for
+  the room itself; all five go before those now. Their tips lines, whose
+  Enter picks on the Library alone, show there alone, and not over another
+  window's.
+- **2026-12-22 — Choose on Now Playing puts Files up** (clause 4). The
+  question's Choose took the keys to Files and left the screen where it was:
+  Enter started the song Files' cursor was last on, out of sight, `a` queued
+  it, and Esc, which was to end the pick alone, left the screen for Files.
+  Asked for in a room, the pick leaves that room up, whose bar and way back
+  went by Files' list all the same (browser-top-bar.md, its log of this
+  day).
+- **2026-12-22 — A pause ticks nothing** (decision 45). A pause from the
+  server-audio remote, or a play button still in reach, was taken as Space
+  by whatever of Auto DJ's was up: at the opening question it ticked
+  Remember, under the room's Genres sheet it wrote a genre into the rule
+  unseen, and the music played on. Space alone ticks now, and a pause is
+  the music's. Next and previous, which all of these and the skip-word
+  field dropped, are the queue's likewise.
+- **2026-12-22 — Preview waits for its own answer alone** (clause 53). A
+  sign-in refused to something else, or the end of the session, took
+  "picking…" away while the picks were still on their way, and a second press
+  asked for them twice.
+- **2026-12-22 — A Genres list is the one asked for last** (clause 48). With
+  Generated chosen in the sheet, and Tags before that list had come, a
+  failure of the first took the second's list away, and "Could not load
+  genres" stood in its place. And with the DJ moved to another server
+  meanwhile, the genres of the one left could stand there as this one's, in
+  the terminal player's picker too.
+- **2026-12-22 — A preview or a turn with no session says so itself**
+  (clauses 33 and 53). Asked before a session was up, either came back as an
+  error that belonged to nobody. A preview now ends as any that fails, in its
+  own words, and a turn is owed, as after any network failure. "Could not
+  load genres" (clause 48) is said there too.
+- **2026-12-22 — A page stays in sight under the DJ's layers** (clauses 58
+  and 67). The First song question, Play from, the Seeds sheet or Smart
+  filters blanked the Admin room and its log, the one egui page they can
+  stand over. The page is drawn round them now and hears none of the
+  pointer, as it does under quick config, which egui draws. Whether that
+  one may float over a page is still the owner's to say.

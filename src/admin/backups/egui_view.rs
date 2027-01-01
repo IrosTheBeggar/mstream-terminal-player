@@ -242,8 +242,8 @@ fn progress(ui: &mut Ui, a: &ActiveBackup, pal: &Pal) {
 fn status_tone(status: &str, pal: &Pal) -> Color32 {
     match status {
         "success" => pal.ok,
-        "failed" | "partial" | "skipped" => pal.gold,
         "running" => pal.accent,
+        status if troubled(status) => pal.gold,
         _ => pal.dim,
     }
 }
@@ -602,7 +602,7 @@ fn form(ui: &Ui, room: &Room, f: &Form, over: Rect, composition: &str, pal: &Pal
         // above them (the cells drew the one over the other); while adding
         // the error sits at the row's left, as the canvas has it.
         if editing && let Some(err) = &f.error {
-            studio::line(ui, 18.0, err, body(13.0), pal.gold);
+            studio::line(ui, 18.0, &crate::kit::warned(err), body(13.0), pal.gold);
             ui.add_space(LABEL_GAP);
         }
         let submit = if editing { t!("bak.save") } else { t!("bak.add_submit") }.to_string();
@@ -624,7 +624,7 @@ fn form(ui: &Ui, room: &Room, f: &Form, over: Rect, composition: &str, pal: &Pal
 
 /// The server's word on the destination under its field, the kit's
 /// verdict: nothing for an empty field; checking, dim; its first error or
-/// warning in gold behind the cells' dash, in at most two lines; or the
+/// warning in gold behind a warning's mark, in at most two lines; or the
 /// check mark and its "looks good" in green.
 fn dest_verdict(ui: &mut Ui, f: &Form, pal: &Pal) {
     let dest = f.dest.value().trim();
@@ -738,7 +738,9 @@ fn history(ui: &Ui, dest: &BackupDestination, runs: &[BackupRun], loaded: bool, 
         };
         let tone = status_tone(&run.status, pal);
         let (row, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
+        // The head warns, for the reason under it too.
         let head = format!("{started} · {}", status_word(&run.status));
+        let head = if troubled(&run.status) { crate::kit::warned(&head) } else { head };
         let said = text(ui, row.left_center(), &head, strong(14.0), tone, w, Align2::LEFT_CENTER);
         // A run still going has no duration yet: no separator left hanging.
         let trigger = trigger_words(run.trigger_reason.as_deref().unwrap_or(""));
@@ -751,7 +753,7 @@ fn history(ui: &Ui, dest: &BackupDestination, runs: &[BackupRun], loaded: bool, 
             Some(m) => printable(m, 400),
             None => run_summary(run),
         };
-        Para::new(&notes, body(13.5), if run.status == "success" { pal.dim } else { pal.gold }).show(ui);
+        Para::new(&notes, body(13.5), if troubled(&run.status) { pal.gold } else { pal.dim }).show(ui);
     });
     if shown.closed {
         acts.push(Act::HistoryClose);
@@ -779,6 +781,7 @@ mod tests {
     use super::super::tests::*;
     use super::*;
     use crate::api::types::{BackupStatus, DirEntry};
+    use crate::gui::window::studio::said::gold;
 
     /// The room's region in the default 100×30 window, and a large one
     /// whose modals stand whole.
@@ -943,7 +946,7 @@ mod tests {
         // An error note in gold, on the foot.
         room.note = Some((t!("bak.run_disabled").to_string(), true));
         let (out, _) = pass(&ctx, &mut room, LARGE);
-        assert_drew(&out, &["this destination is off — s turns it on"]);
+        assert_drew(&out, &["! this destination is off — s turns it on"]);
 
         // A run in flight: its state, its meter's words, its row.
         let active = ActiveBackup {
@@ -1092,7 +1095,7 @@ mod tests {
         let _ = click_id(&ctx, &mut room, LARGE, id.with("foot").with(0));
         assert_eq!(form(&room).error.as_deref(), Some("the hour is 0 to 23"));
         let (out, _) = pass(&ctx, &mut room, LARGE);
-        assert_drew(&out, &["the hour is 0 to 23"]);
+        assert_drew(&out, &["! the hour is 0 to 23"]);
 
         // The close: Act::FormCancel.
         let shown = click_id(&ctx, &mut room, LARGE, id.with("close"));
@@ -1283,7 +1286,7 @@ mod tests {
         let _ = click(&ctx, &mut room, LARGE, find(&out, "failed").center());
         assert!(matches!(&room.modal, Modal::History { sel: 1, .. }), "Act::HistoryPick");
         let (out, _) = pass(&ctx, &mut room, LARGE);
-        assert_drew(&out, &["24h · failed", "EACCES: permission denied, mkdir '/Volumes/Backup/podcasts/.mstream-trash'"]);
+        assert_drew(&out, &["! 24h · failed", "EACCES: permission denied, mkdir '/Volumes/Backup/podcasts/.mstream-trash'"]);
         let _ = click_id(&ctx, &mut room, LARGE, Id::new("backups-history").with("close"));
         assert!(matches!(room.modal, Modal::None), "Act::HistoryClose");
 
@@ -1292,6 +1295,42 @@ mod tests {
         room.apply(Done::History { id: 2, result: Ok(Vec::new()) });
         let (out, _) = pass(&ctx, &mut room, LARGE);
         assert_drew(&out, &["(no runs recorded yet)"]);
+    }
+
+    /// The room's warnings, each in the gold behind one mark, wherever the
+    /// form has its own; and a run's story, its mark on its head alone and
+    /// none for a run that did not go wrong. The remove gate, gold from its
+    /// frame in, has none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let ctx = context();
+        let warnings = |room: &mut Room| {
+            let _ = pass(&ctx, room, LARGE);
+            let said = gold(&pass(&ctx, room, LARGE).0);
+            said.into_iter().filter(|s| s.starts_with('!')).collect::<Vec<_>>()
+        };
+        let mut room = idle();
+        for editing in [false, true] {
+            room.modal = Modal::Form(Box::new(warned_form(editing)));
+            let want = ["! Destination does not exist yet. It will be created on the first backup run.", "! the hour is 0 to 23"];
+            assert_eq!(warnings(&mut room), want, "editing: {editing}");
+        }
+        // The path's check found an error: it stands where the warning did.
+        let mut form = warned_form(false);
+        let inside = "Destination path is inside the source library";
+        form.check = Some(PathCheck { ok: false, errors: vec![inside.into()], ..Default::default() });
+        room.modal = Modal::Form(Box::new(form));
+        assert_eq!(warnings(&mut room), [&*format!("! {inside}"), "! the hour is 0 to 23"]);
+        room.modal = Modal::Remove(1);
+        assert!(warnings(&mut room).is_empty(), "{:?}", warnings(&mut room));
+        for (status, wrong) in [("success", false), ("running", false), ("failed", true), ("partial", true), ("skipped", true)] {
+            let mut room = one_run(status);
+            let want: Vec<String> = wrong.then(|| format!("! 3h · {status}")).into_iter().collect();
+            assert_eq!(warnings(&mut room), want, "{status}");
+            let (out, _) = pass(&ctx, &mut room, LARGE);
+            assert_eq!(gold(&out).contains(&"4 copied".to_string()), wrong, "{status}, what it did");
+        }
     }
 
     #[test]

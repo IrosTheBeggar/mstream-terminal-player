@@ -74,7 +74,6 @@ pub(super) fn open_sheet_anchored(frame: &mut Frame, gui: &mut Gui, area: Rect, 
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     keep::modal_box(frame, rect);
-    keep::clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     rect
 }
@@ -181,7 +180,7 @@ fn tag_help(gui: &Gui, form: Form, field: TagField, room: usize) -> Vec<(String,
     let mut lines: Vec<(String, Style)> = Vec::new();
     if year_invalid(draft.fields[tag_index(TagField::Year)].value()) {
         let gold = Style::default().fg(th().gold);
-        lines.extend(ytdl::gold_rows(&t!("gui.ytdl.year_invalid"), room).into_iter().map(|l| (l, gold)));
+        lines.extend(crate::kit::warned_rows(&t!("gui.ytdl.year_invalid"), room).into_iter().map(|l| (l, gold)));
     }
     let wrap = |text: String| crate::kit::wrap_whole(&text, room.max(1)).into_iter().map(|l| (l, dim()));
     lines.extend(wrap(field_help(field, &draft.guess, &draft.gstate, draft.edited[i], value, album).text()));

@@ -410,12 +410,11 @@ mod tests {
         let _ = pull(&bus, 1, mono, 1);
 
         // The old stream's pull, parked: the lock is held as its callback
-        // would hold it through a read that has not come back.
+        // would hold it through a read that has not come back. A pull that
+        // waited for it would not come back either: this thread holds it.
         let held = bus.0.voices.lock().unwrap();
         bus.give_to(2);
-        let started = std::time::Instant::now();
-        assert_eq!(pull(&bus, 2, mono, 4), [0.0; 4], "silence meanwhile");
-        assert!(started.elapsed() < Duration::from_millis(100), "and no waiting for it");
+        assert_eq!(pull(&bus, 2, mono, 4), [0.0; 4], "silence meanwhile, and no waiting for it");
         drop(held);
         assert_eq!(pull(&bus, 2, mono, 2), [2.0, 3.0], "then on from where the old one stopped");
     }

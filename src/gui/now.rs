@@ -1,5 +1,5 @@
-//! The Now Playing screen: the TUI's full-screen view, whole, under the
-//! GUI's top bar (docs/ux-contracts/now-playing.md) — the facts column
+//! The Now Playing screen: the full-screen view (`tui::ui`), whole, under
+//! the GUI's top bar (docs/ux-contracts/now-playing.md) — the facts column
 //! with the cover beneath, the tabbed panel (Queue · Lyrics · Discover ·
 //! Auto-DJ · Visualizer, as the session offers them), the rule, the
 //! mirrored waveform band with the scrubber, the modes on the last row —
@@ -7,10 +7,10 @@
 //! bar's own frames under the cover. The GUI's queue panel and bar stand
 //! down here; the view has its own queue tab and its own seek control.
 //!
-//! The App's `fullscreen` flag is up while the screen is, so the App's
-//! full-screen keys mean here what they mean in the TUI: Enter on the
-//! queue tab plays, ↑↓ walk the tab's list, `i` picks the Queue tab, and
-//! the visualizer asks for its thirty frames a second.
+//! The App's `fullscreen` flag is up while the screen is, so the App
+//! reads its actions as the view's: Enter on the queue tab plays, ↑↓ walk
+//! the tab's list, `i` picks the Queue tab, and the visualizer asks for
+//! its thirty frames a second.
 
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -19,11 +19,11 @@ use ratatui::layout::Rect;
 use super::bar::{TallKind, play_glyphs, tall_compact};
 use super::{Act, Gui, Screen, put};
 use crate::tui::app::Action;
-use crate::tui::ui::{NowExtras, now_regions, render_now_view};
+use crate::tui::ui::{NOW_BUTTON_ROWS, NowExtras, now_regions, render_now_view};
 
 /// What the cover yields to the transport: one row of air, then the
 /// three-row frames.
-const TRANSPORT_ROWS: u16 = 4;
+const TRANSPORT_ROWS: u16 = 1 + NOW_BUTTON_ROWS;
 
 /// What the screen keeps between frames: where the band and the cover
 /// stood — a click on the band maps against the band's width, and the
@@ -57,7 +57,7 @@ pub(crate) fn view_rect(area: Rect, banner: bool, footer: bool) -> Rect {
 pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
     let regions = now_regions(view);
     let mosaic = gui.now.cover.is_some_and(|cover| gui.ui.covered_last_frame(cover));
-    let extras = NowExtras { reserve: TRANSPORT_ROWS, mosaic, no_hints: true };
+    let extras = NowExtras { reserve: TRANSPORT_ROWS, mosaic };
     let layout = render_now_view(frame, &regions, &mut gui.app, &extras);
     gui.now.band = layout.band;
     gui.now.cover = layout.cover;
@@ -82,10 +82,11 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
 
     // The transport under the cover (clause 3): prev, play, next in the
     // bar's frames, centred in the column — one row of air under the
-    // picture, none under the card's own blank row when there is none.
+    // picture, none under the card's own blank row when there is none. The
+    // card has left them their rows in every window this screen is drawn in.
     let air = u16::from(layout.cover.is_some());
     let spare = layout.spare;
-    if spare.height >= air + 3 {
+    if spare.height >= air + NOW_BUTTON_ROWS {
         let (prev, play, next) = play_glyphs(gui.bar_paused());
         let group_w: u16 = [prev, play, next].iter().map(|l| crate::kit::width(l) as u16 + 4).sum::<u16>() + 2;
         let y = spare.y + air;
@@ -126,21 +127,34 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, view: Rect) {
 /// right click opens the sheet with a mode up, wherever no picker's box
 /// stands over the cover); or the App leaving its view on its own (a sonic
 /// path's Random song, `Event::SonicRandom`, landing after a mode was
-/// opened) — and the App's modes it serves go with it, as their Esc takes
-/// them: the keyword field (a word typed and not yet added is dropped) and
-/// the Auto-DJ tab's pickers (a switch already flipped stays). The TUI's
-/// view keeps every key while one is up, its way out included; here the
-/// screen can go down from under one, and the mode stayed up unseen, every
-/// later action falling into it — the Library's queue Clear among them.
+/// opened) — and the App's modes it serves go with it. The TUI's view
+/// keeps every key while one is up, its way out included; here the screen
+/// can go down from under one, and the mode stayed up unseen, every later
+/// action falling into it — the Library's queue Clear among them.
 /// `Act::Nav` calls this too, as a safeguard: no nav row is drawn here,
-/// and a mode takes the keys, `D` among them. The room's Genres sheet
-/// keeps its own picker.
+/// and a mode takes the keys, `D` among them.
 pub(crate) fn leave(gui: &mut Gui) {
+    shut_modes(gui);
+}
+
+/// The App's modes this screen serves close, as their Esc closes them: the
+/// keyword field (a word typed and not yet added is dropped) and the
+/// Auto-DJ tab's pickers (a switch already flipped stays). The room's
+/// Genres sheet keeps its own picker. A press on a tab does this first: the
+/// mode is the Auto-DJ tab's, and left up it took the press, or would have
+/// kept every key with the tab it belongs to out of sight.
+pub(crate) fn shut_modes(gui: &mut Gui) {
     gui.app.dj_keyword = None;
     gui.app.dj_panel.sources = None;
     if gui.dj.sheet.is_none() {
         gui.app.dj_panel.genres = None;
     }
+}
+
+/// Whether one of the App's modes the screen serves is up: the keyword
+/// field, or a picker lent to the Auto-DJ tab. It has every key, Esc too.
+pub(super) fn mode_up(gui: &Gui) -> bool {
+    gui.app.dj_keyword.is_some() || gui.app.dj_panel.sources.is_some() || gui.app.dj_panel.genres.is_some()
 }
 
 /// The screen's keys (contract clause 8): the TUI's full-screen keys,
@@ -165,7 +179,7 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> bool {
         match key.code {
             KeyCode::Up => gui.forward(Action::Up),
             KeyCode::Down => gui.forward(Action::Down),
-            KeyCode::Char(' ') => gui.forward(Action::PlayPause),
+            KeyCode::Char(' ') => gui.forward(Action::PickerToggle),
             KeyCode::Enter | KeyCode::Esc => gui.forward(Action::Cancel),
             _ => {}
         }
@@ -227,11 +241,13 @@ pub(crate) mod tests {
     use ratatui::layout::{Position, Rect};
 
     use super::super::{Act, FILES_NAV, Gui, Screen, handle_key, render};
-    use crate::api::types::{Genre, Track};
+    use super::{now_regions, view_rect};
+    use crate::api::types::{Genre, Track, TrackMetadata};
     use crate::config::Config;
-    use crate::tui::app::{Action, App, DjRow, KnownServer, NowTab};
+    use crate::player::PlayerStatus;
+    use crate::tui::app::{Action, App, Capture, DjRow, Effect, KnownServer, NowTab, SonicSide};
     use crate::tui::art::Art;
-    use crate::tui::worker::{DjServerInfo, Event};
+    use crate::tui::worker::{AudioCmd, DjServerInfo, Event};
 
     const HOST: &str = "http://host:3000";
 
@@ -272,7 +288,12 @@ pub(crate) mod tests {
 
     /// One frame at 100×30, row by row, a cell's symbol each.
     fn screen_cells(gui: &mut Gui) -> Vec<Vec<String>> {
-        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+        cells_at(gui, 30)
+    }
+
+    /// The same, `height` rows tall.
+    fn cells_at(gui: &mut Gui, height: u16) -> Vec<Vec<String>> {
+        let mut terminal = Terminal::new(TestBackend::new(100, height)).unwrap();
         terminal.draw(|frame| render(frame, gui)).unwrap();
         let buffer = terminal.backend().buffer();
         let area = *buffer.area();
@@ -349,6 +370,81 @@ pub(crate) mod tests {
         gui.app.dj_keyword.is_some() || gui.app.dj_panel.sources.is_some() || gui.app.dj_panel.genres.is_some()
     }
 
+    /// The buttons stand in the smallest window and at the opening size, with
+    /// key hints and a pick's banner on or off, whatever the song has to say
+    /// of itself: whole, the row over them blank, nothing of the card's or
+    /// the band's in their rows. And no fact goes while air is left to give.
+    /// At 100×24 with the hints on, a song with nine facts had no buttons.
+    #[test]
+    fn the_buttons_stand_however_much_there_is_to_say_of_the_song() {
+        type Adds = fn(&mut TrackMetadata);
+        let ladder: [(&str, Adds); 11] = [
+            ("Album", |m| m.album = Some("Divergent Spectrum".into())),
+            ("Track", |m| m.track = Some(3)),
+            ("Year", |m| m.year = Some(2011)),
+            ("Genre", |m| m.genres = vec!["Dubstep".into()]),
+            ("Tempo", |m| m.bpm = Some(174)),
+            ("Key", |m| m.musical_key = Some("A minor".into())),
+            ("Rating", |m| m.rating = Some(7)),
+            ("Plays", |m| m.play_count = Some(23)),
+            ("Format", |m| m.format = Some("flac".into())),
+            ("Audio", |m| m.channels = Some(2)),
+            ("Size", |m| m.file_size = Some(39_691_544)),
+        ];
+        for (height, hints, banner) in [24u16, 30]
+            .into_iter()
+            .flat_map(|h| [(h, false, false), (h, false, true), (h, true, false), (h, true, true)])
+        {
+            let mut gui = session();
+            gui.act(Act::Screen(Screen::NowPlaying));
+            play_with_a_cover(&mut gui);
+            gui.config.gui.key_hints = hints;
+            gui.ui.key_hints = hints;
+            gui.app.capture = banner.then_some(Capture::Sonic(SonicSide::Start));
+            let regions = now_regions(view_rect(Rect::new(0, 0, 100, height), banner, hints));
+            for said in 0..=ladder.len() {
+                if let Some((_, tell)) = said.checked_sub(1).map(|last| ladder[last]) {
+                    tell(&mut gui.app.now_playing.as_mut().unwrap().metadata);
+                }
+                let at = format!("100×{height}, hints {hints}, banner {banner}, {said} facts");
+                let cells = cells_at(&mut gui, height);
+                let text = cells.iter().map(|row| row.concat()).collect::<Vec<_>>().join("\n");
+                assert_eq!(gui.now.band, regions.gauge, "the window meant: {at}");
+
+                let held = |act: Act| {
+                    let mut all = regions.body.positions().filter(|p| gui.ui.hit(*p) == Some(act.clone()));
+                    let first = all.next().unwrap_or_else(|| panic!("{act:?} stands: {at}\n{text}"));
+                    let last = all.last().unwrap_or(first);
+                    Rect::new(first.x, first.y, last.x + 1 - first.x, last.y + 1 - first.y)
+                };
+                let (prev, play, next) = (held(Act::Prev), held(Act::PlayPause), held(Act::Next));
+                for button in [prev, play, next] {
+                    assert_eq!((button.y, button.height), (prev.y, 3), "whole, on one line: {at}\n{text}");
+                }
+                assert!(prev.right() < play.x && play.right() < next.x, "side by side: {at}\n{text}");
+                // The column's own text runs from its first cell; the
+                // buttons are centred in it.
+                let row = |y: u16| cells[usize::from(y)][2..usize::from(next.right())].concat();
+                assert_eq!(row(prev.y - 1).trim(), "", "the row over them is blank: {at}\n{text}");
+                for y in prev.y..prev.bottom() {
+                    let before = cells[usize::from(y)][2..usize::from(prev.x)].concat();
+                    assert_eq!(before.trim(), "", "nothing beside them: {at}\n{text}");
+                }
+
+                // Title, artist, the row over them and the one under the
+                // facts, the three of the buttons: the rest is the facts'.
+                let room = usize::from(regions.body.height - 7).min(said);
+                let shown: Vec<&str> = ladder
+                    .iter()
+                    .map(|(label, _)| *label)
+                    .filter(|label| (regions.body.y..prev.y).any(|y| row(y).starts_with(label)))
+                    .collect();
+                let stand: Vec<&str> = ladder[..room].iter().map(|(label, _)| *label).collect();
+                assert_eq!(shown, stand, "facts go last, and from the bottom: {at}\n{text}");
+            }
+        }
+    }
+
     #[test]
     fn the_views_modes_go_down_with_the_screen_whichever_way_it_is_left() {
         // The TUI's view keeps every key while a mode is up, its way out
@@ -370,6 +466,69 @@ pub(crate) mod tests {
                 gui.act(Act::QueueClear);
                 assert!(gui.app.queue.items.is_empty(), "{row:?}, {way:?}: the next action is the screen's own");
             }
+        }
+    }
+
+    /// Next, previous and play do what they say while a word is typed at
+    /// Skip words or one of the tab's lists is up, and what is up stays as it
+    /// was. The mode took them and did nothing with them, so the buttons
+    /// under the cover looked live and were dead. The keys are the mode's
+    /// still: an `n` is a letter of the word.
+    #[test]
+    fn the_buttons_work_while_a_word_is_typed_or_a_list_is_up() {
+        for row in [DjRow::Keywords, DjRow::Sources, DjRow::Genres] {
+            let mut gui = session();
+            let song = |path: &str| Track { filepath: path.into(), metadata: Default::default() };
+            gui.app.replace_queue(vec![song("Music/a.mp3"), song("Music/b.mp3")]);
+            gui.app.play_index(0);
+            open(&mut gui, row);
+            let word = (row == DjRow::Keywords).then_some("lo");
+            for letter in word.unwrap_or_default().chars() {
+                key(&mut gui, KeyCode::Char(letter));
+            }
+
+            gui.act(Act::Next);
+            assert_eq!(gui.app.queue.current, Some(1), "{row:?}: next");
+            gui.act(Act::Prev);
+            assert_eq!(gui.app.queue.current, Some(0), "{row:?}: previous");
+            gui.app.status = PlayerStatus { source: "a".into(), playing: true, ..Default::default() };
+            gui.pending.clear();
+            gui.act(Act::PlayPause);
+            let paused = gui.pending.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::Pause)));
+            assert!(paused, "{row:?}: play pauses: {:?}", gui.pending);
+            assert!(a_mode_is_up(&gui), "{row:?}: what was up is up");
+            assert_eq!(gui.app.dj_keyword.as_deref(), word, "{row:?}: the word is as it was typed");
+
+            key(&mut gui, KeyCode::Char('n'));
+            assert_eq!(gui.app.queue.current, Some(0), "{row:?}: a key is not a button");
+        }
+    }
+
+    /// A press on a tab of the strip puts away the word or the list that is
+    /// up and turns to the tab, whose keys are the screen's again. The mode
+    /// took the press: nothing happened, and `q` typed a letter.
+    #[test]
+    fn a_press_on_a_tab_closes_what_is_up_and_turns_to_the_tab() {
+        for row in [DjRow::Keywords, DjRow::Sources, DjRow::Genres] {
+            let mut gui = session();
+            open(&mut gui, row);
+            key(&mut gui, KeyCode::Char('l'));
+            screen_text(&mut gui);
+            let tab = hit_maps(&gui).into_iter().find(|(_, click, _)| *click == Some(Act::NowTab(0)));
+            let (at, ..) = tab.expect("the Queue tab is on the strip");
+            mouse(&mut gui, MouseEventKind::Down(MouseButton::Left), at);
+            assert_eq!(gui.app.now_tab(), NowTab::Queue, "{row:?}: the press turns to the tab");
+            assert!(!a_mode_is_up(&gui), "{row:?}: and closes what was up");
+            assert!(gui.app.dj.keywords.is_empty(), "the word half typed goes, as Esc drops it");
+            let quit = handle_key(&mut gui, KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+            assert!(quit, "{row:?}: q quits");
+
+            // The strip's arrows, where it has no room for its tabs.
+            let mut gui = session();
+            open(&mut gui, row);
+            gui.act(Act::NowTabStep(-1));
+            assert_ne!(gui.app.now_tab(), NowTab::AutoDj, "{row:?}: an arrow turns too");
+            assert!(!a_mode_is_up(&gui), "{row:?}: and closes what was up");
         }
     }
 
@@ -406,10 +565,11 @@ pub(crate) mod tests {
         assert!(gui.app.dj_panel.genres.is_some());
         let text = screen_text(&mut gui);
         assert!(text.contains("Genres ·") && text.contains("loading genres"), "drawn while it loads:\n{text}");
-        let effects = gui.app.apply_event(Event::Genres(vec![
+        let genres = vec![
             Genre { name: "Ambient".into(), track_count: Some(4) },
             Genre { name: "Techno".into(), track_count: Some(9) },
-        ]));
+        ];
+        let effects = gui.app.apply_event(Event::Genres { seq: gui.app.dj_panel.genres_seq, genres });
         gui.pend(effects);
         assert!(screen_text(&mut gui).contains("Techno"));
         key(&mut gui, KeyCode::Down);
@@ -444,7 +604,8 @@ pub(crate) mod tests {
         gui.app.status.position = 50.0;
         open(&mut gui, DjRow::Genres);
         let genre = |i: u32| Genre { name: format!("Genre {i:02}"), track_count: Some(1) };
-        let effects = gui.app.apply_event(Event::Genres((0..24).map(genre).collect()));
+        let genres = (0..24).map(genre).collect();
+        let effects = gui.app.apply_event(Event::Genres { seq: gui.app.dj_panel.genres_seq, genres });
         gui.pend(effects);
         let cells = screen_cells(&mut gui);
         let Some(boxed) = drawn_box(&cells, " Genres · ") else {
@@ -509,6 +670,38 @@ pub(crate) mod tests {
         assert!(!gui.ui.covered_last_frame(cover), "and the cover is the picture again");
         mouse(&mut gui, MouseEventKind::Down(MouseButton::Right), over);
         assert!(gui.actions.sheet.is_some(), "the cover's right click is its own again");
+    }
+
+    /// A Japanese title that reaches under the list's left side has a letter
+    /// on both sides of its edge, and the terminal draws the letter and never
+    /// the cell after it: the side had a hole there.
+    #[test]
+    fn a_pickers_side_stands_whole_beside_a_wide_letter() {
+        let (mut gui, boxed) = a_long_list_up();
+        let mut song = gui.app.now_playing.clone().expect("a song plays");
+        // Rows with a letter up to the side, and with one taken away there.
+        let (mut beside, mut gone) = (0, 0);
+        for title in ["夜明けの歌".repeat(6), format!("a{}", "夜明けの歌".repeat(6))] {
+            song.metadata.title = Some(title.clone());
+            song.metadata.artist = Some(title);
+            gui.app.now_playing = Some(song.clone());
+            let cells = screen_cells(&mut gui);
+            for y in boxed.top()..boxed.bottom() {
+                let row = &cells[usize::from(y)];
+                // As the terminal shows the row: the cell after a wide
+                // letter is not drawn.
+                let mut x = 0;
+                while x < usize::from(boxed.x) {
+                    x += crate::kit::width(&row[x]).max(1);
+                }
+                assert_eq!(x, usize::from(boxed.x), "row {y}: a letter over the box's side\n{}", row.concat());
+                assert!("┌│└".contains(row[x].as_str()), "row {y}: {:?} for the side", row[x]);
+                let wide = |at: usize| usize::from(crate::kit::width(&row[at]) > 1);
+                beside += wide(x - 2);
+                gone += if row[x - 1] == " " { wide(x - 3) } else { 0 };
+            }
+        }
+        assert!(beside > 0 && gone > 0, "both kinds of title were met: {beside}, {gone}");
     }
 
     #[test]

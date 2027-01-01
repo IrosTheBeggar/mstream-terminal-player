@@ -137,7 +137,9 @@ session.
     press is out it is dropped. Over a sheet, Saves to or Choose a folder
     a paste is that surface's field's, typed; so is one while another's
     surface stands over the room — the sign-in form a lapsed token opens,
-    Add a server, the header's server list, a dialog.
+    Add a server, the header's server list, a dialog. Where the mini player
+    hides the Files window a paste is dropped (mini-player contract,
+    clause 9).
     **`Paste`** (Main; the window's too): a DIM tall frame one cell after
     the link's card, BRIGHT under the pointer, putting the clipboard's
     text through the same paste — drawn only where the build can read the
@@ -309,8 +311,9 @@ session.
     `! failed` the gold. The give-way is measured in points, in the same
     order: the count goes where it would come within 8 points of the word
     (the log, 2026-12-08), the crumb keeps 96 points at the least, and the
-    word ends 8 points in from the room's right at the latest. The word's
-    room is measured in the semibold, so the pointer on it moves nothing.
+    word ends 8 points in from the room's right at the latest. The word has
+    the room of the wider of its two faces *(2026-12-22: it was the
+    semibold's alone)*, so the pointer on it moves nothing.
 31. **The window** (Files): Keep a copy's shape and place — 76 cells wide,
     centred in the room with its band at x 19–94 (queue folded), over the
     whole frame at x 12–87 with no band when the room is narrower than 80;
@@ -349,7 +352,9 @@ session.
     and the cursor rests on the new row (or on the subfolder it made),
     **lit and held**: the list-cursor law's one exception, the row the add
     made. Not while a filter stands (the listing would wipe it), and not
-    when Files has moved on. The note line says it (clause 70).
+    when Files has moved on. The note line says it (clause 70). Where the
+    folder does not come this time, its rows stand as they were, and the
+    note line says why *(2026-12-22)*.
 
 ### The From YouTube list
 
@@ -474,7 +479,7 @@ session.
     `keep::set_note`): "Adding “One More Time”…" (ACCENT) once the server
     took it; "Added “One More Time”" (OK) when it lands, the folder
     joining — "· Daft Punk › Discovery" — only where the note is wider than
-    the head (N4, 120 columns); "Couldn't add “Around the World”" (GOLD),
+    the head (N4, 120 columns); "! Couldn't add “Around the World”" (GOLD),
     clipped with `…` (N3). Once per job.
 71. **Tips name a key only where it works**, composed from what the frame
     drew, top to bottom (Main: "a paste replaces the link · e edit tags ·
@@ -892,3 +897,12 @@ and Settings keeping TORRENTS to the torrent switch; both Add labels within
   gate for `y` and the press is the one it was. While a folder lists
   there is no count, and the word stands after the crumb wherever it
   fits there.
+- **2026-12-22 — The word whole at rest in the window** (clause 30). Its
+  room was the semibold's alone, the face it lights in, so where a face's
+  regular is the wider an ellipsis cut the word until the pointer came.
+  On a connected server the spot is Keep a copy's now, drawn by the same
+  drawer (library-shell.md clause 13).
+- **2026-12-22 — A folder that is not listed again says why** (clause 34).
+  No room waits for that listing, and a failure is said for what is waited
+  for alone since this day (library-shell.md clause 44): the rows stood
+  without the new song, and nothing told of it. The note line does.

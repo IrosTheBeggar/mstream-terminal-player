@@ -6,6 +6,8 @@ use crate::api::types::{
     AlbumCredit, DirEntry, FileEntry, FileMetadata, GenreList, GenreSources, SearchResults, TrackMetadata,
 };
 
+mod walk;
+
 /// English words under assertion: the locale lock, and English pinned —
 /// the locale is process-wide, and the tests that switch it hold the
 /// lock while they draw in another language.
@@ -107,6 +109,32 @@ fn listing(path: &str, dirs: &[&str], files: &[&str]) -> DirListing {
     }
 }
 
+/// A folder's listing, as the session's own server answers it now.
+fn listed(app: &App, listing: DirListing) -> Event {
+    app.listed(listing)
+}
+
+/// The ask for a folder, as the App makes it now.
+fn folder_ask(app: &App, path: impl Into<String>) -> ApiCmd {
+    ApiCmd::Browse { path: path.into(), generation: app.session_gen() }
+}
+
+/// `ask` fails, as the worker says it of one whose own answer cannot.
+fn came_to_nothing(ask: ApiCmd) -> Event {
+    Event::Failed { ask: Box::new(ask), why: "no answer".into() }
+}
+
+/// The folder at `path`, asked of the session's server, does not come.
+fn folder_failed(app: &App, path: impl Into<String>) -> Event {
+    came_to_nothing(folder_ask(app, path))
+}
+
+/// The list of `node`, asked of the session's server for `dest`, does not
+/// come.
+fn list_failed(app: &App, node: LibraryNode, dest: Tab) -> Event {
+    came_to_nothing(ApiCmd::Library { node, dest, generation: app.session_gen() })
+}
+
 #[test]
 fn listing_becomes_entries_with_qualified_paths() {
     let entries = entries_from_listing(&listing("/lib/Artist/", &["Album"], &["song.mp3"]), "");
@@ -139,7 +167,7 @@ fn app_with_libraries(vpaths: &[&str]) -> App {
 fn the_only_library_is_the_top_of_the_browser() {
     let mut app = app_with_libraries(&["library"]);
     app.path = "library".into();
-    app.apply_event(Event::Listing(Box::new(listing("library", &["Artist"], &[]))));
+    app.apply_event(listed(&app, listing("library", &["Artist"], &[])));
 
     // Nothing above it: the list of libraries would be this one row.
     assert!(!app.files.entries.contains(&Entry::Parent), "{:?}", app.files.entries);
@@ -149,11 +177,11 @@ fn the_only_library_is_the_top_of_the_browser() {
     // A folder inside it still has its way back.
     app.handle_action(Action::Activate);
     assert_eq!(app.path, "library/Artist");
-    app.apply_event(Event::Listing(Box::new(listing(
+    app.apply_event(listed(&app, listing(
         "library/Artist",
         &["Album"],
         &[],
-    ))));
+    )));
     assert!(app.files.entries.contains(&Entry::Parent));
     // No request: the trail already holds the listing we came through.
     assert!(app.handle_action(Action::Back).is_empty());
@@ -242,12 +270,12 @@ fn several_libraries_keep_the_list_of_them_reachable() {
     // With a choice to make, the top-level listing is worth going back to.
     let mut app = app_with_libraries(&["music", "podcasts"]);
     app.path = "music".into();
-    app.apply_event(Event::Listing(Box::new(listing("music", &["Artist"], &[]))));
+    app.apply_event(listed(&app, listing("music", &["Artist"], &[])));
 
     assert!(app.files.entries.contains(&Entry::Parent));
     assert_eq!(
         app.handle_action(Action::Back),
-        vec![Effect::Api(ApiCmd::Browse(String::new()))]
+        vec![app.ask_folder(String::new())]
     );
 }
 
@@ -267,7 +295,7 @@ fn labels(app: &App) -> Vec<&str> {
 /// Playlists are a library node like any other now, so getting to them is
 /// the same drill as getting to artists — which is the point of the move.
 fn browsing_playlists(app: &mut App, names: &[&str]) {
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     let at = app
         .library
         .entries
@@ -292,18 +320,17 @@ fn browsing_playlists(app: &mut App, names: &[&str]) {
 #[test]
 fn a_filter_narrows_the_list_without_losing_the_way_out() {
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing(
+    app.apply_event(listed(&app, listing(
         "/lib/",
         &["Bassnectar", "Basshunter", "Portishead"],
         &["bass solo.mp3"],
-    ))));
+    )));
 
     type_filter(&mut app, "BASS");
     // Case folds both ways, files and folders alike, and `..` is not a
     // result so it is never filtered away.
     assert_eq!(labels(&app), vec!["..", "Bassnectar", "Basshunter", "bass solo.mp3"]);
     assert_eq!(app.pane().counts(), (3, 4));
-    assert_eq!(app.input_mode(), InputMode::Editing, "the prompt has the keys");
 
     // Narrowing further happens on the keystroke, with nothing to submit.
     app.handle_action(Action::Input('h'));
@@ -325,12 +352,12 @@ fn a_growing_filter_narrows_what_is_shown_and_ends_where_a_fresh_one_would() {
     let shown = |app: &App| labels(app).into_iter().map(str::to_string).collect::<Vec<_>>();
     let fresh = |text: &str| {
         let mut app = connected_app();
-        app.apply_event(Event::Listing(Box::new(listing("/lib/", &dirs, &["amber solo.mp3"]))));
+        app.apply_event(listed(&app, listing("/lib/", &dirs, &["amber solo.mp3"])));
         app.pane_mut().apply_filter(text.to_string());
         shown(&app)
     };
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &dirs, &["amber solo.mp3"]))));
+    app.apply_event(listed(&app, listing("/lib/", &dirs, &["amber solo.mp3"])));
     type_filter(&mut app, "");
     for (typed, key) in [("a", 'a'), ("am", 'm'), ("amb", 'b'), ("amb ", ' '), ("amb b", 'b'), ("amb b1", '1')] {
         let rows = app.pane().entries.as_ptr();
@@ -360,19 +387,18 @@ fn a_growing_filter_narrows_what_is_shown_and_ends_where_a_fresh_one_would() {
 #[test]
 fn a_filter_survives_being_typed_but_not_a_new_listing() {
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &["Alpha", "Beta"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/", &["Alpha", "Beta"], &[])));
 
     type_filter(&mut app, "alp");
     app.handle_action(Action::Submit);
     assert!(!app.filtering, "the prompt closes");
     assert_eq!(app.pane().filter, "alp", "and what was typed stays");
-    assert_eq!(app.input_mode(), InputMode::Normal, "the list has the keys back");
     assert_eq!(labels(&app), vec!["..", "Alpha"]);
 
     // A different list is not the list the filter was typed against.
     app.handle_action(Action::Down); // onto Alpha, the only row it left
     app.handle_action(Action::Activate);
-    app.apply_event(Event::Listing(Box::new(listing("/lib/Alpha/", &["One", "Two"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/Alpha/", &["One", "Two"], &[])));
     assert!(app.pane().filter.is_empty());
     assert_eq!(labels(&app), vec!["..", "One", "Two"]);
 }
@@ -380,7 +406,7 @@ fn a_filter_survives_being_typed_but_not_a_new_listing() {
 #[test]
 fn escaping_a_filter_puts_the_whole_list_back() {
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &["Alpha", "Beta"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/", &["Alpha", "Beta"], &[])));
 
     type_filter(&mut app, "alp");
     app.handle_action(Action::Cancel);
@@ -401,11 +427,11 @@ fn the_column_behind_a_filtered_pick_holds_the_whole_folder() {
     // keeping. Coming back out has nothing hidden and no filter left to
     // explain why.
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing(
+    app.apply_event(listed(&app, listing(
         "/lib/",
         &["Alpha", "Beta", "Betamax"],
         &[],
-    ))));
+    )));
 
     type_filter(&mut app, "betam");
     assert_eq!(labels(&app), vec!["..", "Betamax"]);
@@ -420,7 +446,7 @@ fn the_column_behind_a_filtered_pick_holds_the_whole_folder() {
     );
     assert_eq!(step.entries[step.chosen].label(), "Betamax", "marked where we went in");
 
-    app.apply_event(Event::Listing(Box::new(listing("/lib/Betamax/", &["Tape"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/Betamax/", &["Tape"], &[])));
     app.handle_action(Action::Back);
     assert_eq!(labels(&app), vec!["..", "Alpha", "Beta", "Betamax"]);
     assert!(app.pane().filter.is_empty(), "and no filter came back with it");
@@ -432,7 +458,7 @@ fn a_drill_moves_the_listing_into_its_column_rather_than_copying_it() {
     // pushing its column, so the column takes the rows themselves — the
     // shown list, or the whole one behind a filter — not a copy of them.
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &["Alpha", "Beta", "Betamax"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/", &["Alpha", "Beta", "Betamax"], &[])));
     let rows = app.files.entries.as_ptr();
     app.files.state.select(Some(2)); // Beta
     app.handle_action(Action::Activate);
@@ -440,7 +466,7 @@ fn a_drill_moves_the_listing_into_its_column_rather_than_copying_it() {
     assert_eq!(app.files.trail[0].chosen, 2);
     assert!(app.files.entries.is_empty() && app.files.loading, "the pane waits for its reply");
 
-    app.apply_event(Event::Listing(Box::new(listing("/lib/Beta/", &["One", "Two", "Twelve"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/Beta/", &["One", "Two", "Twelve"], &[])));
     type_filter(&mut app, "twe");
     app.handle_action(Action::Submit);
     let whole = app.files.unfiltered.as_ref().unwrap().as_ptr();
@@ -450,7 +476,7 @@ fn a_drill_moves_the_listing_into_its_column_rather_than_copying_it() {
     assert!(app.files.filter.is_empty() && app.files.unfiltered.is_none());
 
     // Back walks out through both, with nothing hidden.
-    app.apply_event(Event::Listing(Box::new(listing("/lib/Beta/Twelve/", &[], &["x.mp3"]))));
+    app.apply_event(listed(&app, listing("/lib/Beta/Twelve/", &[], &["x.mp3"])));
     app.handle_action(Action::Back);
     assert_eq!(labels(&app), vec!["..", "One", "Two", "Twelve"]);
     app.handle_action(Action::Back);
@@ -461,11 +487,11 @@ fn a_drill_moves_the_listing_into_its_column_rather_than_copying_it() {
 fn every_tab_filters_its_own_list() {
     use crate::tui::worker::{LibraryData, LibraryNode};
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &["Alpha", "Beta"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/", &["Alpha", "Beta"], &[])));
     type_filter(&mut app, "alp");
     app.handle_action(Action::Submit);
 
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     app.apply_event(Event::Library {
         generation: app.session_gen(),
         dest: Tab::Library,
@@ -477,7 +503,7 @@ fn every_tab_filters_its_own_list() {
     app.handle_action(Action::Submit);
     assert_eq!(labels(&app), vec!["..", "Portishead"]);
 
-    app.handle_action(Action::SelectTab(0));
+    app.select_tab(0);
     assert_eq!(app.pane().filter, "alp", "and keeps its own when you come back");
     assert_eq!(labels(&app), vec!["..", "Alpha"]);
 }
@@ -492,16 +518,16 @@ fn root_listing_has_no_parent_entry() {
 #[test]
 fn navigating_into_and_back_out_of_directories() {
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/", &["lib"], &[]))));
+    app.apply_event(listed(&app, listing("/", &["lib"], &[])));
 
     let effects = app.handle_action(Action::Activate);
-    assert_eq!(effects, vec![Effect::Api(ApiCmd::Browse("lib".into()))]);
+    assert_eq!(effects, vec![app.ask_folder("lib".into())]);
     assert_eq!(app.path, "lib");
 
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &["Artist"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/", &["Artist"], &[])));
     app.handle_action(Action::Down); // onto "Artist"
     let effects = app.handle_action(Action::Activate);
-    assert_eq!(effects, vec![Effect::Api(ApiCmd::Browse("lib/Artist".into()))]);
+    assert_eq!(effects, vec![app.ask_folder("lib/Artist".into())]);
 
     // Back up one level. The listing is already in hand, so this costs
     // nothing and lands on the row we came through rather than the top.
@@ -521,7 +547,7 @@ fn navigating_into_and_back_out_of_directories() {
 #[test]
 fn a_listing_for_a_folder_already_left_does_not_teleport_the_view() {
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &["Alpha", "Beta"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/", &["Alpha", "Beta"], &[])));
 
     // Into Alpha on a slow link, and straight back out before it answers.
     app.handle_action(Action::Activate);
@@ -533,7 +559,7 @@ fn a_listing_for_a_folder_already_left_does_not_teleport_the_view() {
     // the meantime, putting its rows and its path back on a screen the
     // user had left — and the trail beside them still described the way
     // out of lib, so the two disagreed with nothing to settle it.
-    app.apply_event(Event::Listing(Box::new(listing("/lib/Alpha/", &["One", "Two"], &[]))));
+    app.apply_event(listed(&app, listing("/lib/Alpha/", &["One", "Two"], &[])));
     assert_eq!(app.path, "lib");
     assert_eq!(labels(&app), vec!["..", "Alpha", "Beta"]);
 }
@@ -546,11 +572,11 @@ fn the_listing_that_opens_the_browser_is_taken_whatever_it_says() {
     // yet for it to overwrite.
     let mut app = connected_app();
     app.path = "music/Artist".into();
-    app.apply_event(Event::Listing(Box::new(listing("/library/", &["Alpha"], &[]))));
+    app.apply_event(listed(&app, listing("/library/", &["Alpha"], &[])));
     assert_eq!(app.path, "library");
 
     // And only the first: from here on the rule is the ordinary one.
-    app.apply_event(Event::Listing(Box::new(listing("/elsewhere/", &["Beta"], &[]))));
+    app.apply_event(listed(&app, listing("/elsewhere/", &["Beta"], &[])));
     assert_eq!(app.path, "library");
     assert_eq!(labels(&app), vec!["..", "Alpha"]);
 }
@@ -558,11 +584,11 @@ fn the_listing_that_opens_the_browser_is_taken_whatever_it_says() {
 #[test]
 fn enter_on_a_track_queues_the_directory_and_starts_there() {
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing(
+    app.apply_event(listed(&app, listing(
         "/lib/",
         &["sub"],
         &["a.mp3", "b.mp3", "c.mp3"],
-    ))));
+    )));
 
     // Rows: [.., sub, a, b, c]. The cursor starts on "sub", not on "..".
     assert_eq!(app.files.state.selected(), Some(1));
@@ -648,17 +674,12 @@ fn a_shuffled_queue_still_ends_when_repeat_is_off() {
 }
 
 #[test]
-fn jump_to_playing_puts_the_queue_on_screen_before_handing_it_the_cursor() {
-    // `i` used to move focus without showing the column, leaving the
-    // arrows driving a list nobody could see, Enter restarting the
-    // current track, and `d` deleting an unseen row.
+fn jump_to_playing_hands_the_queue_the_cursor() {
     let mut app = connected_app();
     app.replace_queue(vec![track("a"), track("b")]);
     app.handle_action(Action::PlayPause);
-    assert!(!app.queue_column, "the column starts hidden");
 
     app.handle_action(Action::JumpToPlaying);
-    assert!(app.queue_column, "the cursor's list is put on screen with it");
     assert_eq!(app.focus, Focus::Queue);
     assert_eq!(app.queue.state.selected(), app.queue.current);
 }
@@ -671,38 +692,30 @@ fn jump_to_playing_in_the_fullscreen_view_turns_to_the_queue_tab() {
     let mut app = connected_app();
     app.replace_queue(vec![track("a")]);
     app.handle_action(Action::PlayPause);
-    app.handle_action(Action::ToggleNowPlaying);
+    app.fullscreen = !app.fullscreen;
     app.now_tab = NowTab::Visualizer;
 
     app.handle_action(Action::JumpToPlaying);
     assert_eq!(app.now_tab(), NowTab::Queue, "the tab with the cursor comes up");
     assert_eq!(app.focus, Focus::Browser, "the other screen's focus is left alone");
-    assert!(!app.queue_column, "and no hidden column is armed behind the view");
 }
 
 #[test]
-fn the_jump_keys_follow_the_fullscreen_view_like_the_arrows_do() {
-    // In the full-screen view Tab means "next panel tab", so focus can
-    // never reach the queue there: G dispatched on focus alone looked
-    // dead while it silently moved the browser nobody could see.
+fn escape_with_nothing_to_call_off_does_not_swallow_the_next_one() {
+    // Esc with nothing up used to open the key list — a flag only the
+    // terminal player drew, and whose next Esc closed it and did nothing
+    // else, a pick armed in between included.
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &["sub"], &["a.mp3"]))));
-    app.replace_queue(vec![track("a"), track("b"), track("c")]);
-    app.handle_action(Action::ToggleNowPlaying);
-    app.now_tab = NowTab::Queue;
-
-    let browser_at = app.files.state.selected();
-    app.handle_action(Action::Last);
-    assert_eq!(app.queue.state.selected(), Some(2), "G reaches the end of the queue");
-    app.handle_action(Action::First);
-    assert_eq!(app.queue.state.selected(), Some(0), "g comes back to the top");
-    assert_eq!(app.files.state.selected(), browser_at, "the hidden browser never moved");
+    assert!(app.handle_action(Action::Cancel).is_empty(), "nothing to call off is nothing");
+    app.capture = Some(Capture::TasteSeed);
+    app.handle_action(Action::Cancel);
+    assert!(app.capture.is_none(), "the next Esc calls the pick off");
 }
 
 /// Put the cursor on the Auto-DJ tab of the full-screen view, which is the
 /// only place its settings are edited now.
 fn on_the_dj_tab(app: &mut App) {
-    app.handle_action(Action::ToggleNowPlaying);
+    app.fullscreen = !app.fullscreen;
     while app.now_tab() != NowTab::AutoDj {
         app.handle_action(Action::NowTabNext);
     }
@@ -711,12 +724,6 @@ fn on_the_dj_tab(app: &mut App) {
 /// Index of the Sonic Path tab among the visible ones.
 fn sonic_tab(app: &App) -> usize {
     app.tabs().iter().position(|t| *t == Tab::SonicPath).expect("sonic path is available")
-}
-
-/// Index of the Settings tab, which slides along the strip as the optional
-/// tabs in front of it come and go.
-fn settings_tab(app: &App) -> usize {
-    app.tabs().iter().position(|t| *t == Tab::Settings).expect("settings is always there")
 }
 
 #[test]
@@ -847,7 +854,7 @@ fn removing_an_earlier_track_keeps_the_current_one_playing() {
 #[test]
 fn adding_to_an_empty_idle_queue_starts_playback() {
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &[], &["a.mp3"]))));
+    app.apply_event(listed(&app, listing("/lib/", &[], &["a.mp3"])));
     let effects = app.handle_action(Action::AddToQueue);
     assert_eq!(app.queue.items.len(), 1);
     assert!(matches!(effects[0], Effect::Audio(AudioCmd::Play { .. })));
@@ -859,69 +866,40 @@ fn adding_to_an_empty_idle_queue_starts_playback() {
     assert!(effects.is_empty());
 }
 
+/// The queue verbs act on a row the full-screen view shows, and on nothing
+/// where it shows none: on any tab but Similar, and on Similar while it
+/// looks. They reached past the view to the browser, so `a` over the lyrics
+/// queued whatever song Files' cursor had been left on. Similar's own row
+/// is queued still, and the browser's once the view is down.
 #[test]
-fn volume_is_clamped() {
+fn a_verb_in_the_full_screen_view_queues_no_song_out_of_sight() {
     let mut app = connected_app();
-    for _ in 0..30 {
-        app.handle_action(Action::VolumeUp);
+    browsing(&mut app, &["hidden"], 0);
+    let mut playing = track("playing");
+    playing.metadata.has_lyrics = true;
+    app.replace_queue(vec![playing]);
+    app.play_index(0);
+    app.fullscreen = true;
+    for tab in NOW_TABS {
+        app.now_tab = tab;
+        assert_eq!(app.now_tab(), tab, "this song and this server have the tab");
+        // `a` twice: the first press on Similar is what sends it looking.
+        for verb in [Action::AddToQueue, Action::AddToQueue, Action::AddNext, Action::PlayNow] {
+            app.handle_action(verb.clone());
+            let queued: Vec<&str> = app.queue.items.iter().map(|row| row.filepath.as_str()).collect();
+            assert_eq!(queued, ["playing"], "{verb:?} on {tab:?}");
+        }
     }
-    assert_eq!(app.volume, 1.0);
-    for _ in 0..40 {
-        app.handle_action(Action::VolumeDown);
-    }
-    assert_eq!(app.volume, 0.0);
-}
 
-#[test]
-fn seeking_backward_never_goes_negative() {
-    let mut app = connected_app();
-    app.status.source = "http://host/a.mp3".into();
-    app.status.position = 2.0;
-    assert_eq!(
-        app.handle_action(Action::SeekBackward),
-        vec![Effect::Audio(AudioCmd::Seek(0.0))]
-    );
-}
-
-#[test]
-fn seeking_while_idle_does_nothing() {
-    let mut app = connected_app();
-    assert!(app.handle_action(Action::SeekForward).is_empty());
-}
-
-#[test]
-fn the_tunnel_path_reaches_the_header_and_resets_with_the_session() {
-    use crate::quickconnect::TunnelPath;
-    let mut app = connected_app();
-    let id = format!("{}abc123", crate::quickconnect::TUNNEL_ID_PREFIX);
-    // A direct-URL session refuses tunnel verdicts outright: the tunnels
-    // the queue keeps open report on, and their paths belong to nobody
-    // here.
-    app.apply_event(Event::TunnelPath { id: id.clone(), path: TunnelPath::Relay });
-    assert_eq!(app.tunnel_path, None, "a direct session wears no tunnel badge");
-
-    app.session.server_id = id.clone();
-    app.apply_event(Event::TunnelPath { id: id.clone(), path: TunnelPath::Relay });
-    assert_eq!(app.tunnel_path, Some(TunnelPath::Relay));
-    app.apply_event(Event::TunnelPath { id: id.clone(), path: TunnelPath::Direct });
-    assert_eq!(app.tunnel_path, Some(TunnelPath::Direct));
-    // Another tunnel's verdict is not this session's.
-    app.apply_event(Event::TunnelPath { id: format!("{}other", crate::quickconnect::TUNNEL_ID_PREFIX), path: TunnelPath::Relay });
-    assert_eq!(app.tunnel_path, Some(TunnelPath::Direct));
-    // The words the header will use.
-    assert_eq!(TunnelPath::Direct.label(), "direct");
-    assert_eq!(TunnelPath::Relay.label(), "relay");
-    assert_eq!(TunnelPath::Reconnecting.label(), "reconnecting…");
-    // A fresh session starts with no verdict — a direct server would
-    // otherwise wear the last tunnel's badge.
-    app.apply_event(Event::Connected {
-        server: "http://direct:3000".into(),
-        id: "http://direct:3000".into(),
-        username: None,
-        token: None,
-        ping: Box::new(crate::api::types::Ping::default()),
-    });
-    assert_eq!(app.tunnel_path, None);
+    app.now_tab = NowTab::Discover;
+    assert!(app.now_discover.as_ref().is_some_and(|shown| shown.pending), "it was still looking");
+    let generation = app.session_gen();
+    app.apply_event(Event::Discover { tracks: vec![near("near", 0.9)], note: None, seed: "playing".into(), generation });
+    app.handle_action(Action::AddToQueue);
+    assert_eq!(app.queue.items.last().unwrap().filepath, "near", "the row in hand");
+    app.fullscreen = false;
+    app.handle_action(Action::AddToQueue);
+    assert_eq!(app.queue.items.last().unwrap().filepath, "hidden", "in sight again");
 }
 
 #[test]
@@ -942,7 +920,7 @@ fn a_failed_browse_takes_its_column_back_with_it() {
         app.files.state.select(Some(0));
         let effects = app.handle_action(Action::Activate);
         assert!(
-            effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Browse(p)) if p == "library/Air")),
+            effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Browse { path, .. }) if path == "library/Air")),
             "the click asks the server"
         );
         assert_eq!(app.path, "library/Air");
@@ -950,7 +928,7 @@ fn a_failed_browse_takes_its_column_back_with_it() {
 
         assert!(app.files.entries.is_empty() && app.files.loading, "waiting, not showing stale rows");
 
-        app.apply_event(Event::Error("tunnel died".into()));
+        app.apply_event(folder_failed(&app, "library/Air"));
         assert_eq!(app.path, "", "the failed browse walks its path back");
         assert!(app.files.trail.is_empty(), "and takes its column with it");
         // The rows come back off that column: the way in emptied the pane so
@@ -963,11 +941,11 @@ fn a_failed_browse_takes_its_column_back_with_it() {
     app.files.set(listing());
     app.files.state.select(Some(0));
     app.handle_action(Action::Activate);
-    app.apply_event(Event::Listing(Box::new(crate::api::types::DirListing {
+    app.apply_event(listed(&app, crate::api::types::DirListing {
         path: "/library/Air/".into(),
         directories: Vec::new(),
         files: Vec::new(),
-    })));
+    }));
     assert_eq!(app.path, "library/Air");
     // An unrelated error later must not undo a browse that already landed.
     app.apply_event(Event::Error("art fetch failed".into()));
@@ -985,6 +963,16 @@ fn waveforms_asked(effects: &[Effect]) -> Vec<String> {
         .collect()
 }
 
+/// A song of the test server's, as its shape is filed.
+fn here(path: &str) -> SeedKey {
+    SeedKey::new(&item(path).origin, path)
+}
+
+/// The answer to the ask for its shape.
+fn shape_of(path: &str, bars: Option<Vec<u8>>, settled: bool) -> Event {
+    Event::Waveform { filepath: path.into(), origin: item(path).origin, bars, settled }
+}
+
 #[test]
 fn a_waveform_is_asked_for_once_per_track() {
     let mut app = connected_app();
@@ -998,13 +986,13 @@ fn a_waveform_is_asked_for_once_per_track() {
     let effects = app.play_index(0);
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
 
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: Some(vec![7; 800]), settled: true });
-    assert_eq!(app.waveforms.get("a").unwrap().as_ref().unwrap().len(), 800);
+    app.apply_event(shape_of("a", Some(vec![7; 800]), true));
+    assert_eq!(app.waveforms.get(&here("a")).unwrap().as_ref().unwrap().len(), 800);
 
     // And a server with nothing to give is remembered just as firmly — a
     // track with no shape must not be re-asked on every replay.
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: true });
-    assert!(app.waveforms.get("a").unwrap().is_none());
+    app.apply_event(shape_of("a", None, true));
+    assert!(app.waveforms.get(&here("a")).unwrap().is_none());
     assert!(waveforms_asked(&app.play_index(0)).is_empty());
 }
 
@@ -1018,8 +1006,8 @@ fn a_shape_nobody_answered_for_is_asked_for_again() {
     app.replace_queue(vec![track("a")]);
     assert!(waveforms_asked(&app.handle_action(Action::PlayPause)).contains(&"a".to_string()));
 
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: false });
-    assert!(!app.waveforms.contains_key("a"), "nothing was learned, so nothing is remembered");
+    app.apply_event(shape_of("a", None, false));
+    assert!(!app.waveforms.contains_key(&here("a")), "nothing was learned, so nothing is remembered");
     assert!(
         waveforms_asked(&app.play_index(0)).contains(&"a".to_string()),
         "and playing it again asks again"
@@ -1027,7 +1015,7 @@ fn a_shape_nobody_answered_for_is_asked_for_again() {
 
     // A settled "no shape" still stops the asking — the two must not have
     // been collapsed the other way round either.
-    app.apply_event(Event::Waveform { filepath: "a".into(), bars: None, settled: true });
+    app.apply_event(shape_of("a", None, true));
     assert!(waveforms_asked(&app.play_index(0)).is_empty());
 }
 
@@ -1047,10 +1035,10 @@ fn the_next_tracks_waveform_is_fetched_before_it_plays() {
 
     // It lands while the first track is still on, and is waiting when the
     // second starts — which is the whole point.
-    app.apply_event(Event::Waveform { filepath: "b".into(), bars: Some(vec![9; 800]), settled: true });
+    app.apply_event(shape_of("b", Some(vec![9; 800]), true));
     let effects = app.handle_action(Action::NextTrack);
     assert!(waveforms_asked(&effects).is_empty(), "already in hand: {effects:?}");
-    assert!(app.waveforms.get("b").unwrap().is_some());
+    assert!(app.waveforms.get(&here("b")).unwrap().is_some());
 }
 
 #[test]
@@ -1060,7 +1048,7 @@ fn a_queue_edit_moves_the_prefetch_with_it() {
     let mut app = connected_app();
     app.replace_queue(vec![track("a"), track("b")]);
     app.handle_action(Action::PlayPause);
-    assert!(app.waveforms.contains_key("b"));
+    assert!(app.waveforms.contains_key(&here("b")));
 
     // Drop 'b' and put 'c' in its place.
     app.queue.state.select(Some(1));
@@ -1069,6 +1057,99 @@ fn a_queue_edit_moves_the_prefetch_with_it() {
     app.push_queue(track("c"));
     let effects = app.handle_action(Action::JumpToPlaying);
     assert!(waveforms_asked(&effects).contains(&"c".to_string()), "{effects:?}");
+}
+
+/// Two servers with a song under one path: the second played in the first
+/// one's shape, and was never asked for its own.
+#[test]
+fn a_waveform_belongs_to_its_server() {
+    let mut app = connected_app();
+    app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), ..faraway() });
+    app.push_queue(track("music/a.mp3"));
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    let effects = app.handle_action(Action::PlayPause);
+    assert_eq!(waveforms_asked(&effects), ["music/a.mp3", "music/a.mp3"], "each server for its own");
+    app.apply_event(shape_of("music/a.mp3", Some(vec![1; 800]), true));
+    assert_eq!(app.playing_shape(), Some([1; 800].as_slice()));
+
+    app.handle_action(Action::NextTrack);
+    assert_eq!(app.playing_shape(), None, "a plain bar until office says");
+    let office = |bars: Option<Vec<u8>>, settled: bool| Event::Waveform {
+        filepath: "music/a.mp3".into(),
+        origin: at(OFFICE, "music/a.mp3").origin,
+        bars,
+        settled,
+    };
+    // One that went unanswered gives back its own slot alone.
+    app.apply_event(office(None, false));
+    assert!(app.waveforms.get(&here("music/a.mp3")).is_some_and(Option::is_some));
+    app.apply_event(office(Some(vec![2; 800]), true));
+    assert_eq!(app.playing_shape(), Some([2; 800].as_slice()));
+    // And the first one's again, late, is not taken for it.
+    app.apply_event(shape_of("music/a.mp3", Some(vec![3; 800]), true));
+    assert_eq!(app.playing_shape(), Some([2; 800].as_slice()));
+}
+
+/// A song played while its server is on its way: the ask went to the client
+/// of the server left, where the new one does not answer, and what came was
+/// filed as the new one's. A connected server's songs are asked of it by its
+/// address as well, but where that is a port its tunnel has left: another may
+/// have it next, and the session's token with it.
+#[test]
+fn a_shape_is_asked_of_no_other_server() {
+    let by_address = |effects: &[Effect], server: &str| {
+        let asked = |e: &Effect| matches!(e, Effect::Api(ApiCmd::Waveform { reach: Some(reach), .. }) if reach.base == server);
+        assert!(effects.iter().any(asked), "of {server}, by its address: {effects:?}");
+    };
+    let mut app = connected_app();
+    app.push_queue(track("music/a.mp3"));
+    by_address(&app.play_index(0), "http://host:3000");
+
+    let mut app = connected_app();
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.adopt_server(office_session(), None);
+    by_address(&app.play_index(0), OFFICE);
+    // One that has no address yet is asked for nothing.
+    app.waveforms.clear();
+    app.session.server.clear();
+    assert!(app.fetch_waveform("music/a.mp3", &at(OFFICE, "music/a.mp3").origin).is_none());
+
+    let mut app = connected_app();
+    let (left, now) = ("http://127.0.0.1:4242", "http://127.0.0.1:5151");
+    let (token, tunnel_code) = (Some("t".into()), Some("mstr1:far".into()));
+    app.session = Session { server: left.into(), server_id: FARAWAY.into(), token, tunnel_code, ..Default::default() };
+    app.tunnels.insert(FARAWAY.into(), tunnel_up(now));
+    let row = at(FARAWAY, "music/a.mp3").origin;
+    assert!(app.fetch_waveform("music/a.mp3", &row).is_none());
+    app.session.server = now.into();
+    by_address(&Vec::from_iter(app.fetch_waveform("music/a.mp3", &row)), now);
+}
+
+/// A server given another address while its song plays keeps the shape under
+/// the playhead. One still out, whose answer goes by the old name, is asked
+/// for again, the playing song's too: a song's start alone asked for that,
+/// and its bar stayed plain to the end.
+#[test]
+fn a_server_given_another_address_keeps_its_shapes() {
+    const MOVED: &str = "http://host.lan:3000";
+    for landed in [true, false] {
+        let mut app = connected_app();
+        app.replace_queue(vec![track("a"), track("b")]);
+        app.handle_action(Action::PlayPause);
+        if landed {
+            app.apply_event(shape_of("a", Some(vec![1; 800]), true));
+        }
+        app.rename_server("http://host:3000", MOVED);
+        let shape = [1; 800];
+        assert_eq!(app.playing_shape(), landed.then_some(shape.as_slice()));
+        let kept: &[SeedKey] = &[SeedKey::new(&at(MOVED, "a").origin, "a")];
+        assert_eq!(app.waveform_order, if landed { kept } else { &[] });
+        let asked = waveforms_asked(&app.apply_event(Event::PlaylistNames { seq: 0, names: None }));
+        assert_eq!(asked, if landed { vec!["b"] } else { vec!["a", "b"] });
+        let anew = Event::Waveform { filepath: "a".into(), origin: at(MOVED, "a").origin, bars: Some(vec![1; 800]), settled: true };
+        app.apply_event(anew);
+        assert_eq!(app.playing_shape(), Some(shape.as_slice()));
+    }
 }
 
 #[test]
@@ -1090,12 +1171,8 @@ fn opening_a_folder_spins_instead_of_showing_the_one_you_left() {
     assert!(app.files.entries.is_empty(), "the folder you left is not the folder you opened");
     assert!(app.files.loading, "and the wait says so");
 
-    // Which is what puts the spinner on screen rather than a claim about
-    // the new folder's contents.
-    let hint = crate::tui::ui::empty_hint(&app);
-    assert!(hint.contains("loading"), "got {hint:?}");
 
-    app.apply_event(Event::Listing(Box::new(listing("library/Air", &[], &["a.mp3"]))));
+    app.apply_event(listed(&app, listing("library/Air", &[], &["a.mp3"])));
     assert!(!app.files.loading);
     assert_eq!(app.files.entries.len(), 2, "'..' and the track");
 }
@@ -1111,92 +1188,10 @@ fn near(path: &str, similarity: f64) -> crate::api::types::SimilarTrack {
 
 /// Put the cursor on the full-screen view's Discover tab.
 fn on_the_now_discover_tab(app: &mut App) {
-    app.handle_action(Action::ToggleNowPlaying);
+    app.fullscreen = !app.fullscreen;
     while app.now_tab() != NowTab::Discover {
         app.handle_action(Action::NowTabNext);
     }
-}
-
-#[test]
-fn the_discover_tab_asks_what_to_look_around_from_before_anything_else() {
-    // The step that lets you ask about a track without playing it — which
-    // the full-screen panel cannot do, since it follows the speakers.
-    let mut app = connected_app();
-    app.replace_queue(vec![track("playing")]);
-    app.play_index(0);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-    assert_eq!(*app.discover_node(), DiscoverNode::Root);
-    assert_eq!(labels(&app), vec!["What's playing", "Choose a song…"]);
-
-    // Taking what's playing settles the seed and offers the two ways of
-    // looking — no request yet, both menus are static.
-    let effects = app.handle_action(Action::Activate);
-    assert!(effects.is_empty(), "choosing a seed asks the server nothing: {effects:?}");
-    assert_eq!(*app.discover_node(), DiscoverNode::Mode);
-    assert_eq!(app.discover_seed.as_ref().unwrap().filepath, "playing");
-    assert_eq!(labels(&app), vec!["..", "Similar tracks", "Similar artists"]);
-
-    // And then a list, which does cost one.
-    app.discover.state.select(Some(1));
-    let effects = app.handle_action(Action::Activate);
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::Api(ApiCmd::Discover { node: DiscoverNode::Tracks, dest: DiscoverDest::Browser, seed })]
-            if seed.filepath == "playing"
-    ));
-
-    // Back walks out a level at a time, and both menus come back without
-    // asking again.
-    app.handle_action(Action::Back);
-    assert_eq!(*app.discover_node(), DiscoverNode::Mode);
-    assert!(app.handle_action(Action::Back).is_empty());
-    assert_eq!(*app.discover_node(), DiscoverNode::Root);
-}
-
-#[test]
-fn a_discover_seed_can_be_pointed_at_rather_than_played() {
-    let mut app = connected_app();
-    browsing(&mut app, &["curious"], 0);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-
-    app.handle_action(Action::Down); // "Choose a song…"
-    app.handle_action(Action::Activate);
-    assert_eq!(app.capture, Some(Capture::Discover));
-    assert_eq!(app.tab, Tab::Files, "and it puts you where the songs are");
-
-    let effects = app.handle_action(Action::Activate);
-    assert!(
-        !effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::Play { .. }))),
-        "pointing at a track is not playing it"
-    );
-    assert!(app.queue.items.is_empty(), "nor queueing it");
-
-    // Back on the tab, on the seed just chosen, asking which way to look.
-    assert_eq!(app.tab, Tab::Discover);
-    assert_eq!(*app.discover_node(), DiscoverNode::Mode);
-    assert_eq!(app.discover_seed.as_ref().unwrap().filepath, "curious");
-    assert_eq!(app.capture, None, "one track, then it disarms");
-}
-
-#[test]
-fn how_close_leads_the_row_rather_than_where_it_sits() {
-    // The rows arrive in order, so a rank says nothing a position does not.
-    let mut app = connected_app();
-    app.replace_queue(vec![track("playing")]);
-    app.play_index(0);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-    app.handle_action(Action::Activate); // seed: what's playing
-    app.discover.state.select(Some(1));
-    app.handle_action(Action::Activate); // similar tracks
-
-    app.apply_event(Event::Discover {
-        node: DiscoverNode::Tracks,
-        data: DiscoverData::Tracks(vec![near("near-one", 0.9412), near("near-two", 0.836)]),
-        note: None,
-        dest: DiscoverDest::Browser,
-        seed: "playing".into(),
-    });
-    assert_eq!(labels(&app), vec!["..", " 94%  near-one", " 84%  near-two"]);
 }
 
 #[test]
@@ -1212,11 +1207,10 @@ fn the_full_screen_panel_still_just_follows_the_speakers() {
     assert_eq!(app.now_discover.as_ref().unwrap().seed, "first");
 
     app.apply_event(Event::Discover {
-        node: DiscoverNode::Tracks,
-        data: DiscoverData::Tracks(vec![near("near-one", 0.94), near("near-two", 0.9)]),
+        tracks: vec![near("near-one", 0.94), near("near-two", 0.9)],
         note: None,
-        dest: DiscoverDest::NowPlaying,
         seed: "first".into(),
+        generation: app.session_gen(),
     });
     assert_eq!(app.now_discover.as_ref().unwrap().tracks.len(), 2);
 
@@ -1230,24 +1224,179 @@ fn the_full_screen_panel_still_just_follows_the_speakers() {
     app.handle_action(Action::NextTrack);
     assert_eq!(app.now_discover.as_ref().unwrap().seed, "second");
     app.apply_event(Event::Discover {
-        node: DiscoverNode::Tracks,
-        data: DiscoverData::Tracks(vec![near("stale", 0.5)]),
+        tracks: vec![near("stale", 0.5)],
         note: None,
-        dest: DiscoverDest::NowPlaying,
         seed: "first".into(),
+        generation: app.session_gen(),
     });
     assert!(app.now_discover.as_ref().unwrap().tracks.is_empty());
     assert!(app.now_discover.as_ref().unwrap().pending);
+}
 
-    // And the browser tab's reply never lands here.
-    app.apply_event(Event::Discover {
-        node: DiscoverNode::Tracks,
-        data: DiscoverData::Tracks(vec![near("browser", 0.8)]),
-        note: None,
-        dest: DiscoverDest::Browser,
-        seed: "second".into(),
-    });
+/// The songs whose neighbours these effects ask for.
+fn looks_asked(effects: &[Effect]) -> Vec<String> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Discover { seed, .. }) => Some(seed.filepath.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The Similar tab opened by its number, and what that asks.
+fn open_similar(app: &mut App) -> Vec<String> {
+    app.fullscreen = true;
+    let at = app.now_tabs().iter().position(|tab| *tab == NowTab::Discover).expect("the tab stands");
+    looks_asked(&app.handle_action(Action::SelectNowTab(at)))
+}
+
+/// A look for `seed`'s neighbours that found nobody to answer it.
+fn look_lost(app: &App, seed: &str) -> Event {
+    Event::DiscoverFailed { seed: seed.into(), generation: app.session_gen(), why: "could not reach server".into() }
+}
+
+/// Row `index` started, with what the shell's funnel adds to it.
+fn play_settled(app: &mut App, index: usize) -> Vec<Effect> {
+    let effects = app.play_index(index);
+    app.settle(effects)
+}
+
+/// Office answers, and it can say what is similar.
+fn office_with_similar() -> Event {
+    let ping = crate::api::types::Ping { vpaths: vec!["music".into()], discovery: true, ..Default::default() };
+    Event::Connected {
+        server: OFFICE.into(),
+        id: OFFICE.into(),
+        username: None,
+        token: Some("ot".into()),
+        ping: Box::new(ping),
+    }
+}
+
+/// Similar opened while the server was down said so and never asked again,
+/// not when the server was back and the tab was opened anew: the failed look
+/// went on standing for the answer. And asked again on the spot, it would be
+/// asked for after every event, for as long as the server is down.
+#[test]
+fn a_look_that_failed_is_asked_again_when_the_tab_is_opened_again_and_not_before() {
+    let mut app = connected_app();
+    app.replace_queue(vec![track("first"), track("second")]);
+    app.play_index(0);
+    assert_eq!(open_similar(&mut app), ["first"]);
+
+    let lost = look_lost(&app, "first");
+    assert!(looks_asked(&app.apply_event(lost)).is_empty());
+    let shown = app.now_discover.as_ref().unwrap();
+    assert_eq!((shown.pending, shown.failed, shown.note.as_deref()), (false, true, Some(LOOK_LOST)));
+    assert!(app.message.as_ref().is_some_and(|m| m.text == "could not reach server"), "{:?}", app.message);
+    for _ in 0..3 {
+        assert!(looks_asked(&app.apply_event(Event::PlaylistNames { seq: 0, names: None })).is_empty());
+        assert!(looks_asked(&app.handle_action(Action::Down)).is_empty());
+    }
+
+    app.handle_action(Action::SelectNowTab(0));
+    assert_eq!(open_similar(&mut app), ["first"], "opened again");
     assert!(app.now_discover.as_ref().unwrap().pending);
+    assert!(looks_asked(&app.apply_event(Event::PlaylistNames { seq: 0, names: None })).is_empty(), "once");
+
+    // The server's own "nothing close" is an answer, and is kept.
+    app.apply_event(Event::Discover {
+        tracks: Vec::new(),
+        note: Some("nothing in your library sounds like this".into()),
+        seed: "first".into(),
+        generation: app.session_gen(),
+    });
+    app.handle_action(Action::SelectNowTab(0));
+    assert!(open_similar(&mut app).is_empty(), "it has been answered");
+
+    // Another song is another question, wherever the last one ended.
+    assert_eq!(looks_asked(&app.handle_action(Action::NextTrack)), ["second"]);
+    let lost = look_lost(&app, "second");
+    app.apply_event(lost);
+    assert_eq!(looks_asked(&play_settled(&mut app, 0)), ["first"]);
+}
+
+/// Any ask's failure ended the look too, and so did a 401 to another
+/// server's token: the tab said that the look had not come back, with its
+/// answer on the way.
+#[test]
+fn only_its_own_failure_ends_a_look() {
+    let looking = || {
+        let mut app = connected_app();
+        app.replace_queue(vec![track("first")]);
+        app.play_index(0);
+        assert_eq!(open_similar(&mut app), ["first"]);
+        app
+    };
+    let mut app = looking();
+    for other in [Event::Error("couldn't rename Road: gone".into()), refused_to("another server's"), look_lost(&app, "second")] {
+        app.apply_event(other);
+        assert!(app.now_discover.as_ref().unwrap().pending, "still out");
+    }
+    // One to the session's own, which it was asked with, is its end; and to
+    // the one it was asked with, where the session has a newer one by now.
+    for renewed in [false, true] {
+        let mut app = looking();
+        if renewed {
+            app.session.token = Some("newer".into());
+        }
+        app.apply_event(refused_to("tok"));
+        assert!(app.now_discover.as_ref().unwrap().failed, "renewed: {renewed}");
+    }
+}
+
+/// A server was switched to with Similar open: the last one's neighbours
+/// stayed under the song, and a song the two servers have by one path took
+/// the last one's answer for its own. Neither server is asked about a song
+/// of the other.
+#[test]
+fn similar_songs_belong_to_the_server_they_were_asked_of() {
+    let mut app = connected_app();
+    app.push_queue(track("music/a.mp3"));
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.play_index(0);
+    assert_eq!(open_similar(&mut app), ["music/a.mp3"]);
+    let left = app.session_gen();
+    let answer = |of: &str, generation: u64| Event::Discover {
+        tracks: vec![near(of, 0.9)],
+        note: None,
+        seed: "music/a.mp3".into(),
+        generation,
+    };
+    app.apply_event(answer("music/theirs.mp3", left));
+    assert_eq!(app.now_discover.as_ref().unwrap().tracks.len(), 1);
+
+    app.adopt_server(office_session(), None);
+    assert!(app.now_discover.is_none(), "the last server's songs went with it");
+    let effects = app.apply_event(office_with_similar());
+    assert!(app.playing_elsewhere() && app.on_now_discover());
+    assert!(looks_asked(&effects).is_empty() && app.now_discover.is_none(), "office does not know that song");
+
+    // Its own of the same path it is asked about, and the late answer of the
+    // server left is not taken for its.
+    assert_eq!(looks_asked(&app.handle_action(Action::NextTrack)), ["music/a.mp3"]);
+    app.apply_event(answer("music/theirs.mp3", left));
+    app.apply_event(Event::DiscoverFailed { seed: "music/a.mp3".into(), generation: left, why: "gone".into() });
+    let shown = app.now_discover.as_ref().unwrap();
+    assert!(shown.pending && shown.tracks.is_empty(), "{shown:?}");
+    app.apply_event(answer("music/ours.mp3", app.session_gen()));
+    assert_eq!(app.now_discover.as_ref().unwrap().tracks[0].filepath, "music/ours.mp3");
+}
+
+/// While a server is on its way nothing is asked: where that Connect fails
+/// the question goes to the server left, and its answer stood for the new
+/// one's. Once it is there the open tab asks by itself.
+#[test]
+fn a_look_waits_for_the_server_to_come() {
+    let mut app = connected_app();
+    app.queue.push(at(OFFICE, "music/a.mp3"));
+    app.fullscreen = true;
+    app.now_tab = NowTab::Discover;
+    app.adopt_server(office_session(), None);
+    assert!(looks_asked(&play_settled(&mut app, 0)).is_empty(), "office has not answered");
+    let effects = app.apply_event(office_with_similar());
+    assert_eq!(looks_asked(&effects), ["music/a.mp3"]);
 }
 
 #[test]
@@ -1288,151 +1437,14 @@ fn back_at_the_root_drains_an_orphaned_column() {
 }
 
 #[test]
-fn fast_seek_presses_build_on_each_other_not_the_stale_status() {
-    let mut app = connected_app();
-    app.status.source = "http://host/a.mp3".into();
-    app.status.position = 10.0;
-    app.status.duration = 300.0;
-    // Status refreshes a few times a second; three quick presses used to
-    // read the same base and land as one minute instead of three.
-    assert_eq!(
-        app.handle_action(Action::SeekForwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(70.0))]
-    );
-    assert_eq!(
-        app.handle_action(Action::SeekForwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(130.0))]
-    );
-    assert_eq!(
-        app.handle_action(Action::SeekForwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(190.0))]
-    );
-    // Chaining banks nothing past the bar's end — minutes that do not
-    // exist would poison every press that followed.
-    for _ in 0..3 {
-        app.handle_action(Action::SeekForwardFar);
-    }
-    assert_eq!(
-        app.handle_action(Action::SeekForwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(300.0))]
-    );
-    // Once the audio thread is done with that seek, the status after it
-    // hands the base back to reality — here a landing the engine's
-    // end-of-track runway clamp stopped short of the ask — and the next
-    // press moves from where playback actually is.
-    app.apply_event(Event::Seeked { target: 300.0 });
-    app.apply_event(Event::Status(PlayerStatus {
-        source: "http://host/a.mp3".into(),
-        position: 296.0,
-        duration: 300.0,
-        playing: true,
-        ..Default::default()
-    }));
-    assert_eq!(
-        app.handle_action(Action::SeekBackward),
-        vec![Effect::Audio(AudioCmd::Seek(291.0))]
-    );
-}
-
-/// What the audio thread says about one FLAC, at `position` seconds.
-fn flac_at(position: f64) -> Event {
-    Event::Status(PlayerStatus {
-        source: "http://host/a.flac".into(),
-        position,
-        duration: 240.0,
-        playing: true,
-        ..Default::default()
-    })
-}
-
-#[test]
-fn a_press_builds_on_a_seek_still_in_flight_however_long_it_takes() {
-    let mut app = connected_app();
-    app.status.source = "http://host/a.flac".into();
-    app.status.position = 2.0;
-    app.status.duration = 240.0;
-    // `}}}` over a slow link (the PR #64 smoke, 2026-10-30): a FLAC with no
-    // seek table bisects over the network, two seconds a seek, so the
-    // audio thread runs the first alone and boils the other two down to
-    // the last behind it.
-    for _ in 0..3 {
-        app.handle_action(Action::SeekForwardFar);
-    }
-    // The first lands, says so, and its status comes; the newest is still
-    // out. The next press builds on it, not on where the first landed: once
-    // a 2.5 s window ran out, this one went to 2 s.
-    app.apply_event(Event::Seeked { target: 62.0 });
-    app.apply_event(flac_at(62.0));
-    assert_eq!(
-        app.handle_action(Action::SeekBackwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(122.0))]
-    );
-    // The seek that was in flight lands. It is not this goal's, so the goal
-    // stands through its status.
-    app.apply_event(Event::Seeked { target: 182.0 });
-    app.apply_event(flac_at(182.0));
-    assert_eq!(
-        app.handle_action(Action::SeekBackward),
-        vec![Effect::Audio(AudioCmd::Seek(117.0))]
-    );
-}
-
-#[test]
-fn quick_backward_presses_outlive_the_statuses_from_before_them() {
-    let mut app = connected_app();
-    app.status.source = "http://host/a.flac".into();
-    app.status.position = 182.0;
-    app.status.duration = 240.0;
-    // A status sent before the seek reached the audio thread stands past a
-    // backward goal already, and the old check took that for the seek
-    // having landed: the next press moved from 182 s again, and two
-    // presses went back one minute.
-    assert_eq!(
-        app.handle_action(Action::SeekBackwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(122.0))]
-    );
-    app.apply_event(flac_at(182.3));
-    assert_eq!(
-        app.handle_action(Action::SeekBackwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(62.0))]
-    );
-    app.apply_event(flac_at(182.6));
-    assert_eq!(
-        app.handle_action(Action::SeekBackwardFar),
-        vec![Effect::Audio(AudioCmd::Seek(2.0))]
-    );
-}
-
-#[test]
-fn a_seek_key_builds_on_a_click_or_a_restart_still_in_flight() {
-    let mut app = connected_app();
-    app.status.source = "http://host/a.mp3".into();
-    app.status.position = 10.0;
-    app.status.duration = 300.0;
-    assert_eq!(app.seek_to(150.0), vec![Effect::Audio(AudioCmd::Seek(150.0))]);
-    // Before the click lands, the status still says 10 s.
-    assert_eq!(
-        app.handle_action(Action::SeekForward),
-        vec![Effect::Audio(AudioCmd::Seek(155.0))]
-    );
-    // A restart is a seek too.
-    assert_eq!(app.handle_action(Action::PrevTrack), vec![Effect::Audio(AudioCmd::Seek(0.0))]);
-    assert_eq!(
-        app.handle_action(Action::SeekForward),
-        vec![Effect::Audio(AudioCmd::Seek(5.0))]
-    );
-}
-
-#[test]
 fn every_class_a_search_matched_is_reachable() {
     use crate::api::types::{SearchGroup, SearchTrack};
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(2));
+    app.select_tab(2);
     let hit = |p: &str| SearchTrack {
         name: p.to_string(),
         filepath: p.to_string(),
-        album_art_file: None,
-        metadata: TrackMetadata::default(),
+        ..Default::default()
     };
     app.search_submitted = Some("moon".into());
     app.apply_event(Event::SearchResults {
@@ -1492,136 +1504,9 @@ fn every_class_a_search_matched_is_reachable() {
 #[test]
 fn unauthorized_returns_to_the_connect_screen() {
     let mut app = connected_app();
-    app.apply_event(Event::Unauthorized);
+    app.apply_event(refused(&app));
     assert!(!app.connected);
     assert!(app.session.token.is_none());
-    assert_eq!(app.input_mode(), InputMode::Editing);
-}
-
-#[test]
-fn a_public_mode_server_picked_from_the_network_connects_outright() {
-    use crate::discovery::DiscoveredServer;
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    app.apply_event(Event::ServersDiscovered(vec![DiscoveredServer {
-        name: "Open Server".into(),
-        base_url: "http://192.168.1.5:3000".into(),
-        version: None,
-        quick_connect: false,
-    }]));
-    app.handle_action(Action::Submit);
-
-    app.apply_event(Event::Connected {
-        server: "http://192.168.1.5:3000".into(),
-        id: "http://192.168.1.5:3000".into(),
-        username: None,
-        token: None,
-        ping: Box::new(Default::default()),
-    });
-    assert!(app.connected, "no login step when the server doesn't want one");
-}
-
-#[test]
-fn the_first_screen_offers_both_ways_in() {
-    let mut app = App::new(None, None, None);
-    assert_eq!(app.connect.stage, ConnectStage::Choosing);
-    assert_eq!(CONNECT_METHODS.len(), 2);
-
-    // Direct is the default choice.
-    app.handle_action(Action::Submit);
-    assert_eq!(app.connect.stage, ConnectStage::Direct);
-
-    // Esc returns to the chooser, where Down picks Quick Connect.
-    app.handle_action(Action::Cancel);
-    assert_eq!(app.connect.stage, ConnectStage::Choosing);
-    app.handle_action(Action::Down);
-    app.handle_action(Action::Submit);
-    assert_eq!(app.connect.stage, ConnectStage::QuickConnect);
-}
-
-#[test]
-fn the_chooser_selection_stays_in_range() {
-    let mut app = App::new(None, None, None);
-    for _ in 0..5 {
-        app.handle_action(Action::Up);
-    }
-    assert_eq!(app.connect.choice, 0);
-    for _ in 0..5 {
-        app.handle_action(Action::Down);
-    }
-    assert_eq!(app.connect.choice, CONNECT_METHODS.len() - 1);
-}
-
-#[test]
-fn opening_quick_connect_starts_a_network_search() {
-    let mut app = App::new(None, None, None);
-    app.handle_action(Action::Down); // onto Quick Connect
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(app.connect.stage, ConnectStage::QuickConnect);
-    assert!(effects.contains(&Effect::Discover));
-    assert!(app.connect.searching);
-}
-
-#[test]
-fn choosing_a_discovered_server_connects_to_it_directly() {
-    use crate::discovery::DiscoveredServer;
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    app.apply_event(Event::ServersDiscovered(vec![DiscoveredServer {
-        name: "Living Room".into(),
-        base_url: "http://192.168.1.71:3999".into(),
-        version: None,
-        quick_connect: true,
-    }]));
-    assert!(!app.connect.searching);
-
-    // A server on this network needs no tunnel and no code.
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Connect {
-            server: "http://192.168.1.71:3999".into(),
-            identity: "http://192.168.1.71:3999".into(),
-            token: None,
-            self_signed: false,
-            peer: None,
-            local_token: None,
-        })]
-    );
-}
-
-#[test]
-fn late_discovery_results_do_not_move_the_cursor_off_the_paste_row() {
-    // Found live: the browse takes seconds, so a pasted code can be
-    // submitted before it answers. Row 0 means "paste" with an empty list
-    // and "first server" with a populated one, so the arriving results
-    // used to retarget Enter at a server the user never chose.
-    use crate::discovery::DiscoveredServer;
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    let code = crate::quickconnect::testing::sample_code();
-    for c in code.chars() {
-        app.handle_action(Action::Input(c));
-    }
-    assert!(app.connect.on_paste_row());
-
-    app.apply_event(Event::ServersDiscovered(vec![DiscoveredServer {
-        name: "Living Room".into(),
-        base_url: "http://192.168.1.71:3999".into(),
-        version: None,
-        quick_connect: true,
-    }]));
-    assert!(app.connect.on_paste_row(), "still aimed at the code the user pasted");
-
-    // …and Enter still dials the code rather than the newly-found server.
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::TunnelOpen {
-            id: crate::quickconnect::testing::sample_id(),
-            credential: code,
-        })]
-    );
 }
 
 #[test]
@@ -1630,146 +1515,37 @@ fn a_late_needs_login_cannot_unseat_a_live_session() {
     // had already connected, and dragged the connected UI to a login form
     // for a server the user had abandoned.
     let mut app = connected_app();
-    app.apply_event(Event::NeedsLogin { server: "http://192.168.1.71:3999".into() });
+    let left = "http://192.168.1.71:3999";
+    app.apply_event(Event::NeedsLogin { server: left.into(), id: left.into(), token: None });
     assert!(app.connected, "the live session survives");
     assert_eq!(app.session.server, "http://host:3000", "and stays on its own server");
 }
 
-#[test]
-fn typing_a_code_jumps_past_the_discovered_servers() {
-    use crate::discovery::DiscoveredServer;
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    app.apply_event(Event::ServersDiscovered(vec![DiscoveredServer {
-        name: "Living Room".into(),
-        base_url: "http://host:3999".into(),
-        version: None,
-        quick_connect: true,
-    }]));
-    assert_eq!(app.connect.row, 0, "starts on the first server");
-
-    app.handle_action(Action::Input('m'));
-    assert!(app.connect.on_paste_row(), "typing means the user has a code");
-
-    // …and Enter now dials rather than connecting to the highlighted server.
-    let code = crate::quickconnect::testing::sample_code();
-    for c in code[1..].chars() {
-        app.handle_action(Action::Input(c));
-    }
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::TunnelOpen {
-            id: crate::quickconnect::testing::sample_id(),
-            credential: code,
-        })]
-    );
-}
-
-#[test]
-fn the_selection_cannot_run_past_the_paste_row() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    for _ in 0..5 {
-        app.handle_action(Action::Down);
-    }
-    assert_eq!(app.connect.row, app.connect.paste_row());
-}
-
-#[test]
-fn pasting_a_pairing_code_dials_the_tunnel() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
+/// A session on the sample pairing code with its tunnel asked for, which is
+/// what a launch on a saved tunnel server does: the app, the code's identity
+/// and the code.
+fn dialling() -> (App, String, String) {
     let code = crate::quickconnect::testing::sample_code();
     let id = crate::quickconnect::testing::sample_id();
-    for c in code.chars() {
-        app.handle_action(Action::Input(c));
-    }
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(effects, vec![Effect::Api(ApiCmd::TunnelOpen { id: id.clone(), credential: code })]);
-    assert!(app.connecting);
-    assert_eq!(app.pending_tunnel.as_deref(), Some(id.as_str()), "waiting on that tunnel");
-    assert_eq!(app.session.server_id, id, "filed under the code's identity from the start");
-    assert_eq!(app.tunnels.get(&id), Some(&TunnelState::Dialling));
-
-    // The tunnel comes up: the session connects through it, and every
-    // request over the bridge carries its loopback token.
-    let effects = app.apply_event(Event::TunnelUp {
-        id: id.clone(),
-        local_url: "http://127.0.0.1:51234".into(),
-        local_token: "lt".into(),
-    });
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Connect {
-            server: "http://127.0.0.1:51234".into(),
-            identity: id.clone(),
-            token: None,
-            self_signed: false,
-            peer: None,
-            local_token: Some("lt".into()),
-        })]
-    );
-    assert!(app.pending_tunnel.is_none());
-}
-
-#[test]
-fn a_code_that_is_not_one_is_refused_before_any_dial() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    for c in "mstr1:abc".chars() {
-        app.handle_action(Action::Input(c));
-    }
-    assert!(app.handle_action(Action::Submit).is_empty());
-    assert!(!app.connecting);
-    assert!(app.message.as_ref().is_some_and(|m| m.text.contains("pairing code")), "{:?}", app.message);
-}
-
-#[test]
-fn a_tunnel_the_queue_holds_open_is_used_rather_than_dialled_again() {
-    // Contract clause 38: the worker keeps a tunnel for the queue; a code
-    // pasted for that server connects through it at once.
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    let code = crate::quickconnect::testing::sample_code();
-    let id = crate::quickconnect::testing::sample_id();
-    app.tunnels.insert(
-        id.clone(),
-        TunnelState::Up {
-            local_url: "http://127.0.0.1:4000".into(),
-            local_token: "lt".into(),
-            status: crate::quickconnect::TunnelStatus::Connected,
-            path: None,
-        },
-    );
-    for c in code.chars() {
-        app.handle_action(Action::Input(c));
-    }
-    let effects = app.handle_action(Action::Submit);
+    let mut app = App::new(Some(id.clone()), None, None).with_tunnel(Some(code.clone()));
+    let effects = app.start();
     assert!(
-        matches!(effects.as_slice(), [Effect::Api(ApiCmd::Connect { server, identity, .. })]
-            if server == "http://127.0.0.1:4000" && *identity == id),
+        matches!(effects.as_slice(), [Effect::Api(ApiCmd::TunnelOpen { id: asked, .. })] if *asked == id),
         "{effects:?}"
     );
+    (app, id, code)
 }
 
 #[test]
-fn a_dial_that_fails_says_so_and_frees_the_form() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    let code = crate::quickconnect::testing::sample_code();
-    let id = crate::quickconnect::testing::sample_id();
-    for c in code.chars() {
-        app.handle_action(Action::Input(c));
-    }
-    app.handle_action(Action::Submit);
+fn a_dial_that_fails_says_so_and_stops_connecting() {
+    let (mut app, id, _) = dialling();
+    assert!(app.connecting);
     app.apply_event(Event::TunnelFailed {
         id: id.clone(),
         rejected: true,
         why: "tunnel handshake rejected — wrong or rotated connect secret".into(),
     });
     assert!(!app.connecting);
-    assert!(!app.connect.submitting);
     assert!(app.message.as_ref().is_some_and(|m| m.text.contains("rejected")), "{:?}", app.message);
     assert_eq!(
         app.tunnels.get(&id),
@@ -1782,39 +1558,15 @@ fn a_tunnel_session_is_remembered_by_identity_not_by_its_loopback_port() {
     // The bug this pins: the loopback bridge got saved as the server, so
     // the next run dialled a port that no longer existed, and the token
     // was filed under a URL that could never match again.
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    let code = crate::quickconnect::testing::sample_code();
-    let id = crate::quickconnect::testing::sample_id();
-    for c in code.chars() {
-        app.handle_action(Action::Input(c));
-    }
-    app.handle_action(Action::Submit);
-
+    let (mut app, id, code) = dialling();
     app.apply_event(Event::TunnelUp {
         id: id.clone(),
         local_url: "http://127.0.0.1:51234".into(),
         local_token: "lt".into(),
     });
-    // The server behind the tunnel wants a sign-in: the form aims at the
-    // bridge, the sign-in is filed under the identity and carries the
-    // bridge's token.
-    app.apply_event(Event::NeedsLogin { server: "http://127.0.0.1:51234".into() });
-    app.connect.username = "alice".into();
-    app.connect.password = "pw".into();
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Login {
-            server: "http://127.0.0.1:51234".into(),
-            identity: id.clone(),
-            username: "alice".into(),
-            password: "pw".into(),
-            self_signed: false,
-            local_token: Some("lt".into()),
-            peer: None,
-        })]
-    );
+    // The server behind the tunnel wants a sign-in, and gets one: the shell
+    // sends it to the bridge, filed under the identity.
+    app.apply_event(Event::NeedsLogin { server: "http://127.0.0.1:51234".into(), id: id.clone(), token: None });
     app.apply_event(Event::Connected {
         server: "http://127.0.0.1:51234".into(),
         id: id.clone(),
@@ -1835,16 +1587,10 @@ fn a_tunnel_session_is_remembered_by_identity_not_by_its_loopback_port() {
 fn a_public_tunnel_server_is_still_worth_saving() {
     // No login means no token and no username — but without the pairing
     // code stored, the server is unreachable next time.
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    for c in crate::quickconnect::testing::sample_code().chars() {
-        app.handle_action(Action::Input(c));
-    }
-    app.handle_action(Action::Submit);
-
+    let (mut app, id, _) = dialling();
     let effects = app.apply_event(Event::Connected {
         server: "http://127.0.0.1:5000".into(),
-        id: crate::quickconnect::testing::sample_id(),
+        id,
         username: None,
         token: None,
         ping: Box::new(Default::default()),
@@ -1855,10 +1601,9 @@ fn a_public_tunnel_server_is_still_worth_saving() {
 #[test]
 fn reconnecting_to_a_tunnel_server_dials_its_code_again() {
     let app = App::new(Some("mstream+iroh://endpointabc".into()), Some("tok".into()), None);
-    // The identity is not an address, so it must not reach the form or
-    // the endpoint — only the dialler.
+    // The identity is not an address, so it must not reach the endpoint —
+    // only the dialler.
     assert!(app.session.server.is_empty(), "nothing can be requested from an identity");
-    assert!(app.connect.server.is_empty(), "and it cannot be typed or edited");
 
     let mut app = app.with_tunnel(Some("mstr1:saved".into()));
     let effects = app.start();
@@ -2121,8 +1866,9 @@ fn a_stale_ticket_is_renewed_in_place_and_a_failure_waits_for_the_gap() {
         id: 3,
         answer: crate::api::types::DirectAnswer::Failed("Peer unreachable".into()),
     });
+    let failed = crate::clock::Instant::now();
     assert!(direct_asks(&app.tick_at(now + secs(60))).is_empty());
-    assert_eq!(direct_asks(&app.tick_at(now + secs(301))), vec![(3, false)]);
+    assert_eq!(direct_asks(&app.tick_at(failed + secs(301))), vec![(3, false)]);
 
     // A new ticket swaps in place: same port, only what is asked for from
     // now on carries the new token.
@@ -2173,7 +1919,7 @@ fn a_refused_guest_ticket_is_re_minted_at_once_and_the_proxy_serves_meanwhile() 
 fn a_peer_whose_tunnel_is_up_is_browsed_through_it_and_back_when_it_goes() {
     let mut app = federated_app();
     app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
-    app.tunnels.insert(nas(), tunnel_up("http://127.0.0.1:5000"));
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: "http://127.0.0.1:5000".into(), local_token: "lt".into() });
 
     let effects = app.adopt_server(
         Session { server: ATTIC.into(), server_id: nas(), token: Some("at".into()), peer: Some((ATTIC.into(), 3)), ..Default::default() },
@@ -2216,6 +1962,7 @@ fn a_peer_whose_tunnel_is_up_is_browsed_through_it_and_back_when_it_goes() {
         effects,
         vec![Effect::Api(ApiCmd::Retarget {
             identity: nas(),
+            session: nas(),
             server: ATTIC.into(),
             token: Some("at".into()),
             self_signed: false,
@@ -2245,7 +1992,7 @@ fn a_browsed_peer_goes_direct_when_its_own_tunnel_comes_up() {
         id: nas(),
         username: None,
         token: Some("at".into()),
-        ping: Box::new(Default::default()),
+        ping: Box::default(),
     });
     assert!(!app.session_is_direct());
 
@@ -2253,6 +2000,7 @@ fn a_browsed_peer_goes_direct_when_its_own_tunnel_comes_up() {
     assert!(
         effects.contains(&Effect::Api(ApiCmd::Retarget {
             identity: nas(),
+            session: nas(),
             server: "http://127.0.0.1:5000".into(),
             token: Some("guest-T1".into()),
             self_signed: false,
@@ -2269,7 +2017,7 @@ fn a_browsed_peer_goes_direct_when_its_own_tunnel_comes_up() {
 fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in() {
     let mut app = federated_app();
     app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
-    app.tunnels.insert(nas(), tunnel_up("http://127.0.0.1:5000"));
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: "http://127.0.0.1:5000".into(), local_token: "lt".into() });
     app.adopt_server(
         Session { server: ATTIC.into(), server_id: nas(), token: Some("at".into()), peer: Some((ATTIC.into(), 3)), ..Default::default() },
         None,
@@ -2279,11 +2027,12 @@ fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in()
         id: nas(),
         username: None,
         token: Some("guest-T1".into()),
-        ping: Box::new(Default::default()),
+        ping: Box::default(),
     });
 
-    app.apply_event(Event::Unauthorized);
+    app.apply_event(refused(&app));
     assert!(app.connected, "no sign-in form for a guest token");
+    assert!(app.files.loading, "the browser's first folder is still waited for");
     assert_eq!(app.direct.get(&nas()).and_then(|s| s.refused.clone()), Some("mstrfedg1:T1".into()));
     let now = crate::clock::Instant::now();
     assert_eq!(direct_asks(&app.tick_at(now)), vec![(3, true)]);
@@ -2291,6 +2040,3432 @@ fn a_401_on_a_direct_session_renews_the_ticket_instead_of_asking_for_a_sign_in()
     let effects = app.apply_event(granted("T2"));
     assert!(effects.contains(&Effect::Api(ApiCmd::TunnelCredential { id: nas(), credential: "mstrfedg1:T2".into() })));
     assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Retarget { token: Some(t), .. }) if t == "guest-T2")), "{effects:?}");
+}
+
+/// Browsing the peer: what a switch to it hands the App.
+fn nas_session() -> Session {
+    Session { server: ATTIC.into(), server_id: nas(), token: Some("at".into()), peer: Some((ATTIC.into(), 3)), ..Default::default() }
+}
+
+/// The peer's own tunnel up at port 5000, its ticket T1 in hand, and the
+/// session switched to it: the Connect over that tunnel is out.
+fn reaching_nas_directly() -> App {
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    let effects = app.adopt_server(nas_session(), Some("music".into()));
+    assert_eq!(connects(&effects), [(NAS_BRIDGE.to_string(), None, Some("guest-T1".to_string()))]);
+    app
+}
+
+const NAS_BRIDGE: &str = "http://127.0.0.1:5000";
+
+/// The Connects among `effects`: address, peer row id, token.
+fn connects(effects: &[Effect]) -> Vec<(String, Option<i64>, Option<String>)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Connect { server, peer, token, .. }) => Some((server.clone(), *peer, token.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The way through the parent's proxies, as [`connects`] tells it.
+fn through_attic() -> Vec<(String, Option<i64>, Option<String>)> {
+    vec![(ATTIC.to_string(), Some(3), Some("at".to_string()))]
+}
+
+/// A Connect over the peer's own tunnel wrote the tunnel's address into the
+/// session before anything had answered. When it failed and the tunnel then
+/// went, Try again asked that address, dead by now and with the parent's
+/// token, and said "offline" for as long as it was pressed.
+#[test]
+fn a_direct_connect_that_fails_leaves_the_session_at_its_parents_address() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(did_not_answer(&nas()));
+    assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+    assert!(!app.connecting);
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    assert_eq!(connects(&app.reconnect()), through_attic());
+}
+
+/// The session's address moves with the Connected alone, so a 401 of the
+/// server just left, landing while the Connect is out, would be read as the
+/// new session's: its parent's token dropped, "sign in again" said of a
+/// server nothing has asked yet. Read as the peer's own, as it was, it
+/// refused a good ticket.
+#[test]
+fn a_401_of_the_server_left_says_nothing_of_the_connect_that_is_out() {
+    let mut app = reaching_nas_directly();
+    app.message = None;
+    let event = refused(&app);
+    assert_eq!(form_after(&mut app, event), None, "no form");
+    assert!(app.connecting, "the Connect is still out");
+    assert_eq!(app.session.token.as_deref(), Some("at"));
+    assert!(app.message.is_none(), "{:?}", app.message);
+    assert_eq!(app.direct.get(&nas()).and_then(|s| s.refused.clone()), None, "the ticket is good");
+}
+
+/// A move onto the peer's tunnel was out when the session went elsewhere and
+/// came back. Its answer, landing while the new Connect is out, put the
+/// tunnel's address and the guest token into a session that may never ride
+/// them: the same dead address for Try again.
+#[test]
+fn a_move_answered_while_a_connect_is_out_moves_nothing() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(Event::Retargeted { identity: nas(), server: format!("{NAS_BRIDGE}/"), token: Some("guest-T1".into()) });
+    assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+}
+
+/// Nas picked, another server and then Nas again: it is connected twice, and
+/// its own tunnel comes up between the two answers. The second one says where
+/// the session goes, and the worker goes there as the App takes it: the move
+/// asked before it is over, whatever comes of that. Taken, the session would be
+/// on the tunnel, with the guest's token, and all that it asks would go by attic
+/// with attic's. The move asked after it moves the session.
+#[test]
+fn a_move_asked_before_the_session_was_connected_again_moves_nothing() {
+    let bridge = [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))];
+    for first in [moved("guest-T1"), not_moved()] {
+        let mut app = federated_app();
+        app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+        for picked in [nas_session(), office_session(), nas_session()] {
+            app.adopt_server(picked, None);
+        }
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        let up = Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+        assert_eq!(moves(&app.apply_event(up)), bridge);
+        assert_eq!(moves(&app.apply_event(connected_to(ATTIC, &nas(), "at"))), bridge, "asked again");
+        app.message = None;
+
+        assert!(app.apply_event(first).is_empty());
+        assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+        assert!(app.message.is_none() && app.move_retry.is_none(), "{:?}", app.message);
+        assert!(moves(&ticks(&mut app)).is_empty(), "the second is out");
+        app.apply_event(moved("guest-T1"));
+        assert!(app.session_is_direct());
+    }
+}
+
+/// A read's 401, to the token the session has.
+fn refused(app: &App) -> Event {
+    Event::Unauthorized { token: app.session.token.clone() }
+}
+
+/// A read's 401, to a token the session need not have.
+fn refused_to(token: &str) -> Event {
+    Event::Unauthorized { token: Some(token.into()) }
+}
+
+/// The Connect over the peer's own tunnel, answered with a 401.
+fn turned_away(guest: &str) -> Event {
+    Event::NeedsLogin { server: format!("{NAS_BRIDGE}/"), id: nas(), token: Some(guest.into()) }
+}
+
+/// The parent asks for a sign-in, on the way to its peer.
+fn attic_asks() -> Event {
+    Event::NeedsLogin { server: ATTIC.into(), id: nas(), token: Some("at".into()) }
+}
+
+fn declined() -> Event {
+    let answer = crate::api::types::DirectAnswer::Denied("federation is off there".into());
+    Event::DirectAccess { parent: ATTIC.into(), id: 3, answer }
+}
+
+/// The session seated on the peer's own tunnel.
+fn on_nas_directly() -> App {
+    let mut app = reaching_nas_directly();
+    app.apply_event(Event::Connected {
+        server: NAS_BRIDGE.into(),
+        id: nas(),
+        username: None,
+        token: Some("guest-T1".into()),
+        ping: Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() }),
+    });
+    assert!(app.session_is_direct());
+    app
+}
+
+/// Who asked, by its address, where the window's sign-in form opens on
+/// `event`: the shell looks at each before the App has it
+/// (`gui::servers::observe`), and asks the App whether a sign-in is wanted.
+/// Then the App has it.
+fn form_after(app: &mut App, event: Event) -> Option<String> {
+    let at = match &event {
+        Event::NeedsLogin { token, .. } if app.guest_turned_away(token) => None,
+        Event::NeedsLogin { server, id, token } if app.wants_sign_in(id, token) => Some(server.clone()),
+        Event::Unauthorized { token } if app.signed_out_by(token) => Some(app.session.server.clone()),
+        _ => None,
+    };
+    app.apply_event(event);
+    at
+}
+
+/// Nobody was asked to sign in, or the session would be neither up nor on its
+/// way ([`form_after`]): a password would go to another operator's server.
+fn no_form(app: &App) {
+    assert!(app.connected || app.connecting, "{:?}", app.message);
+}
+
+/// The sign-in the window's form sends for a session (`gui::servers::submit_form`):
+/// what was typed goes where the account's server stands now, under its
+/// identity, and names the peer it is made for. None while its tunnel is down.
+fn signing_in(app: &App, account: &str) -> Option<ApiCmd> {
+    let (server, local_token) = app.sign_in_address(account)?;
+    Some(ApiCmd::Login {
+        server,
+        identity: account.into(),
+        username: "paul".into(),
+        password: "pw".into(),
+        self_signed: false,
+        local_token,
+        peer: app.peer_behind(account),
+    })
+}
+
+/// Any ticket in hand was ridden, whatever was known of it: one the peer had
+/// refused, one past its day after a night asleep, one whose parent offers
+/// direct access no longer. Each got a 401 for its Connect. The parent's
+/// proxies serve until another ticket comes.
+#[test]
+fn a_guest_ticket_in_doubt_is_not_connected_with() {
+    type Doubt = fn(&mut App);
+    let doubts: [(&str, Doubt); 4] = [
+        ("refused", |app| app.direct.get_mut(&nas()).unwrap().refused = Some("mstrfedg1:T1".into())),
+        ("expired", |app| app.direct.get_mut(&nas()).unwrap().ticket = Some(guest("T1", 86_400, 0))),
+        ("declined", |app| app.direct.get_mut(&nas()).unwrap().denied = true),
+        ("no longer offered", |app| app.direct_offered.clear()),
+    ];
+    for (what, doubt) in doubts {
+        let mut app = federated_app();
+        app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+        app.tunnels.insert(nas(), tunnel_up(NAS_BRIDGE));
+        doubt(&mut app);
+        assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic(), "{what}");
+    }
+}
+
+/// A peer's wall answers a guest token it stopped honouring with a 401, and a
+/// Connect's 401 reads as "sign in": the form opened at the loopback address
+/// of the peer's own tunnel, where a password would go to another operator's
+/// server. The ticket is refused, and the parent's proxies take the session.
+#[test]
+fn a_peers_own_tunnel_asking_for_a_sign_in_sends_the_session_through_its_parent() {
+    let _en = english();
+    let mut app = reaching_nas_directly();
+    let effects = app.apply_event(turned_away("guest-T1"));
+    assert_eq!(connects(&effects), through_attic());
+    assert!(app.connecting);
+    no_form(&app);
+    assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some("Renewing access to Nas…"));
+    assert_eq!((app.session.server_id.clone(), app.session.peer.clone()), (nas(), Some((ATTIC.to_string(), 3))));
+    assert_eq!(direct_asks(&app.tick_at(crate::clock::Instant::now())), [(3, true)], "a re-mint, at once");
+    // The parent asking is another matter: its sign-in is its own.
+    assert_eq!(form_after(&mut app, attic_asks()).as_deref(), Some(ATTIC));
+}
+
+/// The parent declined direct access while the Connect was out, so the
+/// tunnel is off the App's list before the peer's answer lands. Looked for
+/// there alone, the address was anybody's, and the form opened at it.
+#[test]
+fn a_peers_tunnel_already_let_go_still_opens_no_form() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(declined());
+    assert!(!app.tunnels.contains_key(&nas()));
+    let effects = app.apply_event(turned_away("guest-T1"));
+    assert_eq!(connects(&effects), through_attic());
+    no_form(&app);
+
+    // The same of a session seated on it: the move to the proxies is out
+    // when a second read's 401 lands.
+    let mut app = on_nas_directly();
+    app.apply_event(refused(&app));
+    let effects = app.apply_event(declined());
+    assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::Retarget { peer: Some(3), .. }))), "{effects:?}");
+    app.apply_event(refused(&app));
+    assert!(app.connected, "the session stands");
+    no_form(&app);
+}
+
+/// The session went to another server while the peer's Connect was out. Its
+/// 401 filed the peer's identity under that server and put the form at the
+/// peer's tunnel, over a Connect that was well on its way.
+#[test]
+fn a_peers_tunnel_asking_after_the_session_left_changes_nothing() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(Session { server: ATTIC.into(), server_id: ATTIC.into(), token: Some("at".into()), ..Default::default() }, None);
+    app.message = None;
+    let effects = app.apply_event(turned_away("guest-T1"));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(app.session.server_id, ATTIC);
+    assert!(app.connecting && app.message.is_none(), "{:?}", app.message);
+    no_form(&app);
+    assert!(app.direct[&nas()].refused.is_some(), "the peer did refuse it");
+}
+
+/// A new ticket came while the Connect with the old one was out: the 401 is
+/// the old one's. Refused along with it, a good ticket would sit unused
+/// until the parent had minted yet another.
+#[test]
+fn a_ticket_newer_than_the_connect_is_not_refused_with_it() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(granted("T2"));
+    let effects = app.apply_event(turned_away("guest-T1"));
+    assert_eq!(app.direct[&nas()].refused, None);
+    assert_eq!(connects(&effects), [(NAS_BRIDGE.to_string(), None, Some("guest-T2".to_string()))], "asked with the new one");
+    // And refused in its turn, it is the parent's.
+    let effects = app.apply_event(turned_away("guest-T2"));
+    assert_eq!(connects(&effects), through_attic());
+    no_form(&app);
+}
+
+const OFFICE: &str = "http://office:3000";
+
+fn attic_session() -> Session {
+    Session { server: ATTIC.into(), server_id: ATTIC.into(), token: Some("at".into()), ..Default::default() }
+}
+
+fn office_session() -> Session {
+    Session { server: OFFICE.into(), server_id: OFFICE.into(), token: Some("ot".into()), ..Default::default() }
+}
+
+/// A song rated, put into a playlist or drawn with its cover while its server
+/// was on its way: the worker had the client of the server left still, which
+/// was asked for the song of that name, and kept the stars. The song's own is
+/// asked, by its address, or nobody. Where nobody was, the picker of the
+/// playlists waited all the same, and said "listing…" until it was closed.
+#[test]
+fn a_rating_a_playlist_and_a_cover_go_to_no_server_but_the_songs_own() {
+    let _en = english();
+    // Who is asked for a song of `server`'s, and with which token.
+    let asked = |app: &mut App, server: &str| -> Vec<Option<(String, Option<String>)>> {
+        let row = at(server, "music/a.mp3");
+        let mut effects = app.rate_track(&row.origin, "music/a.mp3", Some(8));
+        effects.extend(app.add_to_playlist(&row.origin, "music/a.mp3", "Mix"));
+        let mut covered = row;
+        covered.track.metadata.album_art = Some("aa.jpeg".into());
+        app.queue.push(covered);
+        app.art.clear();
+        effects.extend(app.fetch_queue_art(app.queue.items.len() - 1));
+        let whom = |effect: Effect| match effect {
+            Effect::Api(cmd) => cmd.reach().map(|reach| (reach.base.clone(), reach.token.clone())),
+            other => panic!("{other:?}"),
+        };
+        effects.into_iter().map(whom).collect()
+    };
+    let by = |base: &str, token: &str| vec![Some((base.to_string(), Some(token.to_string()))); 3];
+    let host = "http://host:3000";
+    let mut app = connected_app();
+    assert_eq!(asked(&mut app, host), [None, None, None], "its own client, while it is connected");
+    app.adopt_server(office_session(), None);
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "on its way");
+    app.apply_event(did_not_answer(OFFICE));
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "and offline");
+
+    // A tunnel's port is asked while the tunnel is its server's: another's
+    // may have it next.
+    let mut app = connected_app();
+    let bridge = "http://127.0.0.1:4242";
+    let (token, tunnel_code) = (Some("t".into()), Some("mstr1:far".into()));
+    app.adopt_server(Session { server_id: FARAWAY.into(), token, tunnel_code, ..Default::default() }, None);
+    app.session.server = bridge.into();
+    app.tunnels.insert("mstream+iroh://barn".into(), tunnel_up(bridge));
+    assert!(asked(&mut app, FARAWAY).is_empty());
+    assert!(app.message.as_ref().is_some_and(|m| m.text.contains("is offline")), "{:?}", app.message);
+    assert!(app.fetch_playlist_names(&at(FARAWAY, "music/a.mp3").origin).is_empty());
+    assert_eq!(app.playlist_names, PlaylistNames::Failed, "no answer is on its way");
+    app.tunnels.clear();
+    app.tunnels.insert(FARAWAY.into(), tunnel_up(bridge));
+    assert_eq!(asked(&mut app, FARAWAY), by(bridge, "t"));
+
+    // Nor is an address that takes no request made up for by the session's.
+    let mut app = connected_app();
+    app.servers.push(KnownServer { id: "nas:3000".into(), ..faraway() });
+    assert!(asked(&mut app, "nas:3000").is_empty());
+}
+
+/// The picker opened on a song, and on one of another server's before the
+/// names had come: the first one's, coming late, took the place of the
+/// second's, and a song was added to a playlist of a name its server may not
+/// have. Where they did not come, the second picker said that its own could
+/// not be listed.
+#[test]
+fn a_picker_lists_the_names_it_asked_for_itself() {
+    let names = |name: &str| Some(vec![name.to_string()]);
+    for late in [None, names("Road")] {
+        let mut app = connected_app();
+        app.servers.push(known_server(OFFICE));
+        let ask = |app: &mut App, server: &str| {
+            let effects = app.fetch_playlist_names(&at(server, "music/a.mp3").origin);
+            let [Effect::Api(ApiCmd::PlaylistNames { seq, .. })] = effects[..] else { panic!("{server}: {effects:?}") };
+            seq
+        };
+        let first = ask(&mut app, "http://host:3000");
+        let second = ask(&mut app, OFFICE);
+        app.apply_event(Event::PlaylistNames { seq: first, names: late.clone() });
+        assert_eq!(app.playlist_names, PlaylistNames::Unasked, "its own are on their way");
+        app.apply_event(Event::PlaylistNames { seq: second, names: names("Mix") });
+        app.apply_event(Event::PlaylistNames { seq: first, names: late });
+        assert_eq!(app.playlist_names, PlaylistNames::Listed(vec!["Mix".into()]));
+    }
+}
+
+/// What Auto DJ asks its server went to the server left as well, while the
+/// session was on its way to the DJ's: the songs picked there were queued as
+/// this one's, and Preview, what the server offers, its genres and Recently
+/// played were the other's. So were the genres while Auto DJ had no server
+/// yet and the one picked was not connected.
+#[test]
+fn auto_dj_asks_no_server_but_its_own() {
+    let _en = english();
+    let asked = |app: &mut App, server: &str| -> Vec<Option<(String, Option<String>)>> {
+        app.lane.pending = false;
+        app.dj_panel.sample_pending = false;
+        let mut effects = app.request_turn();
+        effects.extend(app.sample_dj());
+        effects.extend(app.probe_dj());
+        effects.extend(app.dj_want_recent(server));
+        effects.extend(app.dj_genres_ask(crate::api::types::GenreSource::Tag));
+        effects.extend(app.open_genre_picker());
+        let whom = |effect: Effect| match effect {
+            Effect::Api(cmd) => cmd.reach().map(|reach| (reach.base.clone(), reach.token.clone())),
+            other => panic!("{other:?}"),
+        };
+        effects.into_iter().map(whom).collect()
+    };
+    let by = |base: &str, token: &str| vec![Some((base.to_string(), Some(token.to_string()))); 6];
+    let host = "http://host:3000";
+    let mut app = connected_app();
+    app.arm_dj(host.into());
+    assert_eq!(asked(&mut app, host), vec![None; 6], "its own client, while it is connected");
+    app.adopt_server(office_session(), None);
+    app.arm_dj(OFFICE.into());
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "on its way");
+    app.apply_event(did_not_answer(OFFICE));
+    assert_eq!(asked(&mut app, OFFICE), by(OFFICE, "ot"), "and offline");
+
+    // A server whose tunnel is down is asked nothing. A turn is owed then,
+    // and the list of the genres, which was the session's, says why it has
+    // none.
+    app.servers.push(faraway());
+    app.arm_dj(FARAWAY.into());
+    assert!(asked(&mut app, FARAWAY).is_empty() && app.lane.owed);
+    let genres = app.dj_panel.genres.as_ref().expect("the list is open");
+    assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some("that server is not reachable yet")));
+
+    // Nor is another asked for the genres while there is no server for it.
+    let mut app = connected_app();
+    app.adopt_server(office_session(), None);
+    app.apply_event(did_not_answer(OFFICE));
+    let sheet: fn(&mut App) -> Vec<Effect> = |app| app.dj_genres_ask(GenreSource::Tag);
+    let picker: fn(&mut App) -> Vec<Effect> = App::open_genre_picker;
+    for open in [sheet, picker] {
+        assert!(open(&mut app).is_empty());
+        let genres = app.dj_panel.genres.as_ref().expect("the list is open");
+        let why = "Auto DJ needs a server — connect to one first.";
+        assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some(why)));
+    }
+}
+
+/// `id` did not answer its Connect, or took no such password.
+fn did_not_answer(id: &str) -> Event {
+    Event::ConnectFailed { id: id.into(), why: "no answer".into() }
+}
+
+/// A Connect answered, as the worker says it: `id` is the server browsed.
+fn connected_to(server: &str, id: &str, token: &str) -> Event {
+    let ping = Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
+    Event::Connected { server: server.into(), id: id.into(), username: None, token: Some(token.into()), ping }
+}
+
+/// Nas' answer to an account that sees `libraries` there.
+fn connected_seeing(libraries: &[&str]) -> Event {
+    let mut answer = connected_to(ATTIC, &nas(), "at");
+    let Event::Connected { ping, .. } = &mut answer else { unreachable!() };
+    ping.vpaths = libraries.iter().map(|name| name.to_string()).collect();
+    answer
+}
+
+/// The user went on to another server before the first had answered: the late
+/// answer seated the first one all the same, its folder asked for and its
+/// waits begun, under a Connect still out for the second. A tunnel that
+/// second one waited for then connected the first one through it, with the
+/// first one's token.
+#[test]
+fn a_server_answering_after_the_session_went_on_seats_nothing() {
+    for (server, id, token) in [(NAS_BRIDGE, nas(), "guest-T1"), (ATTIC, nas(), "at"), (ATTIC, ATTIC.into(), "at")] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(office_session(), None);
+        let effects = app.apply_event(connected_to(server, &id, token));
+        assert!(effects.is_empty(), "{id}: {effects:?}");
+        assert!(!app.connected && app.connecting, "{id}: office has not answered");
+        app.apply_event(did_not_answer(OFFICE));
+        assert_eq!((app.session.server_id.as_str(), app.session.peer.clone()), (OFFICE, None), "{id}");
+        assert_eq!(connects(&app.reconnect()), [(OFFICE.to_string(), None, Some("ot".to_string()))], "{id}");
+        app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+        assert!(app.connected);
+    }
+}
+
+/// A server left while its tunnel was still being dialled: the tunnel came up
+/// all the same, and the server picked since was connected through it, its
+/// own token handed to the one left. A dial that failed ended the wait for
+/// the server picked, in words about the last.
+#[test]
+fn a_tunnel_dialled_for_a_server_left_connects_nothing() {
+    let bridge = "http://127.0.0.1:4242";
+    let session = || Session {
+        server_id: FARAWAY.into(),
+        token: Some("t".into()),
+        tunnel_code: Some("mstr1:far".into()),
+        ..Default::default()
+    };
+    let dialling = || {
+        let mut app = connected_app();
+        app.servers.push(faraway());
+        let effects = app.adopt_server(session(), None);
+        assert!(matches!(effects.as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]), "{effects:?}");
+        app
+    };
+    let up = || Event::TunnelUp { id: FARAWAY.into(), local_url: bridge.into(), local_token: "lt".into() };
+
+    let mut app = dialling();
+    assert_eq!(connects(&app.adopt_server(office_session(), None)), [(OFFICE.to_string(), None, Some("ot".to_string()))]);
+    let effects = app.apply_event(up());
+    assert!(connects(&effects).is_empty(), "office's token is for office: {effects:?}");
+    assert_eq!(app.session.server, OFFICE);
+
+    let mut app = dialling();
+    app.adopt_server(office_session(), None);
+    app.apply_event(Event::TunnelFailed { id: FARAWAY.into(), rejected: true, why: "wrong or rotated".into() });
+    assert!(app.connecting && app.message.is_none(), "office has not answered: {:?}", app.message);
+
+    // Seated by its answer alone, as the server of a pasted code is.
+    let mut app = dialling();
+    app.connecting = false;
+    app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert_eq!(app.session.server_id, ATTIC);
+    let effects = app.apply_event(up());
+    assert!(connects(&effects).is_empty(), "attic's is for attic: {effects:?}");
+
+    // Left, and picked again before it was up: it is waited for again.
+    let mut app = dialling();
+    app.adopt_server(office_session(), None);
+    app.adopt_server(session(), None);
+    assert_eq!(connects(&app.apply_event(up())), [(bridge.to_string(), None, Some("t".to_string()))]);
+}
+
+/// The columns behind Files and the library outlived the server they were
+/// walked on: with a folder open there, the next server stood at its top with
+/// the way back lit, and Back put the last one's folders under its name. So
+/// did a folder being opened as the server was left: the next one's failure
+/// put the last one's path back, and Try again opened the next one there.
+#[test]
+fn nothing_behind_the_rooms_goes_on_to_the_next_server() {
+    let on_attic = || {
+        let mut app = federated_app();
+        app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+        open_an_album(&mut app);
+        open_a_folder(&mut app);
+        app
+    };
+    let rows = |app: &App| app.files.entries.iter().map(|e| e.label().to_string()).collect::<Vec<_>>();
+
+    let mut app = on_attic();
+    app.apply_event(listed(&app, listing("music/Air", &["Moon"], &[])));
+    assert!(app.files_has_back() && !app.library.trail.is_empty());
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.apply_event(listed(&app, listing("music", &["Boards"], &[])));
+    assert!(!app.files_has_back(), "nas is at its top: {:?}", app.path);
+    assert!(app.library.trail.is_empty());
+    let before = rows(&app);
+    app.handle_action(Action::Back);
+    assert_eq!(rows(&app), before, "attic's folders under nas's name");
+
+    let mut app = on_attic();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(did_not_answer(&nas()));
+    assert_eq!((app.path.as_str(), rows(&app).len()), ("", 0), "nas has shown nothing yet");
+    assert_eq!(connects(&app.reconnect()), through_attic());
+    let its_top = |app: &App| [folder_ask(app, crate::api::BEST_START)];
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(ATTIC, &nas(), "at"))), its_top(&app));
+
+    // Seated by its answer alone, as the server of a pasted code is: at its
+    // top, or where the shell knows that it was left. That is said of this
+    // one alone.
+    let mut app = on_attic();
+    app.filtering = true;
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(OFFICE, OFFICE, "ot"))), its_top(&app));
+    assert!(!app.filtering, "the next key is no letter of attic's filter");
+    app.opens_at = Some("music/Moon".into());
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(ATTIC, ATTIC, "at"))), [folder_ask(&app, "music/Moon")]);
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(OFFICE, OFFICE, "ot"))), its_top(&app));
+}
+
+/// A server reached once the last one's pairing code had been found gone was
+/// asked for that one's folder, with its token, and saved with its account.
+#[test]
+fn a_server_opened_after_one_whose_code_is_gone_carries_nothing_of_it() {
+    let mut app = App::new(Some(ATTIC.into()), Some("at".into()), Some("paul".into()));
+    app.session.server_id = FARAWAY.into();
+    app.path = "music/Air".into();
+    assert!(app.begin().is_empty() && app.session.server_id.is_empty());
+    let (id, ping) = (OFFICE.to_string(), Box::default());
+    let answered = Event::Connected { server: OFFICE.into(), id, username: None, token: None, ping };
+    assert_eq!(rooms_asked(&app.apply_event(answered)), [folder_ask(&app, crate::api::BEST_START)]);
+    assert!(app.session.token.is_none() && app.session.username.is_none());
+}
+
+/// The first folder after a sign-in has whatever name it comes by, so one
+/// asked for before, and only then on its way, was taken for it: Files opened
+/// at a folder that had been left again, and the one it had asked for was let
+/// go by.
+#[test]
+fn a_new_sign_in_opens_files_at_the_folder_it_asks_for() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+    app.files.state.select(Some(0));
+    assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [folder_ask(&app, "music/Air")]);
+    let late = listed(&app, listing("music/Air", &["Moon"], &[]));
+    app.handle_action(Action::Back);
+    app.apply_event(refused(&app));
+    assert!(!app.connected && app.path == "music");
+    assert_eq!(rooms_asked(&app.apply_event(connected_to(ATTIC, &nas(), "anew"))), [folder_ask(&app, "music")]);
+    app.apply_event(late);
+    assert!(app.files.loading && app.path == "music", "{:?}", app.path);
+    app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+    assert_eq!((app.path.as_str(), labels(&app), app.files.loading), ("music", vec!["Air", "Cassini"], false));
+}
+
+/// Back, pressed while a server's first folder was being opened, was undone
+/// as that answered: it was taken, whatever folder it was of, and the one
+/// Back had asked for was then let go by.
+#[test]
+fn back_holds_while_a_servers_first_folder_is_being_opened() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music/Air".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music")]);
+    app.apply_event(listed(&app, listing("music/Air", &["Moon"], &[])));
+    assert!(app.files.loading && app.path == "music", "{:?}", app.path);
+    app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+    assert!(!app.files.loading && app.path == "music");
+
+    // Nor does the first folder's own failure undo it.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music/Gone".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.handle_action(Action::Back);
+    app.message = None;
+    app.apply_event(folder_failed(&app, "music/Gone"));
+    assert!(app.files.loading && app.message.is_none(), "the one above is on its way");
+    app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+    assert_eq!((app.path.as_str(), app.files.entries.is_empty()), ("music", false));
+
+    // With no folder named yet there is nothing above. The list of libraries
+    // was asked for, and where that came first it stood under the name of the
+    // only one there is.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty());
+    app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+    assert!(!app.files.loading && app.path == "music", "{:?}", app.path);
+
+    // Where an error had said that it did not come, Back asks for the top,
+    // the one library there is: its list stood under that library's name
+    // after one step in and one out.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(!app.files_has_back());
+    app.apply_event(folder_failed(&app, crate::api::BEST_START));
+    app.connected = false;
+    assert!(!app.files_has_back(), "nobody is there to ask");
+    app.connected = true;
+    assert!(app.files_has_back());
+    app.files.apply_filter("a".into());
+    assert!(app.files_has_back(), "a filter over no rows hides none");
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music")]);
+    app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+    assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music", vec!["Air"], false));
+
+    // A saved `/` opens the list of the libraries, and a list of one is a
+    // top as well: Back stood over it.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("/".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(!app.files_has_back() && rooms_asked(&app.handle_action(Action::Back)).is_empty());
+    app.apply_event(listed(&app, listing("/", &["music"], &[])));
+    assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty());
+    assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("", vec!["music"], false));
+    app.files.apply_filter("no such one".into());
+    assert!(app.files.entries.is_empty() && !app.files_has_back(), "nor over a filter that finds nothing");
+    // Where that did not come either, the library itself is asked for.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("/".into()));
+    let first = rooms_asked(&app.apply_event(connected_to(ATTIC, &nas(), "at"))).pop().expect("its first folder");
+    app.apply_event(came_to_nothing(first));
+    assert!(app.files_has_back());
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music")]);
+}
+
+/// Back out of the folder a server was opened in has no column to show. Where
+/// the folder above did not come, the rows of the one left stood under its
+/// name for good. They are back then, under their own. While it is on its way
+/// there are none: the window said "listing…", and Play took them unseen.
+#[test]
+fn a_back_that_fails_leaves_the_folder_it_was_pressed_in() {
+    let back = || {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), Some("music/Air/Live".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        app.apply_event(listed(&app, listing("music/Air/Live", &["Moon"], &[])));
+        assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music/Air")]);
+        app
+    };
+    let failed = |app: &mut App, above: &str| {
+        app.apply_event(folder_failed(app, above));
+        let rows: Vec<&str> = app.files.entries.iter().filter(|e| matches!(e, Entry::Dir { .. })).map(Entry::label).collect();
+        assert_eq!((app.path.as_str(), rows, app.files.trail.len()), ("music/Air/Live", vec!["Moon"], 0));
+        assert!(!app.files.loading && app.files.filter.is_empty() && app.files.unfiltered.is_none());
+    };
+    let mut app = back();
+    assert!(app.files.entries.is_empty());
+    failed(&mut app, "music/Air");
+    // It was pressed twice, with nothing answered in between.
+    let mut app = back();
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music")]);
+    failed(&mut app, "music");
+    // A filter was typed meanwhile, against nothing: it hid the rows.
+    let mut app = back();
+    app.files.apply_filter("air".into());
+    failed(&mut app, "music/Air");
+    // Answered, it stands whatever fails later.
+    let mut app = back();
+    app.apply_event(listed(&app, listing("music/Air", &["Live"], &[])));
+    app.apply_event(Event::Error("a cover failed".into()));
+    assert_eq!(app.path, "music/Air");
+}
+
+/// The folder a server was left in can be gone by the next visit, and the one
+/// above it as well. Back was undone as that failed, though nothing of the
+/// first had ever been shown: it asked for it again with every press, and no
+/// other way led out of there. Above the top there is nothing to climb to:
+/// where that does not come, it is asked for again from where Back was.
+#[test]
+fn back_climbs_out_of_a_folder_that_is_gone_with_the_one_above() {
+    for jumped in [false, true] {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), (!jumped).then(|| "music/Old/Live".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        if jumped {
+            app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+            let effects = app.jump_to_folder("music/Old/Live".into());
+            app.note_pending(&effects);
+            assert_eq!(rooms_asked(&effects), [folder_ask(&app, "music/Old/Live")]);
+        }
+        app.apply_event(folder_failed(&app, "music/Old/Live"));
+        for above in ["music/Old", "music", "music"] {
+            assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, above)], "jumped: {jumped}");
+            app.apply_event(folder_failed(&app, above));
+            assert!(app.path == "music/Old" && app.files_has_back() && !app.files.loading, "{:?}", app.path);
+        }
+        app.handle_action(Action::Back);
+        app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+        assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music", vec!["Air"], false));
+    }
+}
+
+/// With rows to go back to, Back was undone wherever the folder above did not
+/// come, and the next press asked for that one again: where it is gone for
+/// good, or the account signed in now does not see it, none led out of there.
+/// It is asked for once more, for the line may have failed, and the press
+/// after that goes on from there.
+#[test]
+fn back_goes_on_past_a_folder_above_that_does_not_come() {
+    let comes = |app: &mut App, path: &str, rows: &[&str]| app.apply_event(listed(app, listing(path, rows, &[])));
+    let opened = || {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), Some("music/Band/Old/Live".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        comes(&mut app, "music/Band/Old/Live", &["Moon"]);
+        app
+    };
+    let mut app = opened();
+    let fails = |app: &mut App, above: &str| {
+        assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(app, above)]);
+        app.apply_event(folder_failed(app, above));
+        assert_eq!((app.path.as_str(), labels(app)), ("music/Band/Old/Live", vec!["..", "Moon"]));
+    };
+    for above in ["music/Band/Old", "music/Band/Old", "music/Band", "music/Band", "music", "music", "music"] {
+        fails(&mut app, above);
+        app.handle_action(Action::Down);
+    }
+    // A folder opened there since is not further out, whether it came or not,
+    // and once it came Back starts anew.
+    app.files.state.select(Some(1));
+    app.handle_action(Action::Activate);
+    app.apply_event(folder_failed(&app, "music/Band/Old/Live/Moon"));
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
+    app.handle_action(Action::Activate);
+    comes(&mut app, "music/Band/Old/Live/Moon", &["Deep"]);
+    assert!(rooms_asked(&app.handle_action(Action::Back)).is_empty() && app.path == "music/Band/Old/Live");
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
+    // It came after all, for an ask of before and too late to be shown: it is
+    // there. Nor is it gone for the next account, which may see it.
+    app.handle_action(Action::Down);
+    comes(&mut app, "music/Band/Old", &["Live"]);
+    assert_eq!((app.path.as_str(), labels(&app)), ("music/Band/Old/Live", vec!["..", "Moon"]));
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    fails(&mut app, "music/Band/Old");
+    fails(&mut app, "music/Band/Old");
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music/Band")]);
+    comes(&mut app, "music/Band", &["Old"]);
+    assert_eq!((app.path.as_str(), labels(&app), app.files_has_back()), ("music/Band", vec!["..", "Old"], true));
+    // Pressed twice before anything answered, it is the second one's folder
+    // that is asked for once more, and the one above that after it.
+    let mut app = opened();
+    assert_eq!(rooms_asked(&app.handle_action(Action::Back)), [folder_ask(&app, "music/Band/Old")]);
+    for above in ["music/Band", "music/Band", "music"] {
+        fails(&mut app, above);
+    }
+}
+
+/// The list of the libraries stood under the name of a server's only one: Back
+/// from there, and from any folder where the account signed in next sees that
+/// one alone. It has a name of its own, and is behind no library that is the
+/// only one. What another account was shown is not the way back.
+#[test]
+fn the_list_of_the_libraries_never_stands_under_the_name_of_one() {
+    let comes = |app: &mut App, path: &str, rows: &[&str]| app.apply_event(listed(app, listing(path, rows, &[])));
+    let open = |app: &mut App, row: &str, path: &str| {
+        app.files.state.select(app.files.entries.iter().position(|e| e.label() == row));
+        assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [folder_ask(app, path)]);
+    };
+    let back = |app: &mut App| rooms_asked(&app.handle_action(Action::Back));
+    let shown = |app: &App| (app.path.clone(), labels(app).join(" "), app.files_has_back());
+    let at_the_only_one = || ("music".to_string(), "Air".to_string(), false);
+    // One library, and its list opened by a saved `/`. Back before the
+    // library has come leads to that list again, and stays there.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("/".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    comes(&mut app, "/", &["music"]);
+    for signed_in_anew in [false, true] {
+        open(&mut app, "music", "music");
+        if signed_in_anew {
+            app.apply_event(refused_to("at"));
+            app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        }
+        assert!(back(&mut app).is_empty());
+        for _ in 0..2 {
+            assert_eq!(shown(&app), (String::new(), "music".into(), false), "signed in anew: {signed_in_anew}");
+            comes(&mut app, "music", &["Air"]);
+        }
+    }
+    open(&mut app, "music", "music");
+    comes(&mut app, "music", &["Air"]);
+    assert_eq!(shown(&app), at_the_only_one());
+    assert!(back(&mut app).is_empty());
+    assert_eq!(shown(&app), at_the_only_one());
+    // Two, and the account that signs in next sees one of them: from its top,
+    // from a folder in it, and from the other one, which it does not see.
+    for (row, inside) in [("music", false), ("music", true), ("podcasts", false)] {
+        for came in [None, Some(false), Some(true)] {
+            let mut app = federated_app();
+            app.adopt_server(nas_session(), None);
+            app.apply_event(connected_seeing(&["music", "podcasts"]));
+            comes(&mut app, "", &["music", "podcasts"]);
+            open(&mut app, row, row);
+            comes(&mut app, row, &["Air"]);
+            assert_eq!(shown(&app), (row.into(), ".. Air".into(), true));
+            if inside {
+                open(&mut app, "Air", "music/Air");
+                comes(&mut app, "music/Air", &["Moon"]);
+            }
+            app.apply_event(refused_to("at"));
+            let opening = rooms_asked(&app.apply_event(connected_seeing(&["music"]))).pop().expect("its folder");
+            // The folder is on its way still, or it failed, or it came.
+            match came {
+                None => Vec::new(),
+                Some(true) if inside => comes(&mut app, "music/Air", &["Moon"]),
+                Some(true) if row == "music" => comes(&mut app, row, &["Air"]),
+                Some(_) => app.apply_event(came_to_nothing(opening)),
+            };
+            let at_its_top = row == "music" && !inside;
+            assert_eq!(app.files_has_back(), !at_its_top, "{row}, inside: {inside}, came: {came:?}");
+            let asked = if at_its_top { vec![] } else { vec![folder_ask(&app, "music")] };
+            assert_eq!(back(&mut app), asked, "{row}, inside: {inside}, came: {came:?}");
+            comes(&mut app, "music", &["Air"]);
+            assert_eq!(shown(&app), at_the_only_one());
+            assert!(back(&mut app).is_empty());
+            assert_eq!(shown(&app), at_the_only_one());
+        }
+    }
+    // At the list as it signs in, whose rows stand until the first folder has
+    // been listed. One of them is opened, and left again.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    comes(&mut app, "", &["music", "podcasts"]);
+    app.apply_event(refused_to("at"));
+    app.apply_event(connected_seeing(&["music"]));
+    open(&mut app, "podcasts", "podcasts");
+    comes(&mut app, "music", &["Air"]);
+    assert!(back(&mut app).is_empty());
+    assert_eq!(shown(&app), (String::new(), "music podcasts".into(), false));
+    // Two all along. The folder that was on its way as it signed in anew was
+    // asked for twice. The first ask failed and put it back, and the second
+    // lands after a key: the column it was opened from went with the first.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    comes(&mut app, "", &["music", "podcasts"]);
+    open(&mut app, "music", "music");
+    comes(&mut app, "music", &["Air"]);
+    open(&mut app, "Air", "music/Air");
+    app.apply_event(refused_to("at"));
+    app.apply_event(connected_seeing(&["music", "podcasts"]));
+    app.apply_event(folder_failed(&app, "music/Air"));
+    app.handle_action(Action::Down);
+    comes(&mut app, "music/Air", &["Moon"]);
+    assert_eq!(shown(&app), ("music/Air".into(), ".. Moon".into(), true));
+    assert_eq!(back(&mut app), [folder_ask(&app, "music")], "asked for, and not the list in its place");
+}
+
+/// A folder asked for twice may come although the first ask failed. That had
+/// put the way into it back, or a Back, and the folder was thrown away as it
+/// came.
+#[test]
+fn a_folder_is_shown_although_its_first_asks_failure_had_put_the_way_there_back() {
+    let comes = |app: &mut App, path: &str, rows: &[&str]| {
+        app.apply_event(listed(app, listing(path, rows, &[])));
+    };
+    let opened = || {
+        let mut app = federated_app();
+        app.adopt_server(nas_session(), Some("music/Air".into()));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        comes(&mut app, "music/Air", &["Live", "Moon"]);
+        app
+    };
+    let open = |app: &mut App, row: &str| {
+        app.files.state.select(app.files.entries.iter().position(|e| e.label() == row));
+        assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [folder_ask(app, format!("music/Air/{row}"))]);
+    };
+    let shown = |app: &App| (app.path.clone(), labels(app).join(" "), app.files.trail.len());
+    let failed = |app: &mut App, folder: &str| {
+        app.apply_event(folder_failed(app, folder));
+        assert_eq!(shown(app), ("music/Air".into(), ".. Live Moon".into(), 0));
+    };
+    // Further in, and Back is answered from the column.
+    let mut app = opened();
+    open(&mut app, "Moon");
+    failed(&mut app, "music/Air/Moon");
+    comes(&mut app, "music/Air/Moon", &["Deep"]);
+    assert_eq!(shown(&app), ("music/Air/Moon".into(), ".. Deep".into(), 1));
+    app.handle_action(Action::Back);
+    assert_eq!(shown(&app), ("music/Air".into(), ".. Live Moon".into(), 0));
+    // Further out.
+    let mut app = opened();
+    app.handle_action(Action::Back);
+    failed(&mut app, "music");
+    comes(&mut app, "music", &["Air"]);
+    assert_eq!(shown(&app), ("music".into(), "Air".into(), 0));
+    // Signed in to the server again as it was on its way.
+    let mut app = opened();
+    open(&mut app, "Moon");
+    app.apply_event(refused_to("at"));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    failed(&mut app, "music/Air/Moon");
+    comes(&mut app, "music/Air/Moon", &["Deep"]);
+    assert_eq!(shown(&app), ("music/Air/Moon".into(), ".. Deep".into(), 1));
+    // Not once the rows that were put back are in use, or something else was
+    // opened, though that is left again.
+    for walked in [true, false] {
+        let mut app = opened();
+        open(&mut app, "Moon");
+        failed(&mut app, "music/Air/Moon");
+        if walked {
+            app.handle_action(Action::Down);
+        } else {
+            open(&mut app, "Live");
+            app.handle_action(Action::Back);
+        }
+        comes(&mut app, "music/Air/Moon", &["Deep"]);
+        assert_eq!(shown(&app), ("music/Air".into(), ".. Live Moon".into(), 0), "walked: {walked}");
+    }
+}
+
+/// Signed in to the same server again, the rows are the ones of before until
+/// its folder has been listed anew. One of theirs that was opened meanwhile
+/// was left again as that came, and Back then showed them under the name of
+/// the folder above.
+#[test]
+fn a_row_opened_before_its_folder_is_listed_again_stays_open() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), Some("music/Air".into()));
+    for _ in 0..2 {
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        if app.files.entries.is_empty() {
+            app.apply_event(listed(&app, listing("music/Air", &["Moon"], &[])));
+        }
+    }
+    app.files.state.select(Some(1));
+    assert_eq!(rooms_asked(&app.handle_action(Action::Activate)), [folder_ask(&app, "music/Air/Moon")]);
+    app.apply_event(listed(&app, listing("music/Air", &["Moon"], &[])));
+    app.apply_event(listed(&app, listing("music/Air/Moon", &["Deep"], &[])));
+    assert_eq!((app.path.as_str(), labels(&app), app.files.trail.len()), ("music/Air/Moon", vec!["..", "Deep"], 1));
+}
+
+/// Two servers have a "music" each. The listing of the one that was left came
+/// while the next one's first folder was on its way, was taken for that, and
+/// stood there under its name.
+#[test]
+fn a_folder_of_the_server_left_never_stands_in_the_next_ones() {
+    for (what, opens_at) in [("its top", None), ("the same folder", Some("music"))] {
+        let mut app = federated_app();
+        let late = listed(&app, listing("music", &["Attic's own"], &[]));
+        app.adopt_server(nas_session(), opens_at.map(str::to_string));
+        app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        app.room_asks.renewals = 1;
+        app.apply_event(late);
+        assert!(app.files.loading && app.files.entries.is_empty(), "{what}: {:?}", labels(&app));
+        assert_eq!(app.room_asks.renewals, 1, "{what}: nor does it say that this one's ticket is good");
+        app.apply_event(listed(&app, listing("music", &["Boards"], &[])));
+        assert_eq!((labels(&app), app.files.loading), (vec!["Boards"], false), "{what}");
+        assert_eq!(app.room_asks.renewals, 0, "{what}");
+    }
+}
+
+/// A jump, as Show in folder and a torrent's receipt make one, is the last
+/// move in Files. The way back from a row opened just before it was kept, so
+/// where the folder jumped to did not come, Files went back to the one that
+/// row was in. And a server's first folder, still on its way, took its place.
+#[test]
+fn a_jump_to_a_folder_stands_whatever_files_was_at() {
+    let mut app = federated_app();
+    app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+    open_a_folder(&mut app);
+    let effects = app.jump_to_folder("music/Moon".into());
+    app.note_pending(&effects);
+    assert_eq!(rooms_asked(&effects), [folder_ask(&app, "music/Moon")]);
+    app.apply_event(folder_failed(&app, "music/Moon"));
+    assert_eq!((app.path.as_str(), app.files.loading), ("music/Moon", false));
+
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let effects = app.jump_to_folder("music/Moon".into());
+    app.note_pending(&effects);
+    app.apply_event(listed(&app, listing("music", &["Air", "Moon"], &[])));
+    assert!(app.files.loading && app.path == "music/Moon", "{:?}", app.path);
+    app.apply_event(listed(&app, listing("music/Moon", &["Deep"], &[])));
+    assert_eq!((app.path.as_str(), labels(&app)), ("music/Moon", vec!["..", "Deep"]));
+}
+
+/// A playlist that the server would not rename.
+fn not_renamed() -> Event {
+    came_to_nothing(ApiCmd::RenamePlaylist { from: "Road".into(), to: "Night".into() })
+}
+
+/// Any error ended every wait there was. A seek refused, or a playlist not
+/// renamed, put back the way into the folder that was on its way: the press
+/// on its row was lost.
+#[test]
+fn a_folder_on_its_way_outlasts_whatever_else_goes_wrong() {
+    let mut app = federated_app();
+    app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+    open_a_folder(&mut app);
+    for (event, says) in [(Event::Error("cannot seek".into()), "cannot seek"), (not_renamed(), "no answer")] {
+        app.apply_event(event);
+        let said = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+        assert_eq!(said, Some((says, MessageKind::Error)), "it is said all the same");
+        assert!(app.files.loading && app.path == "music/Air", "{says}: {:?}", app.path);
+    }
+    app.apply_event(listed(&app, listing("music/Air", &["Moon"], &[])));
+    assert_eq!((app.path.as_str(), labels(&app), app.files.trail.len()), ("music/Air", vec!["..", "Moon"], 1));
+}
+
+/// Two servers have a "music" each, and a list of albums. What the one that
+/// was left did not answer ended the waits for the next one's, by the same
+/// name, and was said over it.
+#[test]
+fn what_the_server_left_did_not_answer_ends_no_wait_of_the_next_ones() {
+    let albums = LibraryNode::Albums(crate::api::types::MoodFilter::NONE);
+    let mut app = federated_app();
+    let late = [folder_failed(&app, "music"), list_failed(&app, albums.clone(), Tab::Library)];
+    app.adopt_server(nas_session(), Some("music".into()));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    open_the_albums(&mut app);
+    app.message = None;
+    for failure in late {
+        let what = format!("{failure:?}");
+        app.apply_event(failure);
+        assert!(app.files.loading && app.library.loading && app.message.is_none(), "{what}: {:?}", app.message);
+    }
+    // Its own end them.
+    app.apply_event(folder_failed(&app, "music"));
+    assert!(!app.files.loading && app.library.loading);
+    app.apply_event(list_failed(&app, albums, Tab::Library));
+    assert!(!app.library.loading);
+}
+
+/// One mood was chosen, and another before that one's list had come. The
+/// first one's failure put the choice back to what the rows had been asked
+/// under, and the list of the second was thrown away as it came.
+#[test]
+fn a_mood_that_fails_leaves_the_one_chosen_after_it() {
+    use crate::api::types::{MoodFilter, MoodLevel, MoodScale};
+    let relaxed = MoodFilter::NONE.press(MoodScale::Energy, "relaxed");
+    let strict = relaxed.with_level(MoodLevel::Strict);
+    let mut app = connected_app();
+    let _ = app.open_library_node(LibraryNode::Rated(MoodFilter::NONE), true);
+    let generation = app.session_gen();
+    let land = |app: &mut App, moods: MoodFilter, data: LibraryData| {
+        app.apply_event(Event::Library { generation, dest: Tab::Library, node: LibraryNode::Rated(moods), data })
+    };
+    land(&mut app, MoodFilter::NONE, LibraryData::Tracks(vec![track("demo/a.mp3")]));
+    for moods in [relaxed, strict] {
+        let effects = app.switch_moods(moods);
+        app.note_pending(&effects);
+    }
+    app.apply_event(list_failed(&app, LibraryNode::Rated(relaxed), Tab::Library));
+    assert_eq!(app.library_node(), &LibraryNode::Rated(strict));
+    assert!(app.library.loading && app.mood_ask_out() && !app.moods_put_back && app.message.is_none());
+    land(&mut app, strict, LibraryData::Songs(mood_songs(&[("demo/Host.mp3", Some(0.865))])));
+    assert_eq!((song_rows(&app.library), app.library.loading), (vec!["Host".to_string()], false));
+}
+
+/// The same artist is on its way in the Search tab and in the Library. One
+/// ask's failure ended both waits, and the other room said "(nothing here)"
+/// until its rows came.
+#[test]
+fn an_artist_out_in_two_rooms_fails_in_the_one_it_was_asked_for() {
+    for library_fails in [true, false] {
+        let mut app = federated_app();
+        open_a_found_artist(&mut app);
+        let SearchNode::Library(artist) = app.search_node().clone() else { panic!("no artist was opened") };
+        let effects = app.open_library_node(artist, true);
+        app.note_pending(&effects);
+        let failure = if library_fails { library_failed(&app) } else { found_artist_failed(&app) };
+        app.apply_event(failure);
+        assert_eq!((app.library.loading, app.search.loading), (!library_fails, library_fails));
+    }
+}
+
+/// A list left before it had come failed, and that was said over the one
+/// opened since. Nobody waits for it. A playlist that was not saved is said
+/// always: it is not there, and no room shows that.
+#[test]
+fn a_list_since_left_fails_in_silence_and_a_playlist_not_saved_never_does() {
+    use crate::api::types::MoodFilter;
+    let mut app = connected_app();
+    open_the_albums(&mut app);
+    let effects = app.open_library_node(LibraryNode::Recent(MoodFilter::NONE), true);
+    app.note_pending(&effects);
+    app.apply_event(list_failed(&app, LibraryNode::Albums(MoodFilter::NONE), Tab::Library));
+    assert!(app.library.loading && app.message.is_none(), "{:?}", app.message);
+    app.apply_event(came_to_nothing(ApiCmd::SavePlaylist { name: "Road".into(), files: vec!["a".into()] }));
+    assert_eq!(app.message.as_ref().map(|m| (m.text.as_str(), m.kind)), Some(("no answer", MessageKind::Error)));
+}
+
+/// A genre was on its way as another room was opened from what is in hand.
+/// What the genre then came to was dropped, as it has to be, and "loading
+/// Ambient…" stood over the other room's rows until something else was said.
+#[test]
+fn no_line_says_loading_over_a_list_that_was_in_hand() {
+    let genres = LibraryNode::Genres(GenreSource::Tag);
+    for (wall, fails) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut app = connected_app();
+        open_an_album(&mut app);
+        let effects = app.open_library_node(genres.clone(), true);
+        app.note_pending(&effects);
+        let ambient = crate::api::types::Genre { name: "Ambient".into(), track_count: None };
+        app.apply_event(Event::Library {
+            generation: app.session_gen(),
+            node: genres.clone(),
+            dest: Tab::Library,
+            data: LibraryData::Genres(GenreList { genres: vec![ambient], ..Default::default() }),
+        });
+        app.library.state.select(app.library.entries.iter().position(|e| matches!(e, Entry::Node { .. })));
+        app.handle_action(Action::Activate);
+        let genre = app.library_node().clone();
+        assert!(app.message.as_ref().is_some_and(|m| m.text.starts_with("loading Ambient")), "{:?}", app.message);
+        if wall {
+            app.seat_albums_from_cache();
+        } else {
+            assert!(app.open_library_node(genres.clone(), true).is_empty(), "nothing is asked");
+        }
+        let left = if fails {
+            list_failed(&app, genre, Tab::Library)
+        } else {
+            let data = LibraryData::Tracks(vec![track("a")]);
+            Event::Library { generation: app.session_gen(), node: genre, dest: Tab::Library, data }
+        };
+        app.apply_event(left);
+        assert!(app.message.is_none(), "wall: {wall}, fails: {fails}: {:?}", app.message);
+        assert!(!app.library.loading);
+    }
+}
+
+/// The folder of a server that never came stood as "listing…", with nothing
+/// asked: where its tunnel did not open or closed again, and where the code
+/// that opens it was gone.
+#[test]
+fn a_server_no_tunnel_leads_to_leaves_no_folder_loading() {
+    let not_opened = Event::TunnelFailed { id: FARAWAY.into(), rejected: false, why: "no answer".into() };
+    let ends = [
+        ("no code", None, None),
+        ("not opened", Some("mstr1:far"), Some(not_opened)),
+        ("closed", Some("mstr1:far"), Some(Event::TunnelClosed { id: FARAWAY.into() })),
+    ];
+    for (how, code, end) in ends {
+        let mut app = connected_app();
+        let tunnel_code = code.map(str::to_string);
+        app.adopt_server(Session { server_id: FARAWAY.into(), tunnel_code, ..Default::default() }, None);
+        if let Some(end) = end {
+            assert!(app.files.loading && app.connecting, "{how}: it is waited for");
+            app.apply_event(end);
+        }
+        assert!(!app.files.loading && !app.connecting, "{how}");
+    }
+}
+
+/// A path from "a" to "b" on its way.
+fn plotting() -> App {
+    let mut app = connected_app();
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
+    assert!(!app.build_sonic_path().is_empty() && app.sonic.pending);
+    app
+}
+
+/// The path said that none was found while it was still being plotted, for
+/// another pair's had failed. An end changed meanwhile left "plotting…" for
+/// good, as the answer was one to drop. One that was cleared is no other end.
+#[test]
+fn a_path_waits_for_its_own_answer_and_for_no_other() {
+    let road = |app: &App, end: &str| {
+        came_to_nothing(ApiCmd::Journey { start: "a".into(), end: end.into(), length: app.sonic.length })
+    };
+    let mut app = plotting();
+    app.apply_event(road(&app, "c"));
+    assert!(app.sonic.pending && app.message.is_none(), "{:?}", app.message);
+    app.apply_event(road(&app, "b"));
+    assert!(!app.sonic.pending && app.message.is_some());
+
+    let mut app = plotting();
+    app.sonic.set_side(SonicSide::End, None);
+    app.apply_event(road(&app, "b"));
+    assert!(!app.sonic.pending, "cleared");
+
+    let mut app = plotting();
+    app.capture_sonic_side(SonicSide::End, track("c"));
+    assert!(!app.sonic.pending, "changed");
+}
+
+/// Another end chosen in the results asks for the path to it at once (the
+/// sonic-path contract's clause 22), and the path to the old one, still on
+/// its way, was shown under the new names as it came. It also ended the wait:
+/// had the new one failed then, nothing would have said so. The last request
+/// wins (clause 23).
+#[test]
+fn a_path_between_the_old_ends_is_not_shown_between_the_new() {
+    let path = |end: &str, length: u32| Event::Journey {
+        start: "a".into(),
+        end: end.into(),
+        length,
+        stops: vec![stop("a", 0.0), stop(end, 1.0)],
+        note: None,
+        issue: crate::tui::worker::JourneyIssue::None,
+    };
+    let mut app = plotting();
+    let length = app.sonic.length;
+    app.capture_sonic_side(SonicSide::End, track("c"));
+    assert!(!app.build_sonic_path().is_empty(), "asked for anew");
+    app.apply_event(path("b", length));
+    assert!(app.sonic.pending && app.sonic.stops.is_empty(), "the old path, and the wait for the new one stands");
+    app.apply_event(path("c", length));
+    let shown: Vec<&str> = app.sonic.stops.iter().map(|stop| stop.filepath.as_str()).collect();
+    assert!(!app.sonic.pending && shown == ["a", "c"], "{shown:?}");
+}
+
+/// Why there is no path is asked of the server, and any error at all took
+/// that for unanswered: the reason was dropped as it came.
+#[test]
+fn why_there_is_no_path_is_waited_for_whatever_else_goes_wrong() {
+    let asking = || {
+        let mut app = plotting();
+        app.apply_event(Event::Journey {
+            start: "a".into(),
+            end: "b".into(),
+            stops: Vec::new(),
+            note: None,
+            length: app.sonic.length,
+            issue: crate::tui::worker::JourneyIssue::Disabled,
+        });
+        assert!(app.sonic.probe);
+        app
+    };
+    let mut app = asking();
+    app.apply_event(not_renamed());
+    app.apply_event(Event::DiscoveryProbe { available: true, taste: false });
+    assert_eq!(app.sonic.empty, SonicEmpty::ScanPending);
+    let mut app = asking();
+    app.apply_event(came_to_nothing(ApiCmd::DiscoveryProbe));
+    assert!(!app.sonic.probe, "its own failure ends it");
+}
+
+/// A 401 says which token it refuses, and not what was asked with it. One
+/// from another server, which Auto DJ plays from or a queued song is on,
+/// ended the path on its way, the asking why there is none, and both of
+/// Discover's halves. Each of them goes by the token it went out with.
+#[test]
+fn a_sign_in_refused_ends_what_was_asked_with_it_and_nothing_else() {
+    let plot = |app: &mut App| {
+        let asked = app.build_sonic_path();
+        app.note_pending(&asked);
+    };
+    let mut app = taste_app();
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
+    plot(&mut app);
+    let asked = app.taste_open();
+    app.note_pending(&asked);
+    app.apply_event(refused_to("another server's"));
+    assert!(app.sonic.pending, "the path is on its way");
+    assert!(app.taste.library.pending && app.taste.peers.pending, "and both halves are");
+
+    // Signed in anew since, and the path asked for once more.
+    app.session.token = Some("newer".into());
+    plot(&mut app);
+    app.apply_event(refused_to("tok"));
+    assert!(app.sonic.pending, "asked with the token there is");
+    assert!(!app.taste.asking(), "asked with the one refused");
+    assert!(app.taste.library.failed.is_some() && app.taste.peers.failed.is_some(), "Try again is offered");
+    app.session.token = Some("newest".into());
+    app.apply_event(refused_to("newer"));
+    assert!(!app.sonic.pending);
+
+    // Why there is no path.
+    let mut app = plotting();
+    app.apply_event(Event::Journey {
+        start: "a".into(),
+        end: "b".into(),
+        stops: Vec::new(),
+        note: None,
+        length: app.sonic.length,
+        issue: crate::tui::worker::JourneyIssue::Disabled,
+    });
+    app.apply_event(refused_to("another server's"));
+    assert!(app.sonic.probe, "the reason is on its way");
+    app.session.token = Some("newer".into());
+    app.apply_event(refused_to("tok"));
+    assert!(!app.sonic.probe);
+
+    // The session is over, and the worker still asks with its token.
+    let mut app = plotting();
+    app.apply_event(refused(&app));
+    plot(&mut app);
+    app.apply_event(refused_to("tok"));
+    assert!(!app.sonic.pending, "nothing else would end it");
+}
+
+/// Any error ended the wait for the server picked, a cover's that would not
+/// load too, and the peer left before it had answered was seated by its late
+/// answer. Office is what was picked: it is waited for until it answers
+/// itself, and where that says no it is the session still, and offline. The
+/// worker's last client is the peer's then, and nothing is read by it.
+#[test]
+fn a_peer_answering_after_the_session_went_on_takes_no_seat() {
+    for (server, token) in [(NAS_BRIDGE, "guest-T1"), (ATTIC, "at")] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(office_session(), None);
+        app.apply_event(Event::Error("a cover failed".into()));
+        assert!(app.apply_event(connected_to(server, &nas(), token)).is_empty(), "{server}");
+        assert!(app.connecting, "{server}: office has not answered");
+        assert!(app.apply_event(did_not_answer(OFFICE)).is_empty(), "{server}");
+        assert_eq!((app.session.server_id.as_str(), &app.session.peer), (OFFICE, &None), "{server}");
+        assert!(!app.connected && !app.connecting, "{server}");
+        assert!(rooms_asked(&ticks(&mut app)).is_empty(), "{server}");
+    }
+}
+
+/// Another account's answer, or another peer's of the same parent: whose wait
+/// is over says the server it names, and no other's ends one. The parent asks
+/// for both of its peers, with the one account.
+#[test]
+fn a_server_picked_is_waited_for_until_it_answers_itself() {
+    let shed = crate::config::peer_identity(ATTIC, 5);
+    let to_shed = || Session {
+        server: ATTIC.into(),
+        server_id: crate::config::peer_identity(ATTIC, 5),
+        token: Some("at".into()),
+        peer: Some((ATTIC.into(), 5)),
+        ..Default::default()
+    };
+    for (session, picked) in [(office_session as fn() -> Session, OFFICE), (to_shed, shed.as_str())] {
+        let mut app = reaching_nas_directly();
+        let folder = folder_failed(&app, crate::api::BEST_START);
+        app.adopt_server(session(), None);
+        let late = [
+            Event::Error("couldn't rename Road: gone".into()),
+            folder,
+            did_not_answer(&nas()),
+            connected_to(ATTIC, &nas(), "at"),
+            Event::NeedsLogin { server: ATTIC.into(), id: nas(), token: None },
+        ];
+        for event in late {
+            let (what, names_no_ask) = (format!("{picked}: {event:?}"), matches!(event, Event::Error(_)));
+            app.message = None;
+            assert!(app.apply_event(event).is_empty(), "{what}");
+            assert!(app.connecting && !app.connected, "{what}");
+            assert_eq!(app.message.is_some(), names_no_ask, "{what}");
+            assert_eq!(app.session.server_id, picked, "{what}");
+        }
+        app.message = None;
+        app.apply_event(did_not_answer(picked));
+        assert!(!app.connecting && app.message.as_ref().is_some_and(|m| m.text == "no answer"), "{picked}");
+    }
+}
+
+/// A server can be asked twice, picked again before it has answered. Once it
+/// is up, the failure of the other ask is no news of it.
+#[test]
+fn a_failure_after_the_session_is_up_is_not_told() {
+    let mut app = federated_app();
+    app.adopt_server(office_session(), None);
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    app.message = None;
+    assert!(app.apply_event(did_not_answer(OFFICE)).is_empty());
+    assert!(app.connected && app.message.is_none(), "{:?}", app.message);
+}
+
+/// The sign-in that the window's form had sent was no wait to the App, for
+/// the server's asking for it had ended that of the Connect. A server left
+/// before it answered was seated over the one being signed in to, and so was
+/// another peer of the same parent's.
+#[test]
+fn nobody_is_seated_over_the_server_that_is_being_signed_in_to() {
+    let shed = crate::config::peer_identity(ATTIC, 5);
+    for session in [attic_session as fn() -> Session, nas_session] {
+        let mut app = federated_app();
+        let folder = folder_ask(&app, crate::api::BEST_START);
+        app.adopt_server(session(), None);
+        let picked = app.session.server_id.clone();
+        app.apply_event(Event::NeedsLogin { server: ATTIC.into(), id: picked.clone(), token: Some("at".into()) });
+        assert!(!app.connecting, "it has answered");
+        app.signing_in = true;
+        for (server, late) in [(OFFICE, OFFICE), (ATTIC, ATTIC), (ATTIC, shed.as_str())] {
+            if late == picked {
+                continue;
+            }
+            assert!(app.apply_event(connected_to(server, late, "at")).is_empty(), "{late} over {picked}");
+            app.apply_event(did_not_answer(late));
+            app.apply_event(Event::Error("couldn't rename Road: gone".into()));
+            app.apply_event(came_to_nothing(folder.clone()));
+            assert!(app.signing_in && !app.connected, "{late} over {picked}");
+            assert_eq!(app.session.server_id, picked);
+        }
+        app.apply_event(connected_to(ATTIC, &picked, "new"));
+        assert!(app.connected && !app.signing_in, "{picked}");
+        assert_eq!((app.session.server_id.as_str(), app.session.token.as_deref()), (picked.as_str(), Some("new")));
+    }
+}
+
+/// With nothing asked for the session, a Connected is a pasted code's, whose
+/// sign-in may come back as a peer. That was seated as a server of one's own:
+/// it lost "read-only", its tunnel was wanted by nobody, and the guest
+/// token's 401 opened a sign-in at another operator's server.
+#[test]
+fn a_peer_seated_by_its_answer_alone_is_the_peer() {
+    for (server, token) in [(NAS_BRIDGE, "guest-T1"), (ATTIC, "at")] {
+        let mut app = reaching_nas_directly();
+        app.adopt_server(office_session(), None);
+        app.apply_event(did_not_answer(OFFICE));
+        app.apply_event(connected_to(server, &nas(), token));
+        assert_eq!(app.session.peer, Some((ATTIC.to_string(), 3)), "{server}");
+        assert_eq!((app.session.server_id.clone(), app.session.server.as_str()), (nas(), server));
+        assert_eq!(app.capabilities, crate::api::types::Capabilities::default(), "{server}: pinned off");
+        assert_eq!(app.session_is_direct(), server == NAS_BRIDGE);
+        if server == NAS_BRIDGE {
+            assert!(app.tunnel_targets().contains(&nas()), "its tunnel is the session's");
+            app.apply_event(refused(&app));
+            assert!(app.connected);
+            no_form(&app);
+        }
+    }
+    // The server picked answers after all, and is no peer.
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    assert_eq!((app.session.server_id.as_str(), app.session.peer.clone()), (OFFICE, None));
+}
+
+/// The parent picked while its peer's Connect was out, both answering in
+/// their turn. Taken for the peer's own reconnect, the parent's answer left
+/// the peer's name over the parent's folders.
+#[test]
+fn a_parent_answering_after_its_peer_is_seated_as_itself() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(attic_session(), None);
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert_eq!((app.session.server_id.as_str(), app.session.peer.clone()), (ATTIC, None));
+    assert_eq!((app.session.server.as_str(), app.session.token.as_deref()), (ATTIC, Some("at")));
+}
+
+/// The parent was picked, and its peer before the parent had answered. The
+/// parent's late answer connected the peer's session at the parent's own
+/// address: its folders under the peer's name. And with a session connected,
+/// the peer's refusal of its ticket had nothing go on through the parent.
+#[test]
+fn a_parents_late_answer_does_not_stand_for_its_peers() {
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    app.adopt_server(attic_session(), None);
+    app.adopt_server(nas_session(), Some("music".into()));
+    let effects = app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert!(effects.is_empty(), "nothing is asked of attic for Nas: {effects:?}");
+    assert!(!app.connected && app.connecting, "Nas has not answered yet");
+    assert_eq!((app.session.server_id.clone(), app.session.peer.clone()), (nas(), Some((ATTIC.to_string(), 3))));
+
+    let effects = app.apply_event(turned_away("guest-T1"));
+    assert_eq!(connects(&effects), through_attic());
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(app.connected);
+    assert_eq!(app.session.server_id, nas());
+}
+
+/// Two Connects over the peer's tunnel out at once: away and back before the
+/// first had answered, both with the one ticket. Each refusal had the parent
+/// asked, the second Connect landing on a room already in use and opening it
+/// anew. The first says all there is to say of the ticket.
+#[test]
+fn two_direct_connects_refused_go_through_the_parent_once() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)).len(), 1);
+    let refusal = || turned_away("guest-T1");
+    assert_eq!(connects(&app.apply_event(refusal())), through_attic());
+    let effects = app.apply_event(refusal());
+    assert!(effects.is_empty() && app.connecting, "it is on its way through attic: {effects:?}");
+    no_form(&app);
+
+    // Back at a peer whose ticket is known to be refused, the session goes
+    // through the parent at once: the first Connect's 401 has nothing to add.
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    app.direct.get_mut(&nas()).unwrap().refused = Some("mstrfedg1:T1".into());
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic());
+    assert!(connects(&app.apply_event(refusal())).is_empty(), "it is on its way through attic");
+
+    // One that failed is answered too, and is waited for no longer.
+    let mut app = reaching_nas_directly();
+    app.apply_event(did_not_answer(&nas()));
+    assert_eq!(connects(&app.reconnect()).len(), 1);
+    assert_eq!(connects(&app.apply_event(refusal())), through_attic());
+}
+
+/// A newer ticket came between two Connects. The first one's refusal was
+/// charged to the second's token, the good one, and the session went through
+/// the parent while the peer had just let it in.
+#[test]
+fn a_refusal_is_the_oldest_connects_and_not_the_newest_ones() {
+    let mut app = reaching_nas_directly();
+    app.adopt_server(office_session(), None);
+    app.apply_event(granted("T2"));
+    let effects = app.adopt_server(nas_session(), None);
+    assert_eq!(connects(&effects), [(NAS_BRIDGE.to_string(), None, Some("guest-T2".to_string()))]);
+    let effects = app.apply_event(turned_away("guest-T1"));
+    assert_eq!(app.direct[&nas()].refused, None, "nobody refused T2");
+    assert!(connects(&effects).is_empty(), "{effects:?}");
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T2"));
+    assert!(app.connected && app.session_is_direct());
+    // Both are answered: the next refusal is the next Connect's.
+    app.adopt_server(nas_session(), None);
+    let effects = app.apply_event(turned_away("guest-T2"));
+    assert_eq!(connects(&effects), through_attic());
+}
+
+/// A refused ticket's tunnel is let go after its grace, off the list before
+/// the worker says it is closed. Asked of the list alone, the session was on
+/// no tunnel, and stayed at the closed port: every press a connection error,
+/// though the parent's proxies would have served. It moves with the tick that
+/// lets the tunnel go, and once, whatever is said of the tunnel after.
+#[test]
+fn a_tunnel_let_go_under_a_refused_ticket_sends_the_session_to_the_parent() {
+    let to_attic = [(ATTIC.to_string(), Some("at".to_string()))];
+    let start = crate::clock::Instant::now();
+    let refused = || {
+        let mut app = reading_nas_directly();
+        open_a_folder(&mut app);
+        app.apply_event(refused(&app));
+        assert_eq!(direct_asks(&app.tick_at(start)), [(3, true)]);
+        app
+    };
+    let let_go = |app: &mut App| {
+        app.tick_at(start + secs(1));
+        let effects = app.tick_at(start + secs(12));
+        assert!(effects.contains(&Effect::Api(ApiCmd::TunnelClose { id: nas() })), "{effects:?}");
+        assert_eq!(moves(&effects), to_attic);
+    };
+
+    // attic failed the renewal, and the tunnel goes.
+    let mut app = refused();
+    app.apply_event(not_granted());
+    let_go(&mut app);
+    assert!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })).is_empty(), "once");
+    app.apply_event(moved_to_attic());
+    assert_eq!((app.session.server.as_str(), app.session_on_peer_bridge()), (ATTIC, false));
+
+    // attic is slow, and declines once the tunnel has gone: one move, which
+    // brings the folder.
+    for closed_first in [false, true] {
+        let mut app = refused();
+        let_go(&mut app);
+        let closed = Event::TunnelClosed { id: nas() };
+        let both = if closed_first { [closed, declined()] } else { [declined(), closed] };
+        for said in both {
+            assert!(moves(&app.apply_event(said)).is_empty(), "closed first: {closed_first}: once");
+        }
+        assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), [folder_ask(&app, "music/Air")]);
+    }
+
+    // It fails once the tunnel has gone: the move brings the folder yet.
+    let mut app = refused();
+    let_go(&mut app);
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    app.apply_event(not_granted());
+    assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), [folder_ask(&app, "music/Air")]);
+
+    // Declined with the tunnel still up: its closing asks for no second move.
+    let mut app = refused();
+    assert_eq!(moves(&app.apply_event(declined())), to_attic);
+    assert!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })).is_empty());
+}
+
+/// A peer's own tunnel came up while its session was on the way through the
+/// parent, or the ticket for one that was up already. Either moves a session
+/// as it comes, and there was none to move: it stayed on the longer way until
+/// the parent's next ticket, most of a day on.
+#[test]
+fn a_peers_own_way_that_opens_before_its_session_does_is_taken_once_it_has() {
+    let bridge_up = || Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+    let answers = |app: &mut App| app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let to_nas = |guest: &str| [(NAS_BRIDGE.to_string(), Some(guest.to_string()))];
+    let holding = |ticket| {
+        let mut app = federated_app();
+        app.direct.insert(nas(), DirectState { ticket: Some(ticket), ..Default::default() });
+        app
+    };
+
+    // The tunnel. The first folder waits for no move.
+    let mut app = holding(guest("T1", 60, 86_340));
+    assert_eq!(connects(&app.adopt_server(nas_session(), Some("music".into()))), through_attic());
+    assert!(moves(&app.apply_event(bridge_up())).is_empty(), "no session to move yet");
+    let effects = answers(&mut app);
+    assert_eq!(moves(&effects), to_nas("guest-T1"));
+    let first = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::Browse { .. })));
+    assert!(first < effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::Retarget { .. }))), "{effects:?}");
+    app.apply_event(moved("guest-T1"));
+    assert!(app.session_is_direct());
+
+    // The ticket: the one in hand had run out.
+    let mut app = holding(guest("T1", 86_400, 0));
+    app.apply_event(bridge_up());
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic());
+    assert!(moves(&app.apply_event(granted("T2"))).is_empty(), "no session to move yet");
+    assert_eq!(moves(&answers(&mut app)), to_nas("guest-T2"));
+
+    // Its move failed, it goes on by the parent: it is made again a little
+    // later, and with the next ticket at once.
+    let mut app = holding(guest("T1", 60, 86_340));
+    app.adopt_server(nas_session(), None);
+    app.apply_event(bridge_up());
+    assert_eq!(moves(&answers(&mut app)), to_nas("guest-T1"));
+    app.apply_event(not_moved());
+    let failed = app.move_retry.as_ref().unwrap().failed_at;
+    assert!(moves(&app.tick_at(failed)).is_empty());
+    assert_eq!(moves(&app.tick_at(failed + secs(5))), to_nas("guest-T1"));
+    app.apply_event(not_moved());
+    assert_eq!(moves(&app.apply_event(granted("T2"))), to_nas("guest-T2"));
+
+    // None where that way is shut, and none where the session came by it.
+    let mut run_out = holding(guest("T1", 86_400, 0));
+    run_out.apply_event(bridge_up());
+    let mut refused = holding(guest("T1", 60, 86_340));
+    refused.apply_event(bridge_up());
+    refused.direct.get_mut(&nas()).unwrap().refused = Some("mstrfedg1:T1".into());
+    for (what, mut app) in [("run out", run_out), ("refused", refused), ("no tunnel", holding(guest("T1", 60, 86_340)))] {
+        assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic(), "{what}");
+        assert!(moves(&answers(&mut app)).is_empty(), "{what}");
+    }
+    let effects = reaching_nas_directly().apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    assert!(moves(&effects).is_empty(), "{effects:?}");
+}
+
+/// The peer's tunnel closed, and the one move to the parent's proxies failed:
+/// the session stayed at the closed port, every press a connection error,
+/// until its server was left and picked again. The move is made again by the
+/// tunnels' ladder, and its failure is said once. Moved, or gone elsewhere,
+/// the session is due none.
+#[test]
+fn a_move_away_from_a_closed_port_that_failed_is_made_again() {
+    let to_attic = [(ATTIC.to_string(), Some("at".to_string()))];
+    let failed_at = |app: &App| app.move_retry.as_ref().expect("a failure").failed_at;
+    let failing = || {
+        let mut app = reading_nas_directly();
+        assert_eq!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })), to_attic);
+        assert!(moves(&ticks(&mut app)).is_empty(), "it is out");
+        app.apply_event(not_moved());
+        app
+    };
+
+    let mut app = failing();
+    assert!(app.message.take().is_some(), "said the first time");
+    for wait in [5, 10, 20, 40, 60, 60] {
+        let failed = failed_at(&app);
+        assert!(moves(&app.tick_at(failed + secs(wait) - std::time::Duration::from_millis(1))).is_empty(), "before {wait}");
+        assert_eq!(moves(&app.tick_at(failed + secs(wait))), to_attic, "{wait}");
+        app.apply_event(not_moved());
+        assert!(app.message.is_none(), "and not again: {:?}", app.message);
+    }
+    let later = failed_at(&app) + secs(3600);
+    app.tick_at(later);
+    app.apply_event(moved_to_attic());
+    assert!(!app.session_on_peer_bridge() && app.move_retry.is_none());
+    assert!(moves(&app.tick_at(later + secs(3600))).is_empty(), "it has moved");
+
+    let mut app = failing();
+    let later = failed_at(&app) + secs(3600);
+    app.adopt_server(office_session(), None);
+    assert!(moves(&app.tick_at(later)).is_empty(), "left, on the way");
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    assert!(moves(&app.tick_at(later)).is_empty(), "and there");
+
+    // The port is a server's of one's own by then: no more the session's.
+    let mut app = failing();
+    app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: NAS_BRIDGE.into(), local_token: "ft".into() });
+    let failed = failed_at(&app);
+    assert_eq!(moves(&app.tick_at(failed + secs(5))), to_attic);
+}
+
+/// Nas answers over its own tunnel as that closes, and by then the port is
+/// another server's. Seated there, the session goes on to attic's proxies.
+#[test]
+fn an_answer_that_seats_the_session_at_another_servers_port_does_not_keep_it_there() {
+    let up = |id: &str| Event::TunnelUp { id: id.into(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(up(&nas()));
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), [(NAS_BRIDGE.to_string(), None, Some("guest-T1".to_string()))]);
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    app.apply_event(up(FARAWAY));
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    assert_eq!(moves(&ticks(&mut app)), [(ATTIC.to_string(), Some("at".to_string()))]);
+}
+
+/// The peer's tunnel closed while its parent, a Quick Connect server, had none
+/// up either: there was nowhere to move to, so nothing was sent and nothing
+/// failed, and the parent's tunnel coming up again moved nobody. Nor where
+/// that was handed the very port the peer's had: the guest token went on to
+/// the parent. The ticket in hand told the two apart, until the parent took it
+/// back or sent the next one: the session was taken for one on the proxies.
+#[test]
+fn a_move_that_had_nowhere_to_go_is_made_once_the_parents_tunnel_is_up() {
+    use crate::api::types::DirectAnswer;
+    for parents in ["http://127.0.0.1:7000", "http://127.0.0.1:6000"] {
+        for answer in [DirectAnswer::Denied("federation is off there".into()), DirectAnswer::Granted(guest("S2", 60, 86_340))] {
+            a_parent_comes_up_at(parents, answer);
+        }
+    }
+}
+
+/// The parent's tunnel comes up at `parents`. The first move there fails, and
+/// the parent gives its `answer` to an ask for a ticket before it does.
+fn a_parent_comes_up_at(parents: &str, answer: crate::api::types::DirectAnswer) {
+    const OWN: &str = "http://127.0.0.1:6000";
+    let pid = crate::config::peer_identity(FARAWAY, 7);
+    let up = |id: &str, local_url: &str| Event::TunnelUp { id: id.into(), local_url: local_url.into(), local_token: "lt".into() };
+    let mut app = connected_app();
+    app.servers.push(faraway());
+    app.direct_offered.insert(FARAWAY.into());
+    app.direct.insert(pid.clone(), DirectState { ticket: Some(guest("S1", 60, 86_340)), ..Default::default() });
+    app.apply_event(up(&pid, OWN));
+    let peer = Some((FARAWAY.to_string(), 7));
+    let session = Session { server_id: pid.clone(), token: Some("t".into()), tunnel_code: Some("mstr1:far".into()), peer, ..Default::default() };
+    assert_eq!(connects(&app.adopt_server(session, None)), [(OWN.to_string(), None, Some("guest-S1".to_string()))]);
+    app.apply_event(connected_to(OWN, &pid, "guest-S1"));
+    assert!(app.session_is_direct());
+
+    assert!(moves(&app.apply_event(Event::TunnelClosed { id: pid.clone() })).is_empty(), "nowhere to go");
+    let effects = ticks(&mut app);
+    assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::TunnelOpen { id, .. }) if id == FARAWAY)), "{effects:?}");
+    assert!(moves(&effects).is_empty(), "it is being dialled");
+    app.apply_event(up(FARAWAY, parents));
+    let to_parent = [(parents.to_string(), Some("t".to_string()))];
+    assert_eq!(moves(&ticks(&mut app)), to_parent);
+    assert!(moves(&ticks(&mut app)).is_empty(), "once");
+
+    assert!(moves(&app.apply_event(Event::DirectAccess { parent: FARAWAY.into(), id: 7, answer })).is_empty(), "it is out");
+    app.message = None;
+    app.apply_event(Event::RetargetFailed { identity: pid.clone(), why: "timed out".into(), refused: None });
+    let said = app.message.take().map(|message| message.text);
+    assert_eq!(said, Some(format!("{}: timed out", app.server_name_of(&pid))), "there is no path to stay on");
+    let failed = app.move_retry.as_ref().expect("a failure").failed_at;
+    assert_eq!(moves(&app.tick_at(failed + secs(5))), to_parent, "still at the port that was let go");
+    app.apply_event(Event::Retargeted { identity: pid, server: parents.into(), token: Some("t".into()) });
+    assert!(moves(&app.tick_at(failed + secs(3600))).is_empty(), "it has moved");
+}
+
+/// A session that reads Nas through attic. The move onto Nas' own tunnel, which
+/// came up meanwhile, had no answer, or the token `refused`.
+fn by_attic_after_a_move_that_failed(refused: Option<&str>) -> App {
+    let mut app = by_attic_as_a_move_fails(refused);
+    assert!(app.message.take().is_some(), "said the first time");
+    app
+}
+
+/// [`by_attic_after_a_move_that_failed`], with what was said of it still up.
+fn by_attic_as_a_move_fails(refused: Option<&str>) -> App {
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.adopt_server(nas_session(), None);
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    let effects = app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))]);
+    app.message = None;
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "no".into(), refused: refused.map(str::to_string) });
+    app
+}
+
+/// The line was English in every language, and of a ticket that was refused it
+/// gave the command line's advice, to sign in with `mstream-player login`.
+#[test]
+fn a_move_that_failed_is_said_in_the_players_own_words() {
+    let _en = english();
+    let said = |refused| by_attic_as_a_move_fails(refused).message.map(|message| message.text);
+    let name = by_attic_as_a_move_fails(None).server_name_of(&nas());
+    assert_eq!(said(None), Some(t!("conn.move_failed", server = name, why = "no").to_string()));
+    assert_eq!(said(Some("guest-T1")), Some(t!("conn.move_refused", server = name).to_string()));
+    for key in ["conn.move_failed", "conn.move_refused"] {
+        assert!(t!(key, locale = "de").contains("Verbindung"), "German has words of its own for {key}");
+    }
+}
+
+/// Nas takes none of the tickets attic has for it, and each new one moves the
+/// session, which stays on attic's proxies. With no move due between them the
+/// failure was forgotten, and said again with every ticket: once a minute, for
+/// as long as Nas was browsed.
+#[test]
+fn a_move_refused_with_one_ticket_after_another_is_said_once() {
+    let mut app = by_attic_after_a_move_that_failed(Some("guest-T1"));
+    for ticket in ["T2", "T3"] {
+        assert!(moves(&ticks(&mut app)).is_empty(), "none is due to a ticket that was refused");
+        let guest = format!("guest-{ticket}");
+        assert_eq!(moves(&app.apply_event(granted(ticket))), [(NAS_BRIDGE.to_string(), Some(guest.clone()))]);
+        app.apply_event(Event::RetargetFailed { identity: nas(), why: "401".into(), refused: Some(guest) });
+        assert!(app.message.is_none(), "{ticket}: {:?}", app.message);
+    }
+    // Another server's session has its own.
+    app.adopt_server(office_session(), None);
+    assert!(app.move_retry.is_none());
+}
+
+/// A tunnel that has lost its way is up while it dials again, on the same
+/// port. A read waits there for ten seconds, and what is pressed meanwhile
+/// waits behind a move onto it: made again by the ladder, that held a session
+/// up once a minute which attic's proxies served at once.
+#[test]
+fn a_tunnel_that_dials_again_is_moved_onto_once_it_is_connected() {
+    use crate::quickconnect::TunnelStatus;
+    let to_nas = [(NAS_BRIDGE.to_string(), Some("guest-T1".to_string()))];
+    let says = |app: &mut App, status| moves(&app.apply_event(Event::TunnelStatus { id: nas(), status }));
+    let mut app = by_attic_after_a_move_that_failed(None);
+    let later = app.move_retry.as_ref().unwrap().failed_at + secs(3600);
+    assert!(says(&mut app, TunnelStatus::Reconnecting).is_empty());
+    assert!(moves(&app.tick_at(later)).is_empty(), "attic serves it meanwhile");
+    assert!(says(&mut app, TunnelStatus::Connected).is_empty());
+    assert_eq!(moves(&app.tick_at(later)), to_nas);
+
+    // Nor is one just seated by attic's answer held up there.
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.adopt_server(nas_session(), None);
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    says(&mut app, TunnelStatus::Reconnecting);
+    assert!(moves(&app.apply_event(connected_to(ATTIC, &nas(), "at"))).is_empty());
+    says(&mut app, TunnelStatus::Connected);
+    assert_eq!(moves(&ticks(&mut app)), to_nas);
+
+    // A new ticket comes meanwhile: it is for the tunnel, and no reason to go
+    // there sooner.
+    let mut app = by_attic_after_a_move_that_failed(None);
+    says(&mut app, TunnelStatus::Reconnecting);
+    let effects = app.apply_event(granted("T2"));
+    assert!(effects.contains(&Effect::Api(ApiCmd::TunnelCredential { id: nas(), credential: "mstrfedg1:T2".into() })), "{effects:?}");
+    assert!(moves(&effects).is_empty());
+    says(&mut app, TunnelStatus::Connected);
+    let later = app.move_retry.as_ref().unwrap().failed_at + secs(3600);
+    assert_eq!(moves(&app.tick_at(later)), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))]);
+
+    // Nor is one picked while its tunnel dials again asked there.
+    let mut app = federated_app();
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    says(&mut app, TunnelStatus::Reconnecting);
+    assert_eq!(connects(&app.adopt_server(nas_session(), None)), through_attic());
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    says(&mut app, TunnelStatus::Connected);
+    assert_eq!(moves(&ticks(&mut app)), to_nas);
+}
+
+/// A peer's own tunnel came up, and ten seconds on its parent's was let go.
+/// Where the session still went by the parent, for its move had failed or a
+/// sign-in was being typed there, every press was a connection error from
+/// then on. And where it had moved, Keep a copy, Stats and Admin had nobody
+/// to ask: the window's button did nothing, and said nothing.
+#[test]
+fn a_tunnelled_parent_is_kept_for_as_long_as_its_peer_is_browsed() {
+    const LOCAL: &str = "http://127.0.0.1:4242";
+    const OWN: &str = "http://127.0.0.1:6000";
+    let pid = crate::config::peer_identity(FARAWAY, 7);
+    let start = crate::clock::Instant::now();
+    let reaching = || {
+        let mut app = connected_app();
+        app.servers.push(faraway());
+        app.direct_offered.insert(FARAWAY.into());
+        app.direct.insert(pid.clone(), DirectState { ticket: Some(guest("S1", 60, 86_340)), ..Default::default() });
+        app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: LOCAL.into(), local_token: "lt".into() });
+        let session = Session {
+            server_id: pid.clone(),
+            token: Some("t".into()),
+            tunnel_code: Some("mstr1:far".into()),
+            peer: Some((FARAWAY.into(), 7)),
+            ..Default::default()
+        };
+        assert_eq!(connects(&app.adopt_server(session, None)), [(LOCAL.to_string(), Some(7), Some("t".to_string()))]);
+        app
+    };
+    let own_up = |app: &mut App| {
+        app.apply_event(Event::TunnelUp { id: pid.clone(), local_url: OWN.into(), local_token: "lt".into() })
+    };
+    // What a minute more lets go.
+    let let_go = |app: &mut App| {
+        let mut effects = app.tick_at(start);
+        effects.extend(app.tick_at(start + secs(60)));
+        effects.contains(&Effect::Api(ApiCmd::TunnelClose { id: FARAWAY.into() }))
+    };
+
+    let mut app = reaching();
+    own_up(&mut app);
+    let asks = Event::NeedsLogin { server: LOCAL.into(), id: pid.clone(), token: Some("t".into()) };
+    assert_eq!(form_after(&mut app, asks).as_deref(), Some(LOCAL));
+    assert!(!let_go(&mut app), "the sign-in goes there");
+
+    let mut app = reaching();
+    app.apply_event(connected_to(LOCAL, &pid, "t"));
+    assert_eq!(moves(&own_up(&mut app)), [(OWN.to_string(), Some("guest-S1".to_string()))]);
+    assert!(!let_go(&mut app), "the move is out");
+    app.apply_event(Event::RetargetFailed { identity: pid.clone(), why: "no answer".into(), refused: None });
+    assert!(!let_go(&mut app), "its reads go by the parent");
+
+    let mut app = reaching();
+    app.apply_event(connected_to(LOCAL, &pid, "t"));
+    own_up(&mut app);
+    app.apply_event(Event::Retargeted { identity: pid.clone(), server: OWN.into(), token: Some("guest-S1".into()) });
+    assert!(app.session_is_direct() && !let_go(&mut app), "a copy is the parent's to make");
+    assert!(app.reach(&Origin { server: FARAWAY.into(), peer: None }).is_ok());
+    app.adopt_server(office_session(), None);
+    assert!(let_go(&mut app), "nothing goes by the parent any more");
+}
+
+/// A peer the player opens on goes by its parent, which is not browsed first
+/// and so never said that it hands out direct access: the peer stayed on the
+/// longer way for the whole run. The parent's own ping, asked for Keep a
+/// copy, says it.
+#[test]
+fn a_parent_never_browsed_says_whether_it_hands_out_direct_access() {
+    for (offers, asks) in [(true, vec![(3, false)]), (false, Vec::new())] {
+        let mut app = federated_app();
+        app.direct_offered.clear();
+        app.adopt_server(nas_session(), None);
+        let effects = app.apply_event(connected_to(ATTIC, &nas(), "at"));
+        assert!(effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::OwnPing { server, .. }) if server == ATTIC)), "{effects:?}");
+        let now = crate::clock::Instant::now();
+        assert!(direct_asks(&app.tick_at(now)).is_empty(), "nothing is known of it yet");
+        let ping = Some(Box::new(crate::api::types::Ping { federation_direct: offers, ..Default::default() }));
+        app.apply_event(Event::OwnPing { server: ATTIC.into(), ping });
+        assert_eq!(direct_asks(&app.tick_at(now + secs(1))), asks, "offers: {offers}");
+    }
+}
+
+/// A parent behind a pairing code asked for a sign-in, on the way to its
+/// peer. The session was filed under the parent from there on, and what the
+/// sign-in opened was another server: the folder one was in was gone.
+#[test]
+fn a_tunnelled_parents_sign_in_for_its_peer_leaves_the_session_the_peers() {
+    const LOCAL: &str = "http://127.0.0.1:7000";
+    let parent = crate::quickconnect::testing::sample_id();
+    let pid = crate::config::peer_identity(&parent, 3);
+    let mut app = federated_app();
+    app.apply_event(Event::TunnelUp { id: parent.clone(), local_url: LOCAL.into(), local_token: "lt".into() });
+    let peer = Some((parent.clone(), 3));
+    let tunnel_code = Some(crate::quickconnect::testing::sample_code());
+    let session = Session { server: parent, server_id: pid.clone(), tunnel_code, peer: peer.clone(), ..Default::default() };
+    app.adopt_server(session, Some("music/Air".into()));
+    assert!(app.connecting, "through the parent's tunnel");
+    let form = form_after(&mut app, Event::NeedsLogin { server: LOCAL.into(), id: pid.clone(), token: None });
+    assert_eq!((form.as_deref(), app.session.server_id.as_str()), (Some(LOCAL), pid.as_str()));
+    let parent = app.session.peer.as_ref().map(|(parent, _)| parent.clone()).unwrap();
+    assert!(
+        matches!(
+            signing_in(&app, &app.keep_session_owner()),
+            Some(ApiCmd::Login { server, identity, peer: Some(3), local_token: Some(_), .. }) if server == LOCAL && identity == parent
+        ),
+        "the sign-in is the parent's, and is made for the peer"
+    );
+    app.apply_event(connected_to(LOCAL, &pid, "new"));
+    assert_eq!((app.session.server_id.as_str(), &app.session.peer), (pid.as_str(), &peer));
+    assert_eq!((app.path.as_str(), app.session.token.as_deref()), ("music/Air", Some("new")));
+}
+
+/// Seated on the peer's own tunnel, Files' opening folder answered.
+fn reading_nas_directly() -> App {
+    let mut app = on_nas_directly();
+    app.apply_event(listed(&app, listing("music", &["Air", "Cassini"], &[])));
+    assert!(!app.files.loading);
+    app.message = None;
+    app
+}
+
+/// What the rooms ask among `effects`: a search with no number, for it has
+/// another each time that it is asked.
+fn rooms_asked(effects: &[Effect]) -> Vec<ApiCmd> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Search { query, generation, .. }) => {
+                Some(ApiCmd::Search { query: query.clone(), seq: 0, generation: *generation })
+            }
+            Effect::Api(cmd @ (ApiCmd::Browse { .. } | ApiCmd::Library { .. })) => Some(cmd.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The addresses and tokens the session is moved to among `effects`.
+fn moves(effects: &[Effect]) -> Vec<(String, Option<String>)> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::Retarget { server, token, .. }) => Some((server.clone(), token.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The session's move answered: it reads over the peer's tunnel as `guest`.
+fn moved(guest: &str) -> Event {
+    Event::Retargeted { identity: nas(), server: format!("{NAS_BRIDGE}/"), token: Some(guest.into()) }
+}
+
+/// The session's move, which the peer did not answer.
+fn not_moved() -> Event {
+    Event::RetargetFailed { identity: nas(), why: "timed out".into(), refused: None }
+}
+
+/// The parent could not get a ticket for the peer.
+fn not_granted() -> Event {
+    let answer = crate::api::types::DirectAnswer::Failed("502 Bad Gateway".into());
+    Event::DirectAccess { parent: ATTIC.into(), id: 3, answer }
+}
+
+/// The session's move back to the parent's proxies, answered.
+fn moved_to_attic() -> Event {
+    Event::Retargeted { identity: nas(), server: ATTIC.into(), token: Some("at".into()) }
+}
+
+fn ticks(app: &mut App) -> Vec<Effect> {
+    app.tick_at(crate::clock::Instant::now())
+}
+
+/// One press whose answer a room waits for, and how that answer fails.
+struct Wait {
+    what: &'static str,
+    press: fn(&mut App) -> Vec<Effect>,
+    fails: fn(&App) -> Event,
+}
+
+fn library_failed(app: &App) -> Event {
+    list_failed(app, app.library_node().clone(), Tab::Library)
+}
+
+fn found_artist_failed(app: &App) -> Event {
+    let SearchNode::Library(node) = app.search_node() else { panic!("no artist was opened") };
+    list_failed(app, node.clone(), Tab::Search)
+}
+
+fn open_a_folder(app: &mut App) -> Vec<Effect> {
+    app.tab = Tab::Files;
+    app.focus = Focus::Browser;
+    app.files.state.select(Some(app.files.entries.iter().position(|e| e.label() == "Air").unwrap()));
+    app.handle_action(Action::Activate)
+}
+
+fn open_the_albums(app: &mut App) -> Vec<Effect> {
+    let effects = app.open_library_node(LibraryNode::Albums(crate::api::types::MoodFilter::NONE), true);
+    app.note_pending(&effects);
+    effects
+}
+
+/// The list answers, and its album is opened.
+fn open_an_album(app: &mut App) -> Vec<Effect> {
+    open_the_albums(app);
+    app.apply_event(Event::Library {
+        generation: app.session_gen(),
+        node: LibraryNode::Albums(crate::api::types::MoodFilter::NONE),
+        dest: Tab::Library,
+        data: LibraryData::Albums(vec![crate::api::types::Album { name: Some("Lumen".into()), ..Default::default() }]),
+    });
+    app.focus = Focus::Browser;
+    app.library.state.select(Some(1));
+    app.handle_action(Action::Activate)
+}
+
+fn search_moon(app: &mut App) -> Vec<Effect> {
+    searched(app, "moon")
+}
+
+/// The search answers, and its artist is opened out of the class.
+fn open_a_found_artist(app: &mut App) -> Vec<Effect> {
+    searched(app, "moon");
+    land_search(app, "moon", &["Moonstruck"]);
+    app.handle_action(Action::Activate);
+    app.handle_action(Action::Activate)
+}
+
+const WAITS: [Wait; 5] = [
+    Wait { what: "a folder", press: open_a_folder, fails: |app| folder_failed(app, "music/Air") },
+    Wait { what: "a list", press: open_the_albums, fails: library_failed },
+    Wait { what: "an album", press: open_an_album, fails: library_failed },
+    Wait {
+        what: "a search",
+        press: search_moon,
+        fails: |app| search_failed(app, "moon", app.search_seq),
+    },
+    Wait { what: "a found artist", press: open_a_found_artist, fails: found_artist_failed },
+];
+
+/// Where the three rooms stand: the place, the ways out, the rows, the
+/// waits, and how the search is.
+fn rooms(app: &App) -> String {
+    let pane = |pane: &Pane| {
+        let rows: Vec<&str> = pane.entries.iter().map(Entry::label).collect();
+        format!("{rows:?} out {} waits {}", pane.trail.len(), pane.loading)
+    };
+    format!(
+        "{} {}\n{:?} {}\n{:?} {:?} {}",
+        app.path,
+        pane(&app.files),
+        app.library_node(),
+        pane(&app.library),
+        app.search_phase(),
+        app.search_node(),
+        pane(&app.search)
+    )
+}
+
+/// A guest ticket that ran out while a room waited emptied the room: the 401
+/// put its wait out, so it said "(nothing here)", "Nothing here yet" or
+/// "Could not finish the search", and the renewal that came a moment later
+/// asked nothing. The room waits on, and is asked again once.
+#[test]
+fn a_room_waiting_when_the_guest_ticket_lapses_is_asked_again_once_renewed() {
+    let _en = english();
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        let asked = rooms_asked(&press(&mut app));
+        assert_eq!(asked.len(), 1, "{what}: {asked:?}");
+        let waiting = rooms(&app);
+
+        assert!(rooms_asked(&app.apply_event(refused(&app))).is_empty(), "{what}");
+        assert_eq!(rooms(&app), waiting, "{what}: it waits as it did");
+        assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some("Renewing access to Nas…"), "{what}");
+        assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)], "{what}");
+        assert!(ticks(&mut app).is_empty(), "{what}: the parent is asked once");
+        let effects = app.apply_event(granted("T2"));
+        assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))], "{what}");
+        assert!(rooms_asked(&effects).is_empty(), "{what}: not of the client that was refused");
+        assert_eq!(rooms(&app), waiting, "{what}");
+
+        assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), asked, "{what}: asked again");
+        assert_eq!(rooms(&app), waiting, "{what}");
+        assert!(app.message.is_none(), "{what}: renewed, and no longer said to be renewing: {:?}", app.message);
+        assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "{what}: once");
+        assert!(ticks(&mut app).is_empty(), "{what}");
+    }
+}
+
+/// The re-ask fails as the ask it repeats would have: a drill's way in is
+/// still undone, or it stood over an empty folder.
+#[test]
+fn a_room_asked_again_that_fails_ends_as_its_first_ask_would() {
+    for Wait { what, press, fails } in WAITS {
+        let mut plain = reading_nas_directly();
+        press(&mut plain);
+        let end = fails(&plain);
+        plain.apply_event(end);
+
+        let mut app = reading_nas_directly();
+        press(&mut app);
+        app.apply_event(refused(&app));
+        ticks(&mut app);
+        app.apply_event(granted("T2"));
+        app.apply_event(moved("guest-T2"));
+        let end = fails(&app);
+        app.apply_event(end);
+        assert_eq!(rooms(&app), rooms(&plain), "{what}");
+    }
+}
+
+/// The ask that met the lapse may fail yet, by the tunnel it went through:
+/// that is not the failure of the one made with the new ticket. Under one
+/// number the room said that the search had failed, with its answer on its way.
+#[test]
+fn a_search_asked_again_outlasts_the_failure_of_its_first_ask() {
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    let first = app.search_seq;
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert_eq!(app.apply_event(moved("guest-T2")), search_ask(&app, "moon"));
+    app.apply_event(search_failed(&app, "moon", first));
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    assert!(app.message.is_none(), "{:?}", app.message);
+    fail_search(&mut app, "moon");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false), "its own");
+}
+
+/// The folder the browser opens at, whose answer says where it is: asked
+/// again as the opening it still is, or its answer would be taken for one of
+/// a folder left.
+#[test]
+fn a_lapse_as_the_browser_opens_asks_for_the_opening_folder_again() {
+    let mut app = on_nas_directly();
+    assert!(app.files.loading);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), [folder_ask(&app, "music")]);
+    app.apply_event(listed(&app, listing("music/library", &["Air"], &[])));
+    assert_eq!((app.path.as_str(), app.files.loading), ("music/library", false));
+}
+
+/// Three rooms waiting, and the 401 that comes for each: the parent is asked
+/// for one ticket, and each room asked again once.
+#[test]
+fn rooms_waiting_together_are_each_asked_again_and_the_parent_once() {
+    let mut app = reading_nas_directly();
+    let mut asked = rooms_asked(&open_a_folder(&mut app));
+    asked.extend(rooms_asked(&open_the_albums(&mut app)));
+    asked.extend(rooms_asked(&search_moon(&mut app)));
+    app.apply_event(refused(&app));
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    app.apply_event(refused(&app));
+    app.apply_event(refused(&app));
+    assert!(direct_asks(&ticks(&mut app)).is_empty(), "one ask is out for the ticket already");
+    app.apply_event(granted("T2"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), asked);
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+
+    // The one ask fails: that is the answer to all three, and none of the
+    // later 401s has the parent asked again for it.
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    open_the_albums(&mut app);
+    search_moon(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.apply_event(refused(&app));
+    app.apply_event(refused(&app));
+    let answer = crate::api::types::DirectAnswer::Failed("502 Bad Gateway".into());
+    app.apply_event(Event::DirectAccess { parent: ATTIC.into(), id: 3, answer });
+    assert!(!app.files.loading && !app.library.loading && !app.search.loading);
+    assert_eq!(app.search_phase(), SearchPhase::Failed);
+    assert!(direct_asks(&ticks(&mut app)).is_empty(), "the gap holds");
+}
+
+/// Nothing waited: the ticket is renewed, and no room is asked for what it
+/// already shows.
+#[test]
+fn a_lapse_with_nothing_out_asks_nothing_again() {
+    let mut app = reading_nas_directly();
+    let shown = rooms(&app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+    assert_eq!(rooms(&app), shown);
+}
+
+/// Nothing waited, and the renewal fails: that is no error to anyone, and the
+/// line that said access was being renewed said so until something else did.
+#[test]
+fn a_renewal_nobody_waited_for_that_fails_takes_its_line_down() {
+    let failures: [fn(&mut App); 2] = [
+        |app| {
+            app.apply_event(not_granted());
+        },
+        |app| {
+            app.apply_event(granted("T1"));
+        },
+    ];
+    for fail in failures {
+        let mut app = reading_nas_directly();
+        app.apply_event(refused(&app));
+        let line = app.message.as_ref().map(|m| m.text.clone()).expect("the line");
+        ticks(&mut app);
+        assert_eq!(app.message.as_ref().map(|m| &m.text), Some(&line), "while the parent is asked");
+        fail(&mut app);
+        ticks(&mut app);
+        assert!(app.message.is_none(), "{:?}", app.message);
+    }
+}
+
+/// A room answered, left, or asked for something newer meanwhile is not
+/// asked for the old thing: Back out of the folder leaves nothing to ask for,
+/// and a newer press is its own ask.
+#[test]
+fn a_room_gone_on_meanwhile_is_not_asked_for_what_it_left() {
+    // Out of the folder by Back.
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    app.handle_action(Action::Back);
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+    assert_eq!(app.path, "music");
+
+    // Nor is it told that it failed.
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.handle_action(Action::Back);
+    app.apply_event(not_granted());
+    assert_ne!(app.message.as_ref().map(|m| m.kind), Some(MessageKind::Error));
+
+    // Answered after all: the 401 was another read's.
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    app.apply_event(listed(&app, listing("music/Air", &[], &["a.mp3"])));
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty());
+
+    // Newer words, which wait behind the move and are answered after it.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(refused(&app));
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    app.apply_event(granted("T2"));
+    assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "the newer ask is out");
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!(app.search_phase(), SearchPhase::Landed);
+}
+
+/// A press while the ticket was being renewed went out with the old one, and
+/// its 401 may land on either side of the move. After it, it was taken for
+/// the new ticket's: a good ticket refused, and the parent, which hands the
+/// same one out for a while, had nothing better to give.
+#[test]
+fn a_newer_ask_refused_on_either_side_of_the_move_is_asked_again_once() {
+    // Before.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    searched(&mut app, "light");
+    app.apply_event(refused(&app));
+    assert!(ticks(&mut app).is_empty(), "the ticket is being renewed already");
+    app.apply_event(granted("T2"));
+    assert_eq!(app.apply_event(moved("guest-T2")), search_ask(&app, "light"));
+
+    // After.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    searched(&mut app, "light");
+    app.apply_event(granted("T2"));
+    app.apply_event(moved("guest-T2"));
+    assert_eq!(app.apply_event(refused_to("guest-T1")), search_ask(&app, "light"));
+    assert_eq!(app.direct[&nas()].refused, None, "the new ticket is good");
+    assert!(ticks(&mut app).is_empty());
+    assert_eq!(app.search_phase(), SearchPhase::Out);
+
+    // After a move to the parent's proxies, where a 401 asks for a sign-in.
+    let mut app = reading_nas_directly();
+    search_moon(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    searched(&mut app, "light");
+    app.apply_event(declined());
+    app.apply_event(moved_to_attic());
+    assert_eq!(app.apply_event(refused_to("guest-T1")), search_ask(&app, "light"));
+    assert!(app.connected && app.session.token.is_some(), "attic refused nobody");
+    no_form(&app);
+    // The next is of the ask that went to attic: its own sign-in.
+    let event = refused(&app);
+    assert_eq!(form_after(&mut app, event).as_deref(), Some(ATTIC));
+    assert!(!app.connected);
+}
+
+/// Two rooms out on the old ticket, and the second one's 401 late: both had
+/// been asked again by then, so it found nothing on the old ticket and was
+/// taken for the token in hand. The good new ticket was refused, or, on the
+/// parent's proxies, the user signed out of the parent.
+#[test]
+fn a_late_401_to_the_ticket_left_behind_says_nothing_of_the_new_token() {
+    for to_attic in [false, true] {
+        let mut app = reading_nas_directly();
+        open_a_folder(&mut app);
+        search_moon(&mut app);
+        app.apply_event(refused(&app));
+        ticks(&mut app);
+        app.apply_event(if to_attic { declined() } else { granted("T2") });
+        let effects = app.apply_event(if to_attic { moved_to_attic() } else { moved("guest-T2") });
+        assert_eq!(rooms_asked(&effects).len(), 2, "both are asked again");
+        let effects = app.apply_event(refused_to("guest-T1"));
+        assert!(effects.is_empty(), "{effects:?}");
+        assert!(app.connected && app.session.token.is_some(), "to attic: {to_attic}: signed out");
+        assert_eq!(app.direct[&nas()].refused, None, "nobody refused the new one");
+        assert!(app.files.loading && app.search_phase() == SearchPhase::Out, "they wait on");
+        no_form(&app);
+    }
+}
+
+/// Keep a copy asks the parent. The parent's 401 to it, with the peer read
+/// over its own tunnel, was taken for the peer's: a good guest ticket was
+/// refused and another asked for, at every poll of the copies.
+#[test]
+fn a_parents_401_to_keep_a_copy_refuses_no_guest_ticket() {
+    let mut app = reading_nas_directly();
+    a_copy_starting(&mut app);
+    app.apply_event(refused_to("at"));
+    assert!(!app.keep.gate.asking, "it is answered");
+    assert_eq!(app.direct[&nas()].refused, None, "the peer said nothing");
+    assert!(direct_asks(&ticks(&mut app)).is_empty());
+    assert!(app.connected && app.session_is_direct());
+}
+
+/// Signed in again at the parent for its peer, with an ask still out on the
+/// token from before: its 401 signed the user straight out again.
+#[test]
+fn a_401_to_the_token_from_before_a_sign_in_does_not_undo_it() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "new"));
+    app.apply_event(refused_to("at"));
+    assert!(app.connected, "attic takes the new one");
+    assert_eq!(app.session.token.as_deref(), Some("new"));
+    no_form(&app);
+}
+
+/// Two servers picked one after the other, the first of them answering with
+/// "sign in": the form opened at that one, over the Connect to the second,
+/// and a password typed for the second went to the first.
+#[test]
+fn a_server_left_that_asks_for_a_sign_in_opens_no_form() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.adopt_server(office_session(), None);
+    app.message = None;
+    app.apply_event(attic_asks());
+    assert!(app.connecting && app.message.is_none(), "office has not answered: {:?}", app.message);
+    no_form(&app);
+
+    // Back at Nas, attic's form is up, and office asks for a sign-in now.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    assert_eq!(form_after(&mut app, attic_asks()).as_deref(), Some(ATTIC));
+    let office = Event::NeedsLogin { server: OFFICE.into(), id: OFFICE.into(), token: Some("ot".into()) };
+    assert_eq!(form_after(&mut app, office), None, "the form stays where it is");
+
+    // Neither has an account: no token tells them apart.
+    let public = |server: &str| Session { server: server.into(), server_id: server.into(), ..Default::default() };
+    let mut app = App::new(None, None, None);
+    app.adopt_server(public(OFFICE), None);
+    app.adopt_server(public(ATTIC), None);
+    app.apply_event(Event::NeedsLogin { server: OFFICE.into(), id: OFFICE.into(), token: None });
+    no_form(&app);
+}
+
+/// Connected twice over, the second time refused: the session is up, and the
+/// refusal of a Connect ends none. It was begun again under the user's hands,
+/// or a sign-in opened over it.
+#[test]
+fn a_connect_refused_after_another_was_answered_changes_nothing() {
+    let mut app = on_nas_directly();
+    assert!(connects(&app.apply_event(turned_away("guest-T1"))).is_empty());
+    assert!(app.connected);
+
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.apply_event(attic_asks());
+    assert!(app.connected);
+    no_form(&app);
+}
+
+/// The system hands a port that a peer's tunnel let go to the next one, here
+/// a server of one's own. Its 401 was taken for the peer's, and no sign-in
+/// was ever offered.
+#[test]
+fn a_port_a_peers_tunnel_had_is_the_next_ones() {
+    let mut app = federated_app();
+    app.apply_event(Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    app.apply_event(Event::TunnelUp { id: faraway().id, local_url: NAS_BRIDGE.into(), local_token: "ft".into() });
+    app.session = Session {
+        server: NAS_BRIDGE.into(),
+        server_id: faraway().id,
+        token: Some("far".into()),
+        ..Default::default()
+    };
+    let event = refused(&app);
+    assert_eq!(form_after(&mut app, event).as_deref(), Some(NAS_BRIDGE));
+    assert!(!app.connected);
+}
+
+/// The port a peer's tunnel let go may be the next one's before the session
+/// has moved off it. The peer's songs and covers were asked for there with
+/// that one's loopback token, and its server was sent the guest's.
+#[test]
+fn a_song_asked_for_at_a_port_let_go_carries_no_other_tunnels_token() {
+    let mut app = on_nas_directly();
+    let local = |app: &App| app.reach(&app.origin()).unwrap().local_token;
+    assert_eq!(local(&app).as_deref(), Some("lt"));
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    app.apply_event(Event::TunnelUp { id: faraway().id, local_url: NAS_BRIDGE.into(), local_token: "ft".into() });
+    assert_eq!((app.session.server.as_str(), local(&app)), (NAS_BRIDGE, None));
+}
+
+/// A room waits for the ticket to be renewed when another 401 lands, to a
+/// token the session has nothing to do with: the parent's own, to Keep a
+/// copy. The room was asked again at once, with the ticket just refused.
+#[test]
+fn a_401_to_another_token_asks_no_room_before_its_ticket_is_renewed() {
+    let mut app = reading_nas_directly();
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    app.apply_event(refused(&app));
+    assert!(rooms_asked(&app.apply_event(refused_to("at"))).is_empty(), "nothing is renewed yet");
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), asked);
+}
+
+/// The new ticket refused in its turn, with the room still waiting.
+#[test]
+fn a_ticket_renewed_twice_asks_the_room_again_each_time() {
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        let asked = rooms_asked(&press(&mut app));
+        for next in ["T2", "T3"] {
+            app.apply_event(refused(&app));
+            assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)], "{what}: {next}");
+            app.apply_event(granted(next));
+            assert_eq!(rooms_asked(&app.apply_event(moved(&format!("guest-{next}")))), asked, "{what}: {next}");
+        }
+    }
+}
+
+/// A peer that takes every new ticket for the move and refuses it for the
+/// read would have its parent mint for as long as the room stood there.
+#[test]
+fn a_room_refused_with_every_new_ticket_is_not_asked_for_ever() {
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    let mut asks = 0;
+    for n in 2..12 {
+        app.apply_event(refused(&app));
+        ticks(&mut app);
+        app.apply_event(granted(&format!("T{n}")));
+        asks += rooms_asked(&app.apply_event(moved(&format!("guest-T{n}")))).len();
+        if !app.files.loading {
+            break;
+        }
+    }
+    assert_eq!(asks, 2);
+    assert_eq!((app.path.as_str(), app.files.loading), ("music", false), "it ends as a failed browse");
+    assert_eq!(app.message.as_ref().map(|m| m.kind), Some(MessageKind::Error));
+    assert_eq!(rooms_asked(&open_a_folder(&mut app)), [folder_ask(&app, "music/Air")], "a press asks afresh");
+    app.apply_event(refused(&app));
+    assert!(app.files.loading, "and is renewed like the first");
+}
+
+/// The parent declines direct access instead of renewing it: its proxies
+/// take the session, and the room is asked again through them.
+#[test]
+fn a_renewal_declined_asks_the_room_again_through_the_parent() {
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        let asked = rooms_asked(&press(&mut app));
+        let waiting = rooms(&app);
+        app.apply_event(refused(&app));
+        ticks(&mut app);
+        let effects = app.apply_event(declined());
+        assert_eq!(moves(&effects), [(ATTIC.to_string(), Some("at".to_string()))], "{what}");
+        assert_eq!(rooms(&app), waiting, "{what}");
+        assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), asked, "{what}");
+        assert!(!app.session_is_direct() && app.connected, "{what}");
+        assert_eq!(rooms(&app), waiting, "{what}");
+    }
+}
+
+/// A wait for a renewal that does not come would have no end: "searching…"
+/// for as long as the room was open. Whichever way the renewal fails, the
+/// room ends as it does when its ask fails, and the next press asks again.
+#[test]
+fn a_renewal_that_fails_ends_the_wait_as_an_error_does() {
+    let _en = english();
+    type Failure = fn() -> Vec<Event>;
+    let failures: [(&str, Failure, &str); 3] = [
+        ("failed", || vec![not_granted()], "Nas: 502 Bad Gateway"),
+        ("the same ticket", || vec![granted("T1")], "Couldn't renew access to Nas."),
+        // Not that it stays where it is: that is the ticket refused.
+        ("not moved", || vec![granted("T2"), not_moved()], "Nas: timed out"),
+    ];
+    for (how, events, says) in failures {
+        for Wait { what, press, fails } in WAITS {
+            let mut plain = reading_nas_directly();
+            press(&mut plain);
+            let end = fails(&plain);
+            plain.apply_event(end);
+
+            let mut app = reading_nas_directly();
+            let asked = rooms_asked(&press(&mut app));
+            app.apply_event(refused(&app));
+            ticks(&mut app);
+            for event in events() {
+                app.apply_event(event);
+            }
+            ticks(&mut app);
+            assert_eq!(rooms(&app), rooms(&plain), "{what}, {how}");
+            let note = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+            assert_eq!(note, Some((says, MessageKind::Error)), "{what}, {how}");
+            assert!(app.connected, "{what}, {how}");
+
+            // The next press asks, and is renewed like the first.
+            assert_eq!(rooms_asked(&press(&mut app)), asked, "{what}, {how}");
+            app.apply_event(refused(&app));
+            let effects = ticks(&mut app);
+            if how == "not moved" {
+                assert!(direct_asks(&effects).is_empty(), "{what}: T2 is good, and in hand");
+            } else {
+                assert_eq!(direct_asks(&effects), [(3, true)], "{what}, {how}");
+                app.apply_event(granted("T3"));
+            }
+            assert_eq!(rooms_asked(&app.apply_event(moved("guest-T3"))), asked, "{what}, {how}");
+        }
+    }
+}
+
+/// A move that failed left the session on the ticket it had, and that
+/// ticket's next 401 found a newer one in hand, which nobody had refused and
+/// nothing moved the session onto.
+#[test]
+fn a_401_after_a_failed_move_moves_the_session_again() {
+    let mut app = reading_nas_directly();
+    app.apply_event(granted("T2"));
+    app.apply_event(not_moved());
+    open_a_folder(&mut app);
+    let effects = app.apply_event(refused(&app));
+    assert_eq!(moves(&effects), [(NAS_BRIDGE.to_string(), Some("guest-T2".to_string()))]);
+    assert_eq!(app.direct[&nas()].refused, None);
+    assert!(moves(&app.apply_event(refused(&app))).is_empty(), "the move is out");
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), [folder_ask(&app, "music/Air")]);
+}
+
+/// The peer refused the new ticket at the move itself: its key replaced
+/// meanwhile. The ticket stood as good, so each press had its 401, the same
+/// move and the same refusal, and the parent was not asked for a better one
+/// before this one grew old, most of a day later. A press asks it; the App
+/// on its own asks no more often than after any refusal.
+#[test]
+fn a_ticket_refused_at_the_move_is_renewed_as_any_refused_one_is() {
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "401".into(), refused: Some("guest-T2".into()) });
+    assert_eq!((app.path.as_str(), app.files.loading), ("music", false), "the room is told");
+    assert_eq!(app.direct[&nas()].refused.as_deref(), Some("mstrfedg1:T2"));
+    assert!(direct_asks(&ticks(&mut app)).is_empty(), "the gap holds, or it would mint without end");
+
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    let effects = app.apply_event(refused(&app));
+    assert!(moves(&effects).is_empty(), "not to T2 again: {effects:?}");
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    app.apply_event(granted("T3"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T3"))), asked);
+
+    // A move to the parent's proxies refused says nothing of the guest's.
+    let mut app = reading_nas_directly();
+    app.apply_event(Event::RetargetFailed { identity: nas(), why: "401".into(), refused: Some("at".into()) });
+    assert_eq!(app.direct[&nas()].refused, None);
+}
+
+/// The 401 of a read still on the old ticket, with the new one in hand and
+/// the move out: the new one was marked refused, and another asked for.
+#[test]
+fn a_401_refuses_the_ticket_the_session_reads_with_and_no_newer_one() {
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(granted("T2"));
+    let effects = app.apply_event(refused(&app));
+    assert!(moves(&effects).is_empty(), "the move is out already: {effects:?}");
+    assert_eq!(app.direct[&nas()].refused, None);
+    assert!(direct_asks(&ticks(&mut app)).is_empty());
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), [folder_ask(&app, "music/Air")]);
+}
+
+/// An ask for the next ticket was out already, the old one near its end,
+/// when the 401 came. The parent may answer that ask with the same ticket,
+/// which says nothing of the refusal: it is asked again, for a new one,
+/// before the room gives up.
+#[test]
+fn an_ask_from_before_the_refusal_does_not_answer_for_it() {
+    let mut app = reading_nas_directly();
+    app.direct.get_mut(&nas()).unwrap().ticket = Some(guest("T1", 80_000, 6_400));
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, false)], "near its end");
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    app.apply_event(refused(&app));
+    app.apply_event(granted("T1"));
+    assert!(app.files.loading, "it waits on");
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)], "a new one is asked for");
+    app.apply_event(granted("T2"));
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T2"))), asked);
+
+    // No more does its failure.
+    let mut app = reading_nas_directly();
+    app.direct.get_mut(&nas()).unwrap().ticket = Some(guest("T1", 80_000, 6_400));
+    ticks(&mut app);
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    app.apply_event(not_granted());
+    assert!(app.files.loading, "it waits on");
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+}
+
+/// The parent is a Quick Connect server, whose tunnel was let go while the
+/// peer's own served. It is dialled for the asking, and then the peer's is,
+/// with the new ticket: the room waits through both. The tick that dialled
+/// ended the wait, with the renewal on its way.
+#[test]
+fn a_room_waits_while_a_tunnel_it_needs_is_dialled() {
+    let mut app = reading_nas_directly();
+    let parent = faraway().id;
+    let pid = crate::config::peer_identity(&parent, 3);
+    let state = app.direct.remove(&nas()).unwrap();
+    app.direct.insert(pid.clone(), state);
+    app.tunnels.clear();
+    app.apply_event(Event::TunnelUp { id: pid.clone(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    app.session.server_id = pid.clone();
+    app.session.peer = Some((parent.clone(), 3));
+    app.servers.push(faraway());
+    app.direct_offered.insert(parent.clone());
+    let opens = |effects: &[Effect], tunnel: &str| {
+        effects.iter().any(|e| matches!(e, Effect::Api(ApiCmd::TunnelOpen { id, .. }) if id == tunnel))
+    };
+
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    assert!(opens(&ticks(&mut app), &parent));
+    assert!(app.files.loading, "the parent's is dialling");
+    app.apply_event(Event::TunnelClosed { id: pid.clone() });
+    app.apply_event(Event::TunnelUp { id: parent.clone(), local_url: "http://127.0.0.1:6000".into(), local_token: "pt".into() });
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    let answer = crate::api::types::DirectAnswer::Granted(guest("T2", 60, 86_340));
+    app.apply_event(Event::DirectAccess { parent, id: 3, answer });
+    assert!(opens(&ticks(&mut app), &pid));
+    assert!(app.files.loading, "the peer's is dialling");
+    let bridge = "http://127.0.0.1:5001";
+    let up = Event::TunnelUp { id: pid, local_url: bridge.into(), local_token: "lt".into() };
+    assert_eq!(moves(&app.apply_event(up)), [(bridge.to_string(), Some("guest-T2".to_string()))]);
+}
+
+/// What the rooms waited for at the server left is nothing to the next: a
+/// move that failed there ended the wait for the first folder here.
+#[test]
+fn a_wait_at_the_server_left_is_not_the_next_ones() {
+    let mut app = reading_nas_directly();
+    app.direct_offered.clear();
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    app.adopt_server(nas_session(), None);
+    app.apply_event(not_moved());
+    assert!(app.files.loading, "the Connect is out");
+}
+
+/// Connected over the peer's tunnel, then, picked again, through the parent,
+/// with a list refused in between. The second answer forgot that it waited
+/// for a renewal, and it loaded for ever. The folder is asked anew with the
+/// Connect, and waits for its own answer.
+#[test]
+fn a_list_refused_between_two_connects_does_not_wait_for_ever() {
+    let mut app = reaching_nas_directly();
+    app.apply_event(Event::TunnelClosed { id: nas() });
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1"));
+    open_the_albums(&mut app);
+    app.apply_event(refused_to("guest-T1"));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    ticks(&mut app);
+    app.apply_event(not_granted());
+    assert!(!app.library.loading, "it is told");
+    assert!(app.files.loading, "attic's answer is out");
+}
+
+/// The parent's word about another of its peers, which the queue has rows of,
+/// is nothing to a room that waits here.
+#[test]
+fn another_peers_ticket_not_granted_ends_no_wait_here() {
+    let mut app = reading_nas_directly();
+    let asked = DirectState { asking: true, last_ask: Some(crate::clock::Instant::now()), ..Default::default() };
+    app.direct.insert(crate::config::peer_identity(ATTIC, 4), asked);
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    let answer = crate::api::types::DirectAnswer::Failed("502 Bad Gateway".into());
+    app.apply_event(Event::DirectAccess { parent: ATTIC.into(), id: 4, answer });
+    assert!(app.files.loading);
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+}
+
+/// The peer's tunnel closing takes the session back to the parent's proxies
+/// when it is this peer's and the session is on it, a move onto a new ticket
+/// out or not: that one comes too late to a closed port.
+#[test]
+fn only_the_sessions_own_tunnel_going_moves_it() {
+    let to_attic = [(ATTIC.to_string(), Some("at".to_string()))];
+    let loft = crate::config::peer_identity(ATTIC, 4);
+    let mut app = reading_nas_directly();
+    app.apply_event(Event::TunnelUp { id: loft.clone(), local_url: "http://127.0.0.1:5004".into(), local_token: "lt".into() });
+    assert!(moves(&app.apply_event(Event::TunnelClosed { id: loft })).is_empty(), "another peer's");
+
+    app.apply_event(granted("T2"));
+    assert_eq!(moves(&app.apply_event(Event::TunnelClosed { id: nas() })), to_attic, "the move to T2 is out");
+    app.apply_event(not_moved());
+    app.apply_event(moved_to_attic());
+    assert!(moves(&app.apply_event(declined())).is_empty(), "it is at attic's proxies");
+}
+
+/// Two tickets granted in a row, a move for each: the first one failed ends
+/// no wait that the second serves.
+#[test]
+fn a_room_waits_for_the_second_move_when_the_first_fails() {
+    let mut app = reading_nas_directly();
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    app.apply_event(refused(&app));
+    app.apply_event(granted("T2"));
+    app.apply_event(granted("T3"));
+    app.apply_event(not_moved());
+    assert!(app.files.loading);
+    assert_eq!(rooms_asked(&app.apply_event(moved("guest-T3"))), asked);
+}
+
+/// Two lapses with no answer between them, and a room gives up. One answered
+/// in between starts the count again, and a move no room waited for does not
+/// count: a session of some days had its next lapse end as a failure.
+#[test]
+fn only_renewals_without_an_answer_between_them_are_counted() {
+    let mut app = reading_nas_directly();
+    let mut lapse = |n: usize| {
+        let asked = rooms_asked(&open_a_folder(&mut app));
+        app.apply_event(refused(&app));
+        ticks(&mut app);
+        app.apply_event(granted(&format!("T{n}")));
+        assert_eq!(rooms_asked(&app.apply_event(moved(&format!("guest-T{n}")))), asked, "lapse {n}");
+        app.apply_event(listed(&app, listing("music/Air", &[], &["a.mp3"])));
+        app.handle_action(Action::Back);
+        for day in ["a", "b", "c"] {
+            app.apply_event(granted(&format!("T{n}{day}")));
+            app.apply_event(moved(&format!("guest-T{n}{day}")));
+        }
+    };
+    (2..6).for_each(&mut lapse);
+}
+
+/// An ask for an album's credit: its number, its session's, and the artist.
+type CreditAsked = (u64, u64, String);
+
+fn credit_asks(effects: &[Effect]) -> Vec<CreditAsked> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Api(ApiCmd::AlbumCredit { seq, generation, artist }) => Some((*seq, *generation, artist.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The album asked for as `node` answers with one song of Vela's, which names
+/// no credit.
+fn lumen_lands(app: &mut App, node: &LibraryNode) -> Vec<Effect> {
+    let (generation, node) = (app.session_gen(), node.clone());
+    let data = LibraryData::Tracks(vec![track_by("music/Lumen/01.mp3", "Vela")]);
+    app.apply_event(Event::Library { generation, node, dest: Tab::Library, data })
+}
+
+fn it_is_velas(ask: &CreditAsked) -> Event {
+    let row = crate::api::types::ArtistAlbumRow {
+        name: Some("Lumen".into()),
+        album_artist: Some("Vela".into()),
+        credit_listed: true,
+        ..Default::default()
+    };
+    Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: Some(vec![row]), refused: None }
+}
+
+fn credit_refused_to(ask: &CreditAsked, token: &str) -> Event {
+    Event::AlbumCredit { seq: ask.0, generation: ask.1, rows: None, refused: Some(token.into()) }
+}
+
+/// A 401 to an album's credit was "no rows": the page had no credit, and
+/// with it no word and no marks, until the album was left and opened again.
+/// It is asked once more, once access is renewed or at once where it was
+/// refused to a token the session has left, and counts as no room's renewal.
+#[test]
+fn an_albums_credit_refused_to_a_guest_is_asked_once_more() {
+    let on_an_album = || {
+        let mut app = reading_nas_directly();
+        open_an_album(&mut app);
+        let node = app.library_node().clone();
+        let asked = credit_asks(&lumen_lands(&mut app, &node));
+        assert_eq!(asked.len(), 1);
+        (app, asked[0].clone())
+    };
+    let names_vela = |app: &mut App, ask: &CreditAsked| {
+        assert_eq!(ask.2, "Vela");
+        app.apply_event(it_is_velas(ask));
+        assert_eq!(app.album_credit_words().as_deref(), Some("Vela"));
+        assert_eq!(app.room_asks.renewals, 0, "the rooms have theirs yet");
+    };
+
+    // Renewed.
+    let renewed = || {
+        let (mut app, first) = on_an_album();
+        assert!(credit_asks(&app.apply_event(credit_refused_to(&first, "guest-T1"))).is_empty(), "not with that token");
+        assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+        assert!(app.album_credit_resolving());
+        app.apply_event(granted("T2"));
+        let again = credit_asks(&app.apply_event(moved("guest-T2")));
+        assert_eq!(again.len(), 1);
+        (app, again[0].clone())
+    };
+    let (mut app, again) = renewed();
+    names_vela(&mut app, &again);
+
+    // The renewal took longer than the eight seconds an answer is waited for.
+    let (mut app, first) = on_an_album();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    assert_eq!(direct_asks(&ticks(&mut app)), [(3, true)]);
+    app.tick_at(crate::clock::Instant::now() + secs(9));
+    assert!(app.album_credit_resolving(), "nothing of it is out");
+    app.apply_event(granted("T2"));
+    let again = credit_asks(&app.apply_event(moved("guest-T2")));
+    names_vela(&mut app, &again[0]);
+
+    // Refused to the next one too: that is its answer.
+    let (mut app, again) = renewed();
+    assert!(app.apply_event(credit_refused_to(&again, "guest-T2")).is_empty(), "no third time");
+    assert!(!app.album_credit_resolving() && app.connected);
+
+    // The session had moved before the old token's refusal came.
+    let (mut app, first) = on_an_album();
+    app.apply_event(granted("T2"));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty(), "it is out");
+    let again = credit_asks(&app.apply_event(credit_refused_to(&first, "guest-T1")));
+    assert_eq!(again.len(), 1);
+    names_vela(&mut app, &again[0]);
+
+    // The renewal does not come: the page's marks wait for nothing.
+    let (mut app, first) = on_an_album();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    ticks(&mut app);
+    app.apply_event(not_granted());
+    assert!(!app.album_credit_resolving());
+
+    // The page was left meanwhile.
+    let (mut app, first) = on_an_album();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    open_the_albums(&mut app);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty());
+}
+
+/// An album left and opened again while its credit was still being asked: the
+/// answer was put on the page that waited for its tracks, and those, asked for
+/// without a credit, were taken for another page's. "Loading" stood until the
+/// album was left. A renewal asks for both at once, and either may be first.
+#[test]
+fn an_album_opened_again_takes_its_tracks_before_its_credit() {
+    let on_lumen = || {
+        let mut app = reading_nas_directly();
+        open_an_album(&mut app);
+        let node = app.library_node().clone();
+        let asked = credit_asks(&lumen_lands(&mut app, &node)).remove(0);
+        (app, node, asked)
+    };
+    let open_again = |app: &mut App, node: &LibraryNode| {
+        open_the_albums(app);
+        let effects = app.open_library_node(node.clone(), true);
+        app.note_pending(&effects);
+        assert!(app.library.loading);
+    };
+    let (mut app, node, first) = on_lumen();
+    open_again(&mut app, &node);
+    app.apply_event(it_is_velas(&first));
+    let anew = credit_asks(&lumen_lands(&mut app, &node)).remove(0);
+    assert!(!app.library.loading && matches!(app.library.entries.last(), Some(Entry::Track { .. })));
+    app.apply_event(it_is_velas(&anew));
+    assert_eq!(app.album_credit_words().as_deref(), Some("Vela"));
+
+    let (mut app, node, first) = on_lumen();
+    app.apply_event(credit_refused_to(&first, "guest-T1"));
+    open_again(&mut app, &node);
+    ticks(&mut app);
+    app.apply_event(granted("T2"));
+    assert!(credit_asks(&app.apply_event(moved("guest-T2"))).is_empty(), "its tracks first");
+    assert_eq!(credit_asks(&lumen_lands(&mut app, &node)).len(), 1);
+}
+
+/// Nothing will renew it. The parent offers direct access no longer: its
+/// proxies take the session. Or the parent is a Quick Connect server whose
+/// own tunnel is down, so nobody can be asked: the wait is over.
+#[test]
+fn a_ticket_nothing_will_renew_leaves_no_room_waiting() {
+    let mut app = reading_nas_directly();
+    let asked = rooms_asked(&open_a_folder(&mut app));
+    app.direct_offered.clear();
+    assert_eq!(moves(&app.apply_event(refused(&app))), [(ATTIC.to_string(), Some("at".to_string()))]);
+    ticks(&mut app);
+    assert!(app.files.loading, "the move is out");
+    assert_eq!(rooms_asked(&app.apply_event(moved_to_attic())), asked);
+
+    let mut app = reading_nas_directly();
+    let parent = format!("{}attic", crate::quickconnect::TUNNEL_ID_PREFIX);
+    let pid = crate::config::peer_identity(&parent, 3);
+    let state = app.direct.remove(&nas()).unwrap();
+    app.direct.insert(pid.clone(), state);
+    app.session.server_id = pid;
+    app.session.peer = Some((parent.clone(), 3));
+    app.direct_offered.insert(parent.clone());
+    app.tunnels.insert(parent, TunnelState::Down { rejected: true, why: "the code was turned off".into() });
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    assert_eq!((app.path.as_str(), app.files.loading), ("music", false));
+    assert!(app.message.as_ref().unwrap().text.ends_with("the code was turned off"), "{:?}", app.message);
+}
+
+/// The session went elsewhere before the renewal came: what waited was the
+/// peer's, and is asked of nobody. Back at the peer, its Connected browses,
+/// and nothing is asked twice.
+#[test]
+fn a_session_gone_elsewhere_or_connected_anew_asks_nothing_again() {
+    let ping = || Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
+    for Wait { what, press, .. } in WAITS {
+        let mut app = reading_nas_directly();
+        press(&mut app);
+        app.apply_event(refused(&app));
+        ticks(&mut app);
+        let attic = Session { server: ATTIC.into(), server_id: ATTIC.into(), token: Some("at".into()), ..Default::default() };
+        app.adopt_server(attic, None);
+        assert!(moves(&app.apply_event(granted("T2"))).is_empty(), "{what}: not this session's");
+        app.apply_event(Event::Connected {
+            server: ATTIC.into(),
+            id: ATTIC.into(),
+            username: None,
+            token: Some("at".into()),
+            ping: ping(),
+        });
+        assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "{what}");
+        assert_eq!(app.session.server, ATTIC, "{what}");
+
+        app.adopt_server(nas_session(), Some("music".into()));
+        let effects = app.apply_event(Event::Connected {
+            server: NAS_BRIDGE.into(),
+            id: nas(),
+            username: None,
+            token: Some("guest-T2".into()),
+            ping: ping(),
+        });
+        assert_eq!(rooms_asked(&effects), [folder_ask(&app, "music")], "{what}: the Connected's own");
+        assert!(rooms_asked(&app.apply_event(moved("guest-T2"))).is_empty(), "{what}");
+    }
+}
+
+/// Picked twice before the parent answered, the peer is connected twice, and
+/// a list opened in between is asked with the parent's token. The second
+/// answer forgot that. Moved onto the peer's tunnel, the late 401 was nobody's
+/// and the list loaded for ever.
+#[test]
+fn a_list_asked_between_two_connects_is_asked_again_after_the_move() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let asked = rooms_asked(&open_the_albums(&mut app));
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    app.apply_event(moved("guest-T1"));
+    assert!(rooms_asked(&app.apply_event(refused_to("at"))).contains(&asked[0]));
+}
+
+/// The worker had moved already, and had not said so, as a list was opened:
+/// it went with the new ticket. That one refused in its turn, after another
+/// move, is neither the token the App asked with nor the one it has.
+#[test]
+fn a_list_asked_as_the_session_moves_is_asked_again_after_the_next_move() {
+    let mut app = reading_nas_directly();
+    let asked = rooms_asked(&open_the_albums(&mut app));
+    app.apply_event(moved("guest-T2"));
+    app.apply_event(moved("guest-T3"));
+    assert_eq!(rooms_asked(&app.apply_event(refused_to("guest-T2"))), asked[..]);
+    assert!(app.apply_event(refused_to("guest-T2")).is_empty(), "it is out with the token there is");
+}
+
+/// The peer's folder window open and its start out, asked of the parent.
+fn a_copy_starting(app: &mut App) {
+    let folder = app.keep_folder("music/Air").expect("a folder of the peer's");
+    app.keep_open_off(folder);
+    app.keep.flow.as_mut().expect("its window").phase = super::keep::KeepPhase::Starting { ticket: 7 };
+    app.keep.gate.asking = true;
+}
+
+/// Keep a copy asks the parent, of whom the peer's 401 to a room says
+/// nothing: a start that was out went back to the choosing. Nor is it an
+/// answer to a preview of Auto DJ's, which says itself that it was refused.
+#[test]
+fn a_guests_401_to_a_room_ends_no_wait_of_keep_a_copys() {
+    let mut app = reading_nas_directly();
+    a_copy_starting(&mut app);
+    app.dj_panel.sample_pending = true;
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    assert_eq!(app.keep.flow.as_ref().unwrap().phase, super::keep::KeepPhase::Starting { ticket: 7 });
+    assert!(app.keep.gate.asking);
+    assert!(app.dj_panel.sample_pending, "its own answer is still to come");
+    // Nor does an error, which names no ask.
+    app.apply_event(Event::Error("no answer".into()));
+    assert!(app.keep.gate.asking);
+}
+
+/// Keep a copy's window says that its start was refused with a 401.
+fn start_refused(app: &App) -> bool {
+    use super::keep::KeepPhase;
+    let phase = &app.keep.flow.as_ref().expect("its window").phase;
+    matches!(phase, KeepPhase::Refused(crate::api::PluginFailure::Refused { status: 401, .. }))
+}
+
+/// The parent's own token may be the dead one: its 401 to Keep a copy's
+/// start left the window saying "starting" until it was closed, no mark and
+/// no word coming either. It ends Keep's waits, with a room waiting or none,
+/// and no wait of the room's, which asked the peer. The window says why.
+#[test]
+fn a_parents_401_leaves_no_wait_of_keep_a_copys_for_ever() {
+    for reading in [false, true] {
+        let mut app = reading_nas_directly();
+        if reading {
+            open_a_folder(&mut app);
+        }
+        a_copy_starting(&mut app);
+        assert!(app.apply_event(refused_to("at")).is_empty());
+        assert!(start_refused(&app) && !app.keep.gate.asking, "reading: {reading}");
+        assert_eq!(app.files.loading, reading, "the peer has not answered");
+    }
+}
+
+/// Keep a copy's state is set aside with a question of its out as the user
+/// goes on to another own server. The 401 to it ended the waits in front,
+/// which asked office, and left attic's: back there, Keep a copy was never
+/// offered.
+#[test]
+fn a_401_ends_the_waits_of_keep_a_copy_at_the_server_that_refused() {
+    let mut app = reading_nas_directly();
+    app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), ..app.servers[0].clone() });
+    a_copy_starting(&mut app);
+    app.adopt_server(office_session(), None);
+    app.keep.gate.asking = true;
+    app.apply_event(refused_to("at"));
+    assert!(app.keep.gate.asking, "office is still to answer");
+    app.adopt_server(nas_session(), None);
+    assert!(!app.keep.gate.asking, "attic has");
+}
+
+/// The same of a parent with no accounts, which starts to ask for one: its
+/// 401 names no token, and the window said "starting" until it was closed.
+#[test]
+fn a_401_to_no_token_ends_the_waits_of_keep_a_copy_at_a_parent_without_accounts() {
+    let mut app = reading_nas_directly();
+    app.servers[0].token = None;
+    a_copy_starting(&mut app);
+    app.apply_event(Event::Unauthorized { token: None });
+    assert!(start_refused(&app));
+    assert!(app.connected && app.session_is_direct(), "the peer said nothing");
+}
+
+/// attic takes copies: its flags, and its answer to the gate they open.
+fn attic_takes_copies(app: &mut App) {
+    let ping = crate::api::types::Ping { discovery_plugins: true, ..Default::default() };
+    app.keep_own_pinged(ATTIC.into(), Some(Box::new(ping)));
+    let listing = serde_json::json!({
+        "plugins": [{ "name": "federation-copy", "capabilities": ["acquire"], "scopes": ["folder"] }],
+        "jobs": { "allowed": true }
+    });
+    let plugins = Ok(Box::new(serde_json::from_value(listing).expect("a listing")));
+    app.apply_event(Event::KeepGate { generation: app.keep.epoch, plugins, destination: None });
+    assert!(app.keep_listed());
+}
+
+/// What each frame of the folder `music/{name}` asks of its row's marks.
+fn marks_asked(app: &mut App, name: &str) -> usize {
+    use super::keep::{MarkAsk, MarksPage};
+    let row = format!("music/{name}/live");
+    let effects = app.keep_marks_ask(&MarksPage::Files(format!("music/{name}")), &[MarkAsk::Folder(&row)]);
+    effects.iter().filter(|e| matches!(e, Effect::Api(ApiCmd::JobsLookup { .. }))).count()
+}
+
+/// The parent's sign-in had died, and the peer was read over its own tunnel,
+/// which no 401 of the parent's ends. What a frame asks of the parent and has
+/// not got, it asks again: the page's marks were looked up as fast as the
+/// refusals came, and so were the folders of an open picker, for as long as
+/// they were on screen. Refused, they are as failed as with any other answer.
+#[test]
+fn what_a_frame_asks_of_a_parent_that_refuses_it_is_asked_once() {
+    let _en = english();
+    let mut app = reading_nas_directly();
+    attic_takes_copies(&mut app);
+    assert_eq!(marks_asked(&mut app, "Air"), 1);
+    app.apply_event(refused_to("at"));
+    assert_eq!(marks_asked(&mut app, "Air"), 0, "it would be refused again");
+    assert_eq!(marks_asked(&mut app, "Cassini"), 1, "another page asks for itself");
+    app.apply_event(refused_to("at"));
+    assert_eq!(marks_asked(&mut app, "Air"), 1, "and this one when it is opened anew");
+
+    let folders = |app: &mut App| app.keep_dest_list("/copies").len();
+    assert_eq!(folders(&mut app), 1);
+    app.apply_event(refused_to("at"));
+    assert_eq!(folders(&mut app), 0);
+    let told = app.keep_dest_folders("/copies");
+    let words = |folders: &super::keep::Folders| match folders {
+        super::keep::Folders::Failed(why) => why.words().to_string(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(told.map(words).as_deref(), Some("session expired — sign in again"));
+}
+
+/// Signed in again at the parent on the way to its peer, the user had that
+/// sign-in for the one session: it was not saved, so all else that asks the
+/// parent, Keep a copy and the peer's ticket too, went on with the token that
+/// had died, and the next start asked for the password again. A Connect with
+/// no sign-in before it has nothing to save.
+#[test]
+fn a_sign_in_made_for_a_peer_is_saved() {
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    assert!(!app.apply_event(connected_to(ATTIC, &nas(), "at")).contains(&Effect::SaveSession), "it had it");
+
+    app.adopt_server(nas_session(), None);
+    app.apply_event(attic_asks());
+    let ping = Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() });
+    let (username, token) = (Some("paul".into()), Some("new".into()));
+    let signed_in = Event::Connected { server: ATTIC.into(), id: nas(), username, token, ping };
+    let effects = app.apply_event(signed_in);
+    assert!(effects.contains(&Effect::SaveSession));
+    // What is asked of the parent beside it does not go with the dead one.
+    assert_eq!(app.servers[0].token.as_deref(), Some("new"));
+    assert!(!format!("{effects:?}").contains("\"at\""), "{effects:?}");
+
+    // Over the peer's tunnel the token is a guest's, whoever is signed in.
+    let mut app = reaching_nas_directly();
+    app.session.username = Some("paul".into());
+    assert!(!app.apply_event(connected_to(NAS_BRIDGE, &nas(), "guest-T1")).contains(&Effect::SaveSession));
+}
+
+/// The parent takes its own sign-in no longer, and the peer's ticket has run
+/// out: each press ended in the words the command line has for a 401, in
+/// English and naming a command.
+#[test]
+fn a_parent_that_takes_its_sign_in_no_longer_is_not_told_of_in_the_command_lines_words() {
+    let _en = english();
+    let mut app = reading_nas_directly();
+    open_a_folder(&mut app);
+    app.apply_event(refused(&app));
+    ticks(&mut app);
+    let answer = crate::api::types::DirectAnswer::SignedOut;
+    app.apply_event(Event::DirectAccess { parent: ATTIC.into(), id: 3, answer });
+    assert!(!app.files.loading);
+    let said = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+    assert_eq!(said, Some(("Couldn't renew access to Nas.", MessageKind::Error)));
+}
+
+/// The Genres list of the DJ's own server, refused: that ends no session, and
+/// the picker said "loading genres" until it was closed. Nor does the answer
+/// that comes after all find it shut.
+#[test]
+fn a_401_ends_the_genres_pickers_loading() {
+    let _en = english();
+    let sheet: fn(&mut App) -> Vec<Effect> = |app| app.dj_genres_ask(GenreSource::Tag);
+    let picker: fn(&mut App) -> Vec<Effect> = App::open_genre_picker;
+    for open in [sheet, picker] {
+        let mut app = federated_app();
+        app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), ..app.servers[0].clone() });
+        app.dj_server = Some(OFFICE.into());
+        assert_eq!(open(&mut app).len(), 1);
+        app.apply_event(refused_to("ot"));
+        assert!(app.connected, "attic refused nobody");
+        let genres = app.dj_panel.genres.as_ref().expect("it stands open");
+        assert_eq!((genres.loading, genres.failed.as_deref()), (false, Some("session expired — sign in again")));
+        app.apply_event(Event::Genres { seq: app.dj_panel.genres_seq, genres: Vec::new() });
+        let genres = app.dj_panel.genres.as_ref().expect("it stands open");
+        assert_eq!((genres.loading, genres.failed.as_deref()), (false, None));
+    }
+}
+
+/// The genres of the other kind asked for, or those of the server that the DJ
+/// has been moved to, while a list was on its way: the first ask's failure,
+/// coming late, took the list away that had landed since, and "Could not load
+/// genres" stood in its place. Where it was a list that came late, of a server
+/// the DJ had left, that one's genres stood there.
+#[test]
+fn a_late_answer_changes_no_genre_list_asked_for_since() {
+    type Open = fn(&mut App) -> Vec<Effect>;
+    let models: Open = |app| app.dj_genres_ask(GenreSource::Model);
+    let tags: Open = |app| app.dj_genres_ask(GenreSource::Tag);
+    let picker: Open = App::open_genre_picker;
+    // What an ask comes to: a list of one, or no answer.
+    let answer = |ask: &Effect, name: Option<&str>| {
+        let list = name.map(|name| vec![Genre { name: name.into(), track_count: None }]);
+        match (ask, list) {
+            (Effect::Api(ApiCmd::Genres { seq, .. }), Some(genres)) => Event::Genres { seq: *seq, genres },
+            (Effect::Api(ApiCmd::DjGenres { seq, source, .. }), Some(genres)) => {
+                Event::DjGenres { seq: *seq, source: *source, genres, sources: None }
+            }
+            (Effect::Api(ApiCmd::Genres { seq, .. } | ApiCmd::DjGenres { seq, .. }), None) => {
+                Event::GenresFailed { seq: *seq, why: "no answer".into() }
+            }
+            _ => panic!("no ask for the genres: {ask:?}"),
+        }
+    };
+    for (first, since, moved) in [(models, tags, false), (tags, tags, true), (picker, picker, true)] {
+        for late in [None, Some("Polka")] {
+            let mut app = connected_app();
+            app.servers.push(known_server(OFFICE));
+            let old = first(&mut app).remove(0);
+            if moved {
+                app.close_dj_picker();
+                app.dj_server = Some(OFFICE.into());
+            }
+            let new = since(&mut app).remove(0);
+            app.apply_event(answer(&old, late));
+            assert!(app.dj_panel.genres.as_ref().is_some_and(|list| list.loading), "its own are on their way");
+            app.apply_event(answer(&new, Some("Dub")));
+            app.apply_event(answer(&old, late));
+            let list = app.dj_panel.genres.as_ref().expect("it stands open");
+            assert_eq!(list.all, ["Dub"]);
+            assert_eq!(list.failed, None);
+        }
+    }
+}
+
+/// The address of the server that is on its way edited in the servers room:
+/// the session took the new name at once, so the answer to the Connect that
+/// was out was another server's by then, and "reaching…" stood for ever, with
+/// no Try again. Whoever renames it is told to connect it anew.
+#[test]
+fn a_server_renamed_while_it_is_on_its_way_waits_for_nobody() {
+    for session in [attic_session as fn() -> Session, nas_session] {
+        let mut app = federated_app();
+        app.adopt_server(session(), None);
+        assert!(app.rename_server(ATTIC, "http://attic.lan:3000"));
+        assert!(!app.connecting, "nothing it could be answered with is taken for it");
+        assert_eq!(app.reconnect().len(), 1, "and it can be tried again");
+        // Nor did it answer where it was: that is not the place to ask.
+        let picked = app.session.server_id.clone();
+        app.apply_event(did_not_answer(&picked));
+        assert!(!app.connecting);
+        assert!(app.rename_server("http://attic.lan:3000", ATTIC));
+    }
+    // Another's name, and one that is up, are no news to a Connect.
+    let mut app = federated_app();
+    app.adopt_server(office_session(), None);
+    assert!(!app.rename_server(ATTIC, "http://attic.lan:3000"));
+    assert!(app.connecting);
+    // One read over the peer's own tunnel is: that goes by the old name. So
+    // is one whose move onto it is out: its answer names the old one.
+    assert!(reading_nas_directly().rename_server(ATTIC, "http://attic.lan:3000"));
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.direct.insert(nas(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let bridge_up = Event::TunnelUp { id: nas(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() };
+    assert_eq!(moves(&app.apply_event(bridge_up)).len(), 1);
+    assert!(app.rename_server(ATTIC, "http://attic.lan:3000"));
+    // Through the parent it goes on. The worker knows it by the name it was
+    // connected as, and moves it as that one's.
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    assert!(!app.rename_server(ATTIC, "http://attic.lan:3000"));
+    let renamed = crate::config::peer_identity("http://attic.lan:3000", 3);
+    app.direct.insert(renamed.clone(), DirectState { ticket: Some(guest("T1", 60, 86_340)), ..Default::default() });
+    let effects = app.apply_event(Event::TunnelUp { id: renamed.clone(), local_url: NAS_BRIDGE.into(), local_token: "lt".into() });
+    let moved = effects.iter().find_map(|e| match e {
+        Effect::Api(ApiCmd::Retarget { identity, session, .. }) => Some((identity.clone(), session.clone())),
+        _ => None,
+    });
+    assert_eq!(moved, Some((renamed, nas())));
+}
+
+/// A peer browsed through its parent has no guest ticket: a 401 is the
+/// parent's session gone, its sign-in is offered, and nothing waits.
+#[test]
+fn a_401_of_a_peer_through_its_parent_is_still_the_parents() {
+    for Wait { what, press, .. } in WAITS {
+        let mut app = federated_app();
+        assert_eq!(connects(&app.adopt_server(nas_session(), Some("music".into()))), through_attic());
+        app.apply_event(Event::Connected {
+            server: ATTIC.into(),
+            id: nas(),
+            username: None,
+            token: Some("at".into()),
+            ping: Box::new(crate::api::types::Ping { vpaths: vec!["music".into()], ..Default::default() }),
+        });
+        app.apply_event(listed(&app, listing("music", &["Air"], &[])));
+        press(&mut app);
+        let event = refused(&app);
+        assert_eq!(form_after(&mut app, event).as_deref(), Some(ATTIC), "{what}");
+        assert!(!app.connected, "{what}");
+        assert!(!app.files.loading && !app.library.loading && !app.search.loading, "{what}");
+        assert_ne!(app.search_phase(), SearchPhase::Out, "{what}");
+    }
 }
 
 #[test]
@@ -2347,6 +5522,22 @@ fn a_running_peer_tunnel_that_gives_up_on_its_token_has_it_re_minted() {
     // re-dials with it at once.
     let effects = app.apply_event(granted("T2"));
     assert!(effects.contains(&Effect::Api(ApiCmd::TunnelCredential { id: nas(), credential: "mstrfedg1:T2".into() })), "{effects:?}");
+
+    // Refused too, before the tunnel was connected with it: the next is asked
+    // for after the gap, or attic would mint them as fast as Nas says no.
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert_eq!(app.direct.get(&nas()).and_then(|s| s.refused.clone()), Some("mstrfedg1:T2".into()));
+    assert!(direct_asks(&app.tick_at(now + secs(30))).is_empty());
+    assert_eq!(direct_asks(&app.tick_at(now + secs(62))), vec![(3, true)]);
+    // One it was connected with is another matter.
+    app.apply_event(granted("T3"));
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Connected });
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert_eq!(direct_asks(&app.tick_at(now + secs(63))), vec![(3, true)]);
+    // And the one after that is a new one again.
+    app.apply_event(granted("T4"));
+    app.apply_event(Event::TunnelStatus { id: nas(), status: crate::quickconnect::TunnelStatus::Rejected });
+    assert!(direct_asks(&app.tick_at(now + secs(64))).is_empty(), "never connected with it");
 
     // A Quick Connect tunnel saying the same is a re-pair, not a retry.
     let mut qc = connected_app();
@@ -2640,6 +5831,45 @@ fn a_row_on_a_tunnel_not_yet_up_is_held_and_starts_when_it_comes_up() {
     assert!(app.tunnel_wait.is_none());
 }
 
+/// The tunnel of the server picked did not come up at its first dial, and did
+/// at a later one. Until the user tried again its session had no address: the
+/// row held for the tunnel was skipped as that came up, with every other of
+/// the server's behind it, and what was asked for one of them was refused as
+/// if the server were offline.
+#[test]
+fn the_picked_servers_songs_play_when_its_tunnel_comes_up_at_a_later_dial() {
+    let bridge = "http://127.0.0.1:4242";
+    let mut app = App::new(Some(FARAWAY.into()), Some("t".into()), None).with_tunnel(Some("mstr1:far".into()));
+    app.servers.push(faraway());
+    app.queue.push(at(FARAWAY, "music/far.mp3"));
+    assert!(matches!(app.start().as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]));
+    assert_eq!(app.play_index(0), vec![Effect::Audio(AudioCmd::Stop)]);
+    app.arm_dj(FARAWAY.into());
+    assert!(app.tunnel_wait.is_some() && app.lane.owed, "its song and a turn of Auto DJ's wait for it");
+    app.apply_event(Event::TunnelFailed { id: FARAWAY.into(), rejected: false, why: "no answer".into() });
+    let failed = app.tunnel_retry.get(FARAWAY).expect("on the ladder").failed_at;
+    assert!(matches!(app.tick_at(failed + secs(5)).as_slice(), [Effect::Api(ApiCmd::TunnelOpen { .. })]));
+
+    // Another server's tunnel comes up first: that is no way to this one.
+    let barn = "mstream+iroh://barn".to_string();
+    app.apply_event(Event::TunnelUp { id: barn, local_url: "http://127.0.0.1:4343".into(), local_token: "bt".into() });
+    assert!(app.session.server.is_empty() && app.tunnel_wait.is_some(), "at {:?}", app.session.server);
+
+    let effects =
+        app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: bridge.into(), local_token: "lt".into() });
+    assert_eq!(played_url(&effects), format!("{bridge}/media/music/far.mp3?token=t&__lt=lt"));
+    let there = |reach: Option<&Reach>| reach.map(|r| (r.base.clone(), r.token.clone(), r.local_token.clone()));
+    let over_it = Some((bridge.to_string(), Some("t".to_string()), Some("lt".to_string())));
+    assert_eq!(there(dj_request(&effects).expect("the turn owed").reach.as_ref()), over_it);
+    // The browser stays offline: that waits for the user.
+    assert!(connects(&effects).is_empty() && !app.connected && !app.connecting, "{effects:?}");
+
+    let song = at(FARAWAY, "music/far.mp3").origin;
+    let rated = app.rate_track(&song, "music/far.mp3", Some(8));
+    let [Effect::Api(rating)] = rated.as_slice() else { panic!("one write: {rated:?}") };
+    assert_eq!(there(rating.reach()), over_it);
+}
+
 #[test]
 fn a_held_row_keeps_its_restored_spot_for_when_the_tunnel_comes_up() {
     let mut app = connected_app();
@@ -2745,7 +5975,7 @@ fn a_playing_row_from_another_server_asks_that_server_for_its_cover_and_shape() 
     assert!(
         effects.iter().any(|e| matches!(
             e,
-            Effect::Api(ApiCmd::Waveform { filepath, reach: Some(_) }) if filepath == "music/far.mp3"
+            Effect::Api(ApiCmd::Waveform { filepath, reach: Some(_), .. }) if filepath == "music/far.mp3"
         )),
         "and so does the shape: {effects:?}"
     );
@@ -2775,49 +6005,6 @@ fn a_remembered_tunnel_with_no_code_says_so_instead_of_hanging() {
 }
 
 #[test]
-fn an_expired_tunnel_session_signs_back_in_over_the_open_bridge() {
-    // The tunnel outlives the token: the bridge is still up in the worker,
-    // so the login form must aim at it rather than at an identity no HTTP
-    // client can dial.
-    let mut app = App::new(None, None, None);
-    app.connected = true;
-    app.session.server = "http://127.0.0.1:51234".into();
-    app.session.server_id = "mstream+iroh://endpointabc".into();
-    app.session.token = Some("stale".into());
-    app.tunnels.insert(
-        "mstream+iroh://endpointabc".into(),
-        TunnelState::Up {
-            local_url: "http://127.0.0.1:51234".into(),
-            local_token: "lt".into(),
-            status: crate::quickconnect::TunnelStatus::Connected,
-            path: None,
-        },
-    );
-
-    app.apply_event(Event::Unauthorized);
-    assert_eq!(app.connect.stage, ConnectStage::Direct);
-    assert_eq!(app.connect.server, "http://127.0.0.1:51234", "aims at the live bridge");
-
-    app.connect.username = "alice".into();
-    app.connect.password = "pw".into();
-    let effects = app.handle_action(Action::Submit);
-    // Loopback, so no plaintext warning stands between the user and a
-    // re-login they didn't ask for in the first place.
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Login {
-            server: "http://127.0.0.1:51234".into(),
-            identity: "mstream+iroh://endpointabc".into(),
-            username: "alice".into(),
-            password: "pw".into(),
-            self_signed: false,
-            local_token: Some("lt".into()),
-            peer: None,
-        })]
-    );
-}
-
-#[test]
 fn a_tunnel_is_shown_by_name_rather_than_by_port() {
     let mut app = App::new(None, None, None);
     app.session.server = "http://127.0.0.1:51234".into();
@@ -2834,94 +6021,29 @@ fn a_tunnel_is_shown_by_name_rather_than_by_port() {
 }
 
 #[test]
-fn an_empty_pairing_code_is_refused_without_a_request() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    assert!(app.handle_action(Action::Submit).is_empty());
-    assert!(!app.connecting);
-}
-
-#[test]
-fn an_open_tunnel_leads_to_the_login_form() {
+fn an_open_tunnel_that_wants_a_sign_in_says_so() {
     let _en = english();
     // The secret gates the pipe, not the API — so the tunnel coming up
     // means "now sign in", not "you're in".
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    let code = crate::quickconnect::testing::sample_code();
-    let id = crate::quickconnect::testing::sample_id();
-    for c in code.chars() {
-        app.handle_action(Action::Input(c));
-    }
-    app.handle_action(Action::Submit);
+    let (mut app, id, _) = dialling();
     app.apply_event(Event::TunnelUp {
         id: id.clone(),
         local_url: "http://127.0.0.1:51234".into(),
         local_token: "lt".into(),
     });
-    app.apply_event(Event::NeedsLogin { server: "http://127.0.0.1:51234".into() });
-    assert_eq!(app.connect.stage, ConnectStage::Direct);
-    assert_eq!(app.connect.server, "http://127.0.0.1:51234");
-    assert_eq!(app.connect.field, 1, "focus lands on the username");
+    app.apply_event(Event::NeedsLogin { server: "http://127.0.0.1:51234".into(), id: id.clone(), token: None });
     assert!(!app.connecting);
     assert_eq!(app.session.server_id, id, "already filed under its identity");
     assert!(app.message.as_ref().is_some_and(|m| m.text.contains("tunnel open")), "{:?}", app.message);
 }
 
 #[test]
-fn a_picked_server_that_wants_credentials_opens_its_login_form() {
-    // Regression: choosing a server found on the network bounced back to
-    // "how do you want to connect?", losing the server that was picked —
-    // the connect path was reporting "needs a sign-in" as an
-    // authorization failure.
-    use crate::discovery::DiscoveredServer;
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::QuickConnect;
-    app.apply_event(Event::ServersDiscovered(vec![DiscoveredServer {
-        name: "Living Room".into(),
-        base_url: "http://192.168.1.71:3999".into(),
-        version: None,
-        quick_connect: true,
-    }]));
-    app.handle_action(Action::Submit);
-
-    app.apply_event(Event::NeedsLogin { server: "http://192.168.1.71:3999".into() });
-    assert_eq!(app.connect.stage, ConnectStage::Direct, "lands on the login form");
-    assert_eq!(
-        app.connect.server, "http://192.168.1.71:3999",
-        "the chosen server is kept, not blanked"
-    );
-    assert_eq!(app.connect.field, 1, "focus is on the username");
-    assert!(!app.connecting);
-}
-
-#[test]
-fn an_expired_session_offers_a_login_for_the_same_server() {
+fn an_expired_session_drops_its_token_and_stays_on_its_server() {
     let mut app = connected_app();
-    app.apply_event(Event::Unauthorized);
+    app.apply_event(refused(&app));
     assert!(!app.connected);
-    assert_eq!(app.connect.stage, ConnectStage::Direct);
-    assert_eq!(app.connect.server, "http://host:3000", "stays on the server in use");
+    assert_eq!(app.session.server, "http://host:3000", "stays on the server in use");
     assert!(app.session.token.is_none());
-}
-
-#[test]
-fn connecting_without_a_username_uses_public_mode() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::Direct;
-    app.connect.server = "http://host:3000".into();
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Connect {
-            server: "http://host:3000".into(),
-            identity: "http://host:3000".into(),
-            token: None,
-            self_signed: false,
-            peer: None,
-            local_token: None,
-        })]
-    );
 }
 
 #[test]
@@ -3336,7 +6458,7 @@ fn a_restored_dj_queue_keeps_its_last_hundred_played_picks_and_remembers_the_res
 fn add_next_lands_after_the_playing_row_and_play_now_starts_it() {
     // Contract clauses 32 and 33.
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/music", &[], &["a.mp3", "b.mp3", "c.mp3"]))));
+    app.apply_event(listed(&app, listing("/music", &[], &["a.mp3", "b.mp3", "c.mp3"])));
     app.focus = Focus::Browser;
 
     // Nothing playing: Add next goes to the end and starts nothing.
@@ -3485,7 +6607,7 @@ fn a_peer_session_stamps_its_rows_and_keeps_none_of_the_optional_features() {
     let ping = crate::api::types::Ping { discovery: true, discovery_path: true, ..Default::default() };
     app.apply_event(Event::Connected {
         server: "http://attic:3000".into(),
-        id: "http://attic:3000".into(),
+        id: "mstream+peer://3@http://attic:3000".into(),
         username: None,
         token: None,
         ping: Box::new(ping),
@@ -3572,215 +6694,16 @@ fn a_removed_server_takes_its_rows_and_playback_lands_on_the_next_survivor() {
 }
 
 #[test]
-fn the_server_field_starts_empty_for_a_new_user() {
-    // It used to be prefilled with a guess at localhost, so the first
-    // thing anyone had to do was delete two dozen characters.
-    let app = App::new(None, None, None);
-    assert!(app.connect.server.is_empty());
-
-    // A server we actually know about is still offered.
-    let app = App::new(Some("http://host:3000".into()), None, None);
-    assert_eq!(app.connect.server, "http://host:3000");
-}
-
-#[test]
-fn connect_form_edits_the_focused_field_only() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::Direct;
-    app.handle_action(Action::Input('h'));
-    app.handle_action(Action::CycleFocus);
-    app.handle_action(Action::Input('u'));
-    assert_eq!(app.connect.server, "h");
-    assert_eq!(app.connect.username, "u");
-    assert!(app.connect.password.is_empty());
-}
-
-#[test]
-fn login_effect_carries_credentials_and_clears_the_password() {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::Direct;
-    app.connect.server = "http://host:3000".into();
-    app.connect.username = "alice".into();
-    app.connect.password = "secret".into();
-
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Login {
-            server: "http://host:3000".into(),
-            identity: "http://host:3000".into(),
-            username: "alice".into(),
-            password: "secret".into(),
-            self_signed: false,
-            local_token: None,
-            peer: None,
-        })]
-    );
-    assert!(app.connect.password.is_empty(), "password is not kept in memory after use");
-}
-
-/// A connect screen sitting on `Direct` with the given server text.
-fn at_direct(server: &str) -> App {
-    let mut app = App::new(None, None, None);
-    app.connect.stage = ConnectStage::Direct;
-    app.connect.server = server.into();
-    app
-}
-
-#[test]
-fn a_typed_address_is_completed_before_it_is_used() {
-    // What used to happen here: "relative URL without a base", after a
-    // round trip, with the typed text still on screen.
-    let mut app = at_direct("nas:3000");
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Connect {
-            server: "http://nas:3000".into(),
-            identity: "http://nas:3000".into(),
-            token: None,
-            self_signed: false,
-            peer: None,
-            local_token: None,
-        })]
-    );
-    assert_eq!(app.connect.server, "http://nas:3000", "the field shows what was assumed");
-
-    let mut app = at_direct("music.example.com");
-    app.handle_action(Action::Submit);
-    assert_eq!(app.connect.server, "https://music.example.com");
-}
-
-#[test]
-fn an_unusable_address_is_refused_without_a_round_trip() {
-    let mut app = at_direct("ftp://host");
-    assert!(app.handle_action(Action::Submit).is_empty(), "nothing is dispatched");
-    assert!(!app.connecting, "and the screen doesn't pretend to be busy");
-    let message = app.message.as_ref().unwrap();
-    assert_eq!(message.kind, MessageKind::Error);
-    assert!(message.text.contains("http://"), "it says what to type instead");
-
-    let mut app = at_direct("   ");
-    assert!(app.handle_action(Action::Submit).is_empty());
-    assert!(app.message.as_ref().unwrap().text.contains("enter a server address"));
-}
-
-#[test]
-fn a_username_without_a_password_is_caught_here_not_by_the_server() {
-    let _en = english();
-    let mut app = at_direct("http://host:3000");
-    app.connect.username = "alice".into();
-    assert!(app.handle_action(Action::Submit).is_empty());
-    let text = &app.message.as_ref().unwrap().text;
-    assert!(text.contains("password"), "got: {text}");
-    // The way out is spelled out, since public mode is a real mode.
-    assert!(text.contains("public"), "got: {text}");
-}
-
-#[test]
-fn sending_a_password_over_plain_http_asks_first() {
-    let mut app = at_direct("http://music.example.com");
-    app.connect.username = "alice".into();
-    app.connect.password = "secret".into();
-
-    // First Enter: warned, nothing sent, password still typed.
-    assert!(app.handle_action(Action::Submit).is_empty());
-    assert!(app.message.as_ref().unwrap().text.contains("unencrypted"));
-    assert_eq!(app.connect.password, "secret", "so the answer can just be yes");
-
-    // Second Enter: taken as consent.
-    let effects = app.handle_action(Action::Submit);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Login {
-            server: "http://music.example.com".into(),
-            identity: "http://music.example.com".into(),
-            username: "alice".into(),
-            password: "secret".into(),
-            self_signed: false,
-            local_token: None,
-            peer: None,
-        })]
-    );
-}
-
-#[test]
-fn consent_to_plaintext_does_not_follow_you_to_another_server() {
-    let mut app = at_direct("http://music.example.com");
-    app.connect.username = "alice".into();
-    app.connect.password = "secret".into();
-    app.handle_action(Action::Submit); // warned
-
-    app.connect.server = "http://other.example.com".into();
-    assert!(app.handle_action(Action::Submit).is_empty(), "the new host warns on its own");
-    assert!(app.message.as_ref().unwrap().text.contains("other.example.com"));
-}
-
-#[test]
-fn signing_in_to_a_lan_server_is_not_interrupted() {
-    // http on the LAN is how mStream is normally run: a warning every
-    // time would be noise, and noise is what gets clicked through.
-    for server in ["http://192.168.1.71:3999", "nas:3000", "http://localhost:3000"] {
-        let mut app = at_direct(server);
-        app.connect.username = "alice".into();
-        app.connect.password = "secret".into();
-        let effects = app.handle_action(Action::Submit);
-        assert!(
-            matches!(effects.as_slice(), [Effect::Api(ApiCmd::Login { .. })]),
-            "{server} should sign in without ceremony, got {effects:?}"
-        );
-    }
-}
-
-#[test]
-fn a_public_server_over_plain_http_needs_no_warning() {
-    // Nothing secret is being sent, so there is nothing to warn about.
-    let mut app = at_direct("http://music.example.com");
-    let effects = app.handle_action(Action::Submit);
-    assert!(matches!(effects.as_slice(), [Effect::Api(ApiCmd::Connect { .. })]));
-}
-
-#[test]
-fn quitting_shuts_both_workers_down() {
-    let mut app = connected_app();
-    let effects = app.handle_action(Action::Quit);
-    assert!(app.should_quit);
-    assert!(effects.contains(&Effect::Audio(AudioCmd::Shutdown)));
-    assert!(effects.contains(&Effect::Api(ApiCmd::Shutdown)));
-}
-
-#[test]
-fn key_mapping_differs_between_normal_and_editing_modes() {
-    let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-
-    assert_eq!(map_key(key('j'), InputMode::Normal), Some(Action::Down));
-    assert_eq!(map_key(key('j'), InputMode::Editing), Some(Action::Input('j')));
-    assert_eq!(map_key(key('q'), InputMode::Normal), Some(Action::Quit));
-    assert_eq!(map_key(key('q'), InputMode::Editing), Some(Action::Input('q')));
-
-    // Ctrl+C always quits, even mid-typing.
-    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    assert_eq!(map_key(ctrl_c, InputMode::Editing), Some(Action::Quit));
-
-    assert_eq!(map_key(key('2'), InputMode::Normal), Some(Action::SelectTab(1)));
-    assert_eq!(
-        map_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), InputMode::Normal),
-        Some(Action::Activate)
-    );
-}
-
-#[test]
 fn searching_from_the_query_box_emits_one_search() {
     let mut app = connected_app();
     app.handle_action(Action::StartSearch);
     assert_eq!(app.tab, Tab::Search);
-    assert_eq!(app.input_mode(), InputMode::Editing);
 
     for c in "moon".chars() {
         app.handle_action(Action::Input(c));
     }
     let effects = app.handle_action(Action::Submit);
-    assert_eq!(effects, vec![Effect::Api(ApiCmd::Search { query: "moon".into(), generation: app.session_gen() })]);
+    assert_eq!(effects, vec![Effect::Api(ApiCmd::Search { query: "moon".into(), seq: 1, generation: app.session_gen() })]);
     assert!(!app.editing_query);
 }
 
@@ -3791,7 +6714,7 @@ fn opening_the_playlists_node_asks_every_time() {
     // for on the way in like every other, which is the behaviour worth
     // having and came free with the move.
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     let at = app.library.entries.iter().position(|e| e.label() == "Playlists").unwrap();
     app.library.state.select(Some(at));
 
@@ -3821,7 +6744,7 @@ fn a_pane_knows_when_its_contents_are_still_on_the_wire() {
     let mut app = connected_app();
     assert!(!app.library.loading);
 
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     app.handle_action(Action::Activate); // into Artists
     assert!(app.library.loading, "asking marks the pane, not the call site");
     // Only the pane that was asked for — leaving the tab mid-flight must
@@ -3840,11 +6763,11 @@ fn a_pane_knows_when_its_contents_are_still_on_the_wire() {
 #[test]
 fn a_request_that_fails_is_no_longer_pending() {
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     app.handle_action(Action::Activate);
-    // Nothing calls `Pane::set` on the way out of an error, so this is the
+    // Nothing calls `Pane::set` on the way out of a failure, so this is the
     // one path that would otherwise spin forever.
-    app.apply_event(Event::Error("nope".into()));
+    app.apply_event(library_failed(&app));
     assert!(!app.library.loading);
 }
 
@@ -3927,7 +6850,7 @@ fn a_playlist_answering_after_it_was_left_does_not_open_over_the_top() {
 #[test]
 fn library_tab_opens_on_a_static_menu_without_a_request() {
     let mut app = connected_app();
-    let effects = app.handle_action(Action::SelectTab(1));
+    let effects = app.select_tab(1);
     assert!(effects.is_empty(), "the mode menu costs no round-trip");
     assert_eq!(app.library.entries.len(), 7);
     assert_eq!(app.library_node(), &LibraryNode::Root);
@@ -3954,7 +6877,7 @@ fn library_tab_opens_on_a_static_menu_without_a_request() {
 #[test]
 fn drilling_from_artists_to_an_album_of_tracks() {
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
 
     // Artists
     let effects = app.handle_action(Action::Activate);
@@ -4031,7 +6954,7 @@ fn drilling_from_artists_to_an_album_of_tracks() {
 #[test]
 fn back_walks_the_library_stack_to_the_menu() {
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     app.handle_action(Action::Activate); // → Artists
     app.apply_event(Event::Library {
         generation: app.session_gen(),
@@ -4057,7 +6980,7 @@ fn back_walks_the_library_stack_to_the_menu() {
 #[test]
 fn a_reply_for_an_abandoned_view_is_discarded() {
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     app.handle_action(Action::Activate); // asked for Artists
     app.handle_action(Action::Back); // …then changed our mind
 
@@ -4353,10 +7276,12 @@ fn a_failed_mood_ask_puts_the_list_back_and_the_same_filter_asks_again() {
         app.apply_event(Event::Library { generation, dest: Tab::Library, node: LibraryNode::Rated(moods), data })
     };
     land(&mut app, MoodFilter::NONE, LibraryData::Tracks(vec![track("demo/a.mp3")]));
-    assert_eq!(app.switch_moods(relaxed).len(), 1);
+    let effects = app.switch_moods(relaxed);
+    app.note_pending(&effects);
+    assert_eq!(effects.len(), 1);
     assert!(app.mood_ask_out());
     // A server that refuses it: the node goes back to the rows' own filter.
-    app.apply_event(Event::Error("\"threshold\" is not allowed".into()));
+    app.apply_event(list_failed(&app, LibraryNode::Rated(relaxed), Tab::Library));
     assert_eq!(app.library_node(), &LibraryNode::Rated(MoodFilter::NONE));
     assert!(app.moods_put_back && !app.mood_ask_out());
     assert_eq!(song_rows(&app.library), ["a"]);
@@ -4474,197 +7399,6 @@ fn stop(path: &str, t: f64) -> crate::api::types::JourneyStop {
     }
 }
 
-fn similar_artist(name: &str, similarity: f64, ways: &[&str]) -> crate::api::types::SimilarArtist {
-    crate::api::types::SimilarArtist {
-        artist: name.into(),
-        similarity,
-        analyzed_count: 12,
-        genre_tags: vec!["ambient".into()],
-        entry_points: ways.iter().map(|p| track(p)).collect(),
-    }
-}
-
-/// Index of the Discover tab among the visible ones.
-fn discover_tab(app: &App) -> usize {
-    app.tabs().iter().position(|t| *t == Tab::Discover).expect("discover is available")
-}
-
-#[test]
-fn hierarchical_model_tags_are_shown_by_their_leaf() {
-    // Live against a real index every row read "Electronic---Dubstep,
-    // Electroni…" — the shared prefix filled the column and said nothing.
-    assert_eq!(tidy_tag("Electronic---Dubstep"), "Dubstep");
-    assert_eq!(tidy_tag("Hip Hop---Trap"), "Trap");
-    assert_eq!(tidy_tag("Jazz"), "Jazz");
-    assert_eq!(tidy_tag(""), "");
-}
-
-#[test]
-fn the_discover_tab_is_absent_where_the_server_cannot_serve_it() {
-    let app = connected_app();
-    assert!(app.tabs().contains(&Tab::Discover));
-
-    let mut plain = connected_app();
-    plain.capabilities = Default::default();
-    assert!(!plain.tabs().contains(&Tab::Discover));
-    // And the numbers stay 1..n so no key points at a gap — Files, Library,
-    // Search, Settings, with the strip's positional numbers the truth.
-    assert_eq!(plain.tabs().len(), 4);
-    assert_eq!(plain.tabs()[3], Tab::Settings);
-    assert!(plain.handle_action(Action::SelectTab(4)).is_empty(), "there is no fifth tab");
-    assert_ne!(plain.tab, Tab::Discover);
-}
-
-#[test]
-fn opening_discover_asks_rather_than_guessing_what_you_meant() {
-    // The tab used to take whatever the cursor happened to be on, which
-    // made "more like this" mean something you never said out loud — and
-    // gave you no way to say anything else. Now it asks.
-    let mut app = connected_app();
-    browsing(&mut app, &["a", "b"], 1);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-
-    assert_eq!(app.tab, Tab::Discover);
-    assert!(app.discover_seed.is_none(), "a highlighted row is not an answer");
-    // Two ways of answering, and the menu costs no request.
-    assert_eq!(app.discover.entries.len(), 2);
-}
-
-#[test]
-fn the_seed_row_names_the_track_it_would_take() {
-    // "What's playing" is only a useful thing to choose if you can see what
-    // it would choose without choosing it.
-    let mut app = connected_app();
-    let Entry::Discover { detail, .. } = &connected_app().discover_root_entries()[0] else {
-        panic!("the first row is the seed row");
-    };
-    assert_eq!(detail, "nothing playing");
-
-    app.replace_queue(vec![track("playing")]);
-    app.play_index(0);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-    let Entry::Discover { detail, .. } = &app.discover.entries[0] else {
-        panic!("the first row is the seed row");
-    };
-    assert_eq!(detail, &track("playing").display_name());
-
-    // And taking it puts that track — not the cursor's — under the tab.
-    app.handle_action(Action::Activate);
-    assert_eq!(app.discover_seed.as_ref().unwrap().filepath, "playing");
-    assert_eq!(*app.discover_node(), DiscoverNode::Mode);
-}
-
-#[test]
-fn similar_tracks_are_ordinary_playable_rows() {
-    let mut app = connected_app();
-    app.replace_queue(vec![track("seed")]);
-    app.play_index(0);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-    app.handle_action(Action::Activate); // seed: what's playing
-
-    app.discover.state.select(Some(1)); // "Similar tracks"
-    let effects = app.handle_action(Action::Activate);
-    assert!(matches!(
-        effects.as_slice(),
-        [Effect::Api(ApiCmd::Discover { node: DiscoverNode::Tracks, seed, dest: DiscoverDest::Browser })]
-            if seed.filepath == "seed"
-    ));
-
-    app.apply_event(Event::Discover {
-        node: DiscoverNode::Tracks,
-        data: DiscoverData::Tracks(vec![near("near-one", 0.94), near("near-two", 0.9)]),
-        note: None,
-        dest: DiscoverDest::Browser,
-        seed: "seed".into(),
-    });
-    // Parent row plus the two neighbours, and Enter plays them like any
-    // other list — no new concept to learn.
-    assert_eq!(app.discover.entries.len(), 3);
-
-    // A reply about a seed the tab is no longer pointed at is dropped. The
-    // node alone cannot catch this: "similar tracks" is the same node
-    // whatever it is similar *to*, so a slow first answer would land under
-    // the second seed's title and be read as being about it.
-    app.apply_event(Event::Discover {
-        node: DiscoverNode::Tracks,
-        data: DiscoverData::Tracks(vec![near("about-something-else", 0.99)]),
-        note: None,
-        dest: DiscoverDest::Browser,
-        seed: "a track we walked away from".into(),
-    });
-    assert_eq!(app.discover.entries.len(), 3, "the list is still the one we asked for");
-    app.discover.state.select(Some(1));
-    let effects = app.handle_action(Action::Activate);
-    assert_eq!(app.queue.items.len(), 2);
-    assert_eq!(app.queue.current, Some(0));
-    assert!(effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::Play { .. }))));
-}
-
-#[test]
-fn an_artist_drills_into_its_ways_in_without_asking_again() {
-    // The entry points arrived with the artist list, so going in costs
-    // nothing — the whole reason the server sends them inline.
-    let mut app = connected_app();
-    app.replace_queue(vec![track("seed")]);
-    app.play_index(0);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-    app.handle_action(Action::Activate); // seed: what's playing
-    app.discover.state.select(Some(2)); // "Similar artists"
-    app.handle_action(Action::Activate);
-
-    app.apply_event(Event::Discover {
-        node: DiscoverNode::Artists,
-        data: DiscoverData::Artists(vec![
-            similar_artist("Near Artist", 0.91, &["in-one", "in-two"]),
-            similar_artist("Other", 0.80, &[]),
-        ]),
-        note: None,
-        dest: DiscoverDest::Browser,
-        seed: "seed".into(),
-    });
-    assert_eq!(app.discover.entries.len(), 3, "parent plus two artists");
-
-    app.discover.state.select(Some(1));
-    let effects = app.handle_action(Action::Activate);
-    assert!(effects.is_empty(), "no request — the doorways were already here");
-    assert_eq!(*app.discover_node(), DiscoverNode::Artist("Near Artist".into()));
-    assert_eq!(app.discover.entries.len(), 3, "parent plus two ways in");
-
-    // And back out again, still without asking.
-    assert!(app.handle_action(Action::Back).is_empty());
-    assert_eq!(*app.discover_node(), DiscoverNode::Artists);
-    assert_eq!(app.discover.entries.len(), 3);
-}
-
-#[test]
-fn a_discover_reply_for_a_view_already_left_is_dropped() {
-    let mut app = connected_app();
-    browsing(&mut app, &["seed"], 0);
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-    app.handle_action(Action::Activate); // into Tracks
-    app.handle_action(Action::Back); // and straight back out
-
-    app.apply_event(Event::Discover {
-        node: DiscoverNode::Tracks,
-        data: DiscoverData::Tracks(vec![near("late", 0.8)]),
-        note: None,
-        dest: DiscoverDest::Browser,
-        seed: "seed".into(),
-    });
-    assert_eq!(*app.discover_node(), DiscoverNode::Root);
-    assert_eq!(app.discover.entries.len(), 2, "still the mode menu");
-}
-
-#[test]
-fn discovery_with_nothing_to_go_on_says_so() {
-    let mut app = connected_app();
-    app.handle_action(Action::SelectTab(discover_tab(&app)));
-    assert!(app.discover_seed.is_none(), "nothing playing, nothing chosen");
-
-    assert!(app.handle_action(Action::Activate).is_empty());
-    assert!(app.message.as_ref().unwrap().text.contains("nothing is playing"));
-}
-
 #[test]
 fn the_browser_opens_where_the_server_thinks_best() {
     // With one library the old opening screen was a list of exactly one
@@ -4678,7 +7412,7 @@ fn the_browser_opens_where_the_server_thinks_best() {
         ping: Box::new(Default::default()),
     });
     assert!(
-        effects.contains(&Effect::Api(ApiCmd::Browse(crate::api::BEST_START.into()))),
+        effects.contains(&app.ask_folder(crate::api::BEST_START.into())),
         "got {effects:?}"
     );
 
@@ -4694,7 +7428,7 @@ fn the_browser_opens_where_the_server_thinks_best() {
         ping: Box::new(Default::default()),
     });
     assert!(
-        effects.contains(&Effect::Api(ApiCmd::Browse("library/Artist".into()))),
+        effects.contains(&app.ask_folder("library/Artist".into())),
         "got {effects:?}"
     );
 }
@@ -4704,10 +7438,10 @@ fn going_up_from_a_library_still_asks_for_the_list() {
     // `~` and `""` are different questions: the second is the only way to
     // see the other libraries, so navigating up must keep using it.
     let mut app = connected_app();
-    app.apply_event(Event::Listing(Box::new(listing("/lib/", &[], &[]))));
+    app.apply_event(listed(&app, listing("/lib/", &[], &[])));
     assert_eq!(app.path, "lib");
     let effects = app.handle_action(Action::Back);
-    assert_eq!(effects, vec![Effect::Api(ApiCmd::Browse(String::new()))]);
+    assert_eq!(effects, vec![app.ask_folder(String::new())]);
 }
 
 #[test]
@@ -5013,71 +7747,29 @@ fn one_track_playing_forgives_the_failures_before_it() {
     assert_eq!(app.failures, 0, "a track that loaded clears the run");
 }
 
-#[test]
-fn j_aims_the_sonic_path_at_the_highlighted_track() {
-    // One keypress when something is already playing: that track is the
-    // obvious place to leave from, and the highlighted one is where to
-    // arrive — so there is nothing left to ask and it plots straight away.
-    let mut app = connected_app();
-    app.replace_queue(vec![track("playing")]);
-    app.play_index(0);
-    browsing(&mut app, &["far-away"], 0);
-
-    let effects = app.handle_action(Action::StartJourney);
-    assert_eq!(
-        effects,
-        vec![Effect::Api(ApiCmd::Journey {
-            start: "playing".into(),
-            end: "far-away".into(),
-            length: 14,
-        })]
-    );
-    assert_eq!(app.tab, Tab::SonicPath, "and it opens the tab it filled in");
-    assert!(app.sonic.pending);
-    assert_eq!(app.sonic.view, SonicView::Results);
-    assert_eq!(app.sonic.start.as_ref().unwrap().filepath, "playing");
-    assert_eq!(app.sonic.end.as_ref().unwrap().filepath, "far-away");
-}
-
-#[test]
-fn with_nothing_playing_j_fills_the_destination_and_waits() {
-    let mut app = connected_app();
-    browsing(&mut app, &["a", "b"], 0);
-
-    // Nowhere to set off from, so nothing is asked for — but the tab is
-    // open on the half of the answer that is known.
-    assert!(app.handle_action(Action::StartJourney).is_empty());
-    assert_eq!(app.tab, Tab::SonicPath);
-    assert_eq!(app.sonic.view, SonicView::Setup);
-    assert_eq!(app.sonic.end.as_ref().unwrap().filepath, "a");
-    assert!(app.sonic.start.is_none());
-    assert!(app.message.as_ref().unwrap().text.contains("set off from"));
-}
-
-#[test]
-fn a_sonic_path_needs_a_server_that_can_plot_one() {
-    let mut app = connected_app();
-    app.capabilities.discovery_path = false;
-    browsing(&mut app, &["a"], 0);
-
-    assert!(app.handle_action(Action::StartJourney).is_empty());
-    assert!(app.sonic.end.is_none());
-    assert!(app.message.as_ref().unwrap().text.contains("can't plot sonic paths"));
-    // And there is no tab offering to, either.
-    assert!(!app.tabs().contains(&Tab::SonicPath));
-}
-
-#[test]
-fn a_sonic_path_needs_a_track_not_a_folder() {
-    let mut app = connected_app();
-    app.files.set(vec![Entry::Dir {
-        label: "an album".into(),
-        path: "lib/an album".into(),
-    }]);
-    app.files.state.select(Some(0));
-
-    assert!(app.handle_action(Action::StartJourney).is_empty());
-    assert!(app.message.as_ref().unwrap().text.contains("highlight a track"));
+/// A Sonic Path to the highlighted track, asked for the way the room asks:
+/// the destination set and the start taken from what is playing, the tab
+/// opened, and the path built once both ends are known.
+fn plot_to_highlighted(app: &mut App) -> Vec<Effect> {
+    let Some(Entry::Track { track, .. }) = app.pane().selected() else {
+        panic!("the cursor is not on a track");
+    };
+    let picked = (**track).clone();
+    // Aiming somewhere new is a new path, not an edit of the last one.
+    app.sonic.view = SonicView::Setup;
+    app.sonic.stops.clear();
+    app.sonic.fetched = false;
+    app.sonic.note = None;
+    app.sonic.end = Some(picked);
+    if app.sonic.start.is_none() {
+        app.sonic.start = app.now_playing.clone();
+    }
+    app.sonic_stack.restart();
+    let mut effects = app.open_sonic_tab();
+    if app.sonic.ready() {
+        effects.extend(app.build_sonic_path());
+    }
+    effects
 }
 
 /// Put the cursor on the Sonic Path row with this action.
@@ -5101,10 +7793,9 @@ fn a_disabled_journey_probes_before_naming_a_reason() {
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
 
-    let effects =
-        app.consume_journey(Vec::new(), None, app.sonic.length, JourneyIssue::Disabled);
+    let effects = app.consume_journey(Vec::new(), None, JourneyIssue::Disabled);
     assert!(app.sonic.probe, "the reason is still being asked for");
     assert!(app.sonic.note.is_none(), "nothing is claimed yet");
     assert!(
@@ -5279,8 +7970,10 @@ fn the_artists_and_genres_lists_are_kept_for_the_session_and_seat_a_return() {
 #[test]
 fn a_random_pick_lands_on_the_side_that_asked() {
     let mut app = connected_app();
+    let generation = app.session_gen();
     app.apply_event(Event::SonicRandom {
         side: SonicSide::End,
+        generation,
         track: Some(Box::new(track("lib/lucky.mp3"))),
     });
     assert_eq!(
@@ -5290,13 +7983,55 @@ fn a_random_pick_lands_on_the_side_that_asked() {
     );
 
     // An empty library answers with words, not silence.
-    app.apply_event(Event::SonicRandom { side: SonicSide::Start, track: None });
+    app.apply_event(Event::SonicRandom { side: SonicSide::Start, generation, track: None });
     assert!(app.sonic.start.is_none());
     assert!(
         app.message.as_ref().is_some_and(|m| m.text.contains("couldn't fetch")),
         "got: {:?}",
         app.message
     );
+}
+
+/// A random song was asked of the server that was left. It filled an end of
+/// the next one's path as it came, threw away the path that was up there and
+/// let go of a pick that was armed. Where it failed, that was said over the
+/// next one. One of its own lands.
+#[test]
+fn a_random_song_of_the_server_left_changes_no_path_of_the_next_ones() {
+    let mut app = connected_app();
+    let left = app.session_gen();
+    app.adopt_server(office_session(), None);
+    app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
+    app.build_sonic_path();
+    app.apply_event(Event::Journey {
+        start: "a".into(),
+        end: "b".into(),
+        length: app.sonic.length,
+        stops: vec![stop("a", 0.0), stop("b", 1.0)],
+        note: None,
+        issue: crate::tui::worker::JourneyIssue::None,
+    });
+    app.arm_capture(Capture::Sonic(SonicSide::Start));
+    app.message = None;
+    let lucky = |generation: u64| Event::SonicRandom {
+        side: SonicSide::End,
+        generation,
+        track: Some(Box::new(track("lib/lucky.mp3"))),
+    };
+    let none = Event::SonicRandom { side: SonicSide::End, generation: left, track: None };
+    let failed = came_to_nothing(ApiCmd::SonicRandom { side: SonicSide::End, generation: left });
+    for late in [lucky(left), none, failed] {
+        let what = format!("{late:?}");
+        app.apply_event(late);
+        assert_eq!(app.sonic.end.as_ref().map(|t| t.filepath.as_str()), Some("b"), "{what}");
+        assert_eq!((app.sonic.view, app.sonic.stops.len()), (SonicView::Results, 2), "{what}");
+        assert_eq!(app.capture, Some(Capture::Sonic(SonicSide::Start)), "{what}");
+        assert!(app.message.is_none(), "{what}: {:?}", app.message);
+    }
+    app.apply_event(lucky(app.session_gen()));
+    assert_eq!(app.sonic.end.as_ref().map(|t| t.filepath.as_str()), Some("lib/lucky.mp3"));
 }
 
 #[test]
@@ -5308,8 +8043,10 @@ fn changing_the_length_asks_for_a_different_arc() {
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -5344,8 +8081,10 @@ fn playing_a_sonic_path_replaces_the_queue_and_starts_it() {
     app.replace_queue(vec![track("old")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "old".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -5372,8 +8111,10 @@ fn queueing_a_sonic_path_adds_to_what_is_already_there() {
     app.replace_queue(vec![track("old")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "old".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -5397,8 +8138,10 @@ fn a_stop_row_is_an_ordinary_track_row() {
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -5430,7 +8173,7 @@ fn picking_a_song_from_the_library_fills_the_end_that_asked() {
     // anywhere, and it lands in the field instead of the queue.
     let mut app = connected_app();
     browsing(&mut app, &["chosen"], 0);
-    app.handle_action(Action::SelectTab(sonic_tab(&app)));
+    app.select_tab(sonic_tab(&app));
 
     on_sonic_row(&mut app, SonicRow::End(SonicSide::End));
     app.handle_action(Action::Activate); // into the End song's menu
@@ -5456,7 +8199,7 @@ fn picking_a_song_from_the_library_fills_the_end_that_asked() {
 fn an_armed_pick_is_called_off_by_escape() {
     let mut app = connected_app();
     browsing(&mut app, &["a"], 0);
-    app.handle_action(Action::SelectTab(sonic_tab(&app)));
+    app.select_tab(sonic_tab(&app));
     on_sonic_row(&mut app, SonicRow::End(SonicSide::Start));
     app.handle_action(Action::Activate);
     on_sonic_row(&mut app, SonicRow::PickFromLibrary);
@@ -5468,7 +8211,7 @@ fn an_armed_pick_is_called_off_by_escape() {
     assert_eq!(app.tab, Tab::SonicPath, "back where the arming was asked for");
 
     // And Enter means play again.
-    app.handle_action(Action::SelectTab(0));
+    app.select_tab(0);
     let effects = app.handle_action(Action::Activate);
     assert!(effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::Play { .. }))));
 }
@@ -5478,10 +8221,7 @@ fn use_playing_song_takes_what_is_on_the_speakers() {
     let mut app = connected_app();
     app.replace_queue(vec![track("sounding")]);
     app.play_index(0);
-    app.handle_action(Action::SelectTab(sonic_tab(&app)));
-    // Landing on the tab with something playing already suggests it as the
-    // start, so this test drives the End field.
-    assert_eq!(app.sonic.start.as_ref().unwrap().filepath, "sounding");
+    app.select_tab(sonic_tab(&app));
 
     on_sonic_row(&mut app, SonicRow::End(SonicSide::End));
     app.handle_action(Action::Activate);
@@ -5494,17 +8234,15 @@ fn use_playing_song_takes_what_is_on_the_speakers() {
 #[test]
 fn clearing_an_end_puts_the_row_back_to_not_set() {
     let mut app = connected_app();
-    app.replace_queue(vec![track("sounding")]);
-    app.play_index(0);
-    app.handle_action(Action::SelectTab(sonic_tab(&app)));
-    assert!(app.sonic.start.is_some());
+    app.select_tab(sonic_tab(&app));
+    app.sonic.set_side(SonicSide::Start, Some(track("a")));
 
     on_sonic_row(&mut app, SonicRow::End(SonicSide::Start));
     app.handle_action(Action::Activate);
     on_sonic_row(&mut app, SonicRow::Clear);
     app.handle_action(Action::Activate);
     assert!(app.sonic.start.is_none());
-    assert!(matches!(app.sonic_node(), SonicNode::Root), "and it comes back out");
+    assert!(matches!(app.sonic_stack.here(), SonicNode::Root), "and it comes back out");
 }
 
 #[test]
@@ -5513,8 +8251,10 @@ fn saving_a_path_as_a_playlist_asks_for_a_name_first() {
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -5523,7 +8263,6 @@ fn saving_a_path_as_a_playlist_asks_for_a_name_first() {
     on_sonic_row(&mut app, SonicRow::SavePlaylist);
     assert!(app.handle_action(Action::Activate).is_empty(), "nothing is written yet");
     assert!(app.sonic_playlist_name.is_some(), "the prompt is up");
-    assert_eq!(app.input_mode(), InputMode::Editing, "and it has the keyboard");
 
     // Whatever was suggested is replaced by what gets typed.
     for _ in 0..80 {
@@ -5554,7 +8293,7 @@ fn the_path_says_what_it_is_doing_and_why_it_came_back_empty() {
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
 
     let status = |app: &App| {
         app.sonic_pane.entries.iter().find_map(|e| match e {
@@ -5567,6 +8306,8 @@ fn the_path_says_what_it_is_doing_and_why_it_came_back_empty() {
     // The server's own explanation outranks ours: it names the end that is
     // holding things up, which "no path found" would throw away.
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: Vec::new(),
         note: Some("the destination hasn't been analysed yet".into()),
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -5592,7 +8333,8 @@ fn the_path_says_what_it_is_doing_and_why_it_came_back_empty() {
     on_sonic_row(&mut app, SonicRow::Regenerate);
     app.handle_action(Action::Activate);
     assert!(app.sonic.pending);
-    app.apply_event(Event::Error("the server hung up".into()));
+    let road = ApiCmd::Journey { start: "from".into(), end: "to".into(), length: app.sonic.length };
+    app.apply_event(came_to_nothing(road));
     assert!(!app.sonic.pending);
     assert!(!status(&app).unwrap().contains("plotting"));
 }
@@ -5603,8 +8345,10 @@ fn start_over_clears_both_ends_and_the_path() {
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("from", 0.0), stop("to", 1.0)],
         note: None,
         length: app.sonic.length, issue: crate::tui::worker::JourneyIssue::None
@@ -5624,7 +8368,7 @@ fn search_replies_that_pass_each_other_cannot_swap_the_results() {
     // search can land after the reply for the current one. Only the
     // query last submitted is still wanted.
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(2));
+    app.select_tab(2);
     for c in "one".chars() {
         app.handle_action(Action::Input(c));
     }
@@ -5654,13 +8398,335 @@ fn search_replies_that_pass_each_other_cannot_swap_the_results() {
     assert_eq!(app.search_summary.as_deref(), Some("0 matches"), "the current one lands");
 }
 
+// ── One search's rows, count and words ──────────────────────────────────────
+
+/// `words` typed into Search's box in place of what stood there.
+fn typed_search(app: &mut App, words: &str) {
+    app.handle_action(Action::StartSearch);
+    while !app.query.is_empty() {
+        app.handle_action(Action::Backspace);
+    }
+    for c in words.chars() {
+        app.handle_action(Action::Input(c));
+    }
+}
+
+/// `words` searched from the box: what the App asks.
+fn searched(app: &mut App, words: &str) -> Vec<Effect> {
+    typed_search(app, words);
+    app.handle_action(Action::Submit)
+}
+
+/// `words`' answer lands: an artist, and the titles named.
+fn land_search(app: &mut App, words: &str, titles: &[&str]) {
+    use crate::api::types::{SearchGroup, SearchTrack};
+    let hit = |title: &&str| SearchTrack {
+        name: format!("Vela - {title}"),
+        filepath: format!("lib/{title}.mp3"),
+        metadata: TrackMetadata { title: Some(title.to_string()), artist: Some("Vela".into()), ..Default::default() },
+        ..Default::default()
+    };
+    let results = SearchResults {
+        artists: vec![SearchGroup { name: "Vela".into(), ..Default::default() }],
+        title: titles.iter().map(hit).collect(),
+        ..Default::default()
+    };
+    app.apply_event(Event::SearchResults { generation: app.session_gen(), query: words.into(), results: Box::new(results) });
+}
+
+/// The failure of ask `seq`, which was for `words`.
+fn search_failed(app: &App, words: &str, seq: u64) -> Event {
+    Event::SearchFailed { query: words.into(), seq, generation: app.session_gen(), why: "could not reach server".into() }
+}
+
+/// `words`' search comes to nothing, by the newest ask's number.
+fn fail_search(app: &mut App, words: &str) {
+    app.apply_event(search_failed(app, words, app.search_seq));
+}
+
+/// The open class: the second row of the menu `land_search` makes.
+fn open_titles(app: &mut App) {
+    app.handle_action(Action::Down);
+    app.handle_action(Action::Activate);
+    assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles));
+}
+
+/// The ask a search has just made.
+fn search_ask(app: &App, words: &str) -> Vec<Effect> {
+    vec![Effect::Api(ApiCmd::Search { query: words.into(), seq: app.search_seq, generation: app.session_gen() })]
+}
+
+/// A search took the place of the last one in the box at once, and in the
+/// list only when its reply landed: the old rows and the old count stood
+/// under the new words, and Back, whose way out had gone with the stack, did
+/// nothing to them. A slow server left that for seconds, and a failed search
+/// for good.
+#[test]
+fn a_search_empties_the_last_ones_rows_count_and_hits_as_it_is_asked() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck", "Moon Bridge"]);
+    open_titles(&mut app);
+    assert_eq!(labels(&app), vec!["..", "Vela - Moonstruck", "Vela - Moon Bridge"]);
+
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    assert!(app.search.entries.is_empty(), "the last search's rows: {:?}", labels(&app));
+    assert_eq!((app.search_summary.as_deref(), app.search_hits.is_some()), (None, false), "its count and its hits");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    // Nothing to go back to: it answers nothing the box says.
+    assert!(app.handle_action(Action::Back).is_empty());
+    assert!(app.search.entries.is_empty() && app.search.loading && app.search_node() == &SearchNode::Root);
+
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+    assert_eq!((labels(&app), app.search_summary.as_deref()), (vec!["Artists", "Titles"], Some("2 matches")));
+    open_titles(&mut app);
+    app.handle_action(Action::Back);
+    assert_eq!(labels(&app), vec!["Artists", "Titles"], "and out of a class by Back");
+}
+
+/// Enter pressed again on a slow server asked the same words again, and the
+/// second answer, landing after the first had been opened, put the user back
+/// at the menu out of the class he was reading.
+#[test]
+fn the_same_words_are_asked_once_while_they_are_out_and_land_once() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    assert!(searched(&mut app, " moon ").is_empty(), "already out");
+    assert_eq!((app.search_phase(), app.editing_query, app.query.as_str()), (SearchPhase::Out, false, "moon"));
+    // Words asked between two asks of the same ones: two answers to them.
+    searched(&mut app, "light");
+    assert_eq!(searched(&mut app, "moon"), search_ask(&app, "moon"));
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    open_titles(&mut app);
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!(app.search_node(), &SearchNode::Class(SearchClass::Titles), "the open class stands");
+    assert_eq!(app.search.trail.len(), 1, "and the way out of it");
+    // Landed, the same words are a new search: the library may have changed.
+    assert_eq!(searched(&mut app, "moon"), search_ask(&app, "moon"));
+}
+
+/// A failed search was an error like any other: its wait went out only
+/// because every pane's did, the last search's rows stood under its words,
+/// and nothing could tell a shell that it had failed.
+#[test]
+fn a_search_that_fails_says_why_keeps_its_words_and_gives_way_to_the_next() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    searched(&mut app, "light");
+    // Files is waiting too, on an ask of its own.
+    app.files.loading = true;
+    fail_search(&mut app, "light");
+    assert!(app.search.entries.is_empty() && app.search_hits.is_none(), "moon's hits are not light's");
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+    assert!(app.files.loading, "another pane's wait is its own");
+    let said = app.message.as_ref().map(|m| (m.text.as_str(), m.kind));
+    assert_eq!(said, Some(("could not reach server", MessageKind::Error)));
+    assert_eq!((app.query.as_str(), app.searched()), ("light", Some("light")));
+    // Enter on the same words asks them again.
+    assert_eq!(searched(&mut app, "light"), search_ask(&app, "light"));
+    land_search(&mut app, "light", &["Light Years"]);
+    assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+}
+
+/// Replies pass each other, failures too. One of a search no longer waited
+/// for says nothing: not of other words, not of another server, and not once
+/// the same words have landed.
+#[test]
+fn a_failure_of_a_search_no_longer_wanted_is_dropped() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    let (left, first) = (app.session_gen(), app.search_seq);
+    searched(&mut app, "light");
+    let note = app.message.as_ref().map(|m| m.text.clone());
+    app.apply_event(search_failed(&app, "moon", first));
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "light is still out");
+    assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is still light's");
+    land_search(&mut app, "light", &["Light Years"]);
+    fail_search(&mut app, "light");
+    assert_eq!((app.search_phase(), app.message.is_none()), (SearchPhase::Landed, true), "a second ask's failure, its first landed");
+
+    app.shed_server_state();
+    searched(&mut app, "light");
+    app.apply_event(Event::SearchFailed { query: "light".into(), seq: app.search_seq, generation: left, why: "gone".into() });
+    assert_eq!(app.search_phase(), SearchPhase::Out, "the old server's failure is not the new one's");
+}
+
+/// Moon, light, moon, and the first moon fails: told by its words alone it was
+/// taken for the third's, and the room said that the search had failed with
+/// its answer on its way. A failure is the newest ask's or nobody's. An answer
+/// is good whichever ask it is of, also after the newest was called failed.
+#[test]
+fn a_failure_of_an_older_ask_of_the_same_words_leaves_the_newest_out() {
+    for newest_fails in [false, true] {
+        let mut app = connected_app();
+        searched(&mut app, "moon");
+        let first = app.search_seq;
+        searched(&mut app, "light");
+        searched(&mut app, "moon");
+        let note = app.message.as_ref().map(|m| m.text.clone());
+        app.apply_event(search_failed(&app, "moon", first));
+        assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true), "the third is still out");
+        assert_eq!(app.message.as_ref().map(|m| m.text.clone()), note, "and the note is its own");
+        if newest_fails {
+            fail_search(&mut app, "moon");
+            assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Failed, false));
+        }
+        land_search(&mut app, "moon", &["Moonstruck"]);
+        assert_eq!((app.search_phase(), labels(&app)), (SearchPhase::Landed, vec!["Artists", "Titles"]));
+    }
+}
+
+/// Any pane's error put out every pane's wait. With the list emptied as a
+/// search is asked, that left the classic player saying "type a query and
+/// press Enter" over a search still on its way.
+#[test]
+fn another_panes_failure_leaves_a_search_out_and_its_spinner_turning() {
+    let mut app = connected_app();
+    open_the_albums(&mut app);
+    searched(&mut app, "moon");
+    app.apply_event(library_failed(&app));
+    assert!(!app.library.loading);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Out, true));
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+    // Landed, the pane's wait is a drill's, and ends with that one's.
+    app.handle_action(Action::Activate);
+    app.handle_action(Action::Activate);
+    assert!(app.search.loading, "an artist on his way");
+    app.apply_event(Event::Error("couldn't rename Road: gone".into()));
+    assert!(app.search.loading, "still on the way");
+    app.apply_event(found_artist_failed(&app));
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Landed, false));
+}
+
+/// Signed in without an account over a saved token the server had refused:
+/// its reads carry none, so a 401 names none, and is the session's all the
+/// same. Taken for another's, no sign-in would be offered and the folder
+/// waited for would never come.
+#[test]
+fn a_401_that_names_no_token_is_the_sessions() {
+    let mut app = connected_app();
+    app.session.token = Some("saved".into());
+    assert_eq!(form_after(&mut app, Event::Unauthorized { token: None }).as_deref(), Some("http://host:3000"));
+    assert!(!app.connected);
+}
+
+/// A 401 is the session's, and names no ask: whatever was out is over with
+/// it. A search left out for good would say "searching" until another one.
+#[test]
+fn a_session_gone_bad_ends_a_search_that_was_out_and_leaves_one_that_landed() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    app.apply_event(refused(&app));
+    assert_eq!((app.search_phase(), app.search.loading, app.searched()), (SearchPhase::Failed, false, Some("moon")));
+    // Its own answer, were it only another ask's 401: still the one wanted.
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    app.apply_event(refused(&app));
+    assert_eq!((app.search_phase(), app.search_hits.is_some()), (SearchPhase::Landed, true));
+}
+
+/// Esc ended the typing and kept the text, so "light", never searched, stood
+/// over moon's rows and moon's count.
+#[test]
+fn esc_puts_back_the_words_last_searched_and_keeps_what_was_typed_where_nothing_was() {
+    let mut app = connected_app();
+    typed_search(&mut app, "light");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "light", SearchPhase::Never));
+    searched(&mut app, "moon");
+    typed_search(&mut app, "light");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str()), (false, "moon"), "while it is out");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    typed_search(&mut app, "light");
+    assert_eq!((app.query.as_str(), app.searched()), ("light", Some("moon")), "the rows are still moon's");
+    app.handle_action(Action::Cancel);
+    assert_eq!((app.editing_query, app.query.as_str()), (false, "moon"), "and once it landed");
+    assert_eq!((labels(&app), app.search_phase()), (vec!["Artists", "Titles"], SearchPhase::Landed));
+}
+
+/// Enter on a blank box is an Esc: it asked nothing before either, but left
+/// the box blank over the last search's rows.
+#[test]
+fn a_blank_enter_asks_nothing_and_puts_the_words_searched_back() {
+    let mut app = connected_app();
+    assert!(searched(&mut app, "   ").is_empty());
+    assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "", SearchPhase::Never), "spaces are no words");
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    for blank in ["", "  "] {
+        assert!(searched(&mut app, blank).is_empty());
+        assert_eq!((app.editing_query, app.query.as_str(), app.search_phase()), (false, "moon", SearchPhase::Landed), "{blank:?}");
+        assert_eq!(labels(&app), vec!["Artists", "Titles"], "{blank:?}");
+    }
+}
+
+/// The server refuses a query of more than 512 UTF-16 units whole, and a
+/// paste brings up to 4096 characters. The box says what was asked: its
+/// spaces stayed, and so did the words never sent.
+#[test]
+fn a_query_is_asked_trimmed_and_cut_to_what_a_server_takes() {
+    let mut app = connected_app();
+    assert_eq!(searched(&mut app, "  moon river  "), search_ask(&app, "moon river"));
+    assert_eq!(app.query, "moon river");
+    // A character of two units that would end on the 513th goes whole.
+    let long = format!("{}\u{1F319}\u{1F319}", "a".repeat(511));
+    assert_eq!(searched(&mut app, &long), search_ask(&app, &"a".repeat(511)));
+    assert_eq!(app.query.encode_utf16().count(), 511);
+    let fits = format!("{}\u{1F319}", "a".repeat(510));
+    assert_eq!(searched(&mut app, &fits), search_ask(&app, &fits), "512 exactly is taken");
+    // Units, not bytes: these are three bytes and one unit each.
+    let kana = "\u{3042}".repeat(512);
+    assert_eq!(searched(&mut app, &kana), search_ask(&app, &kana));
+    // Cut at a space, it is trimmed again, and is what the reply answers.
+    let spaced = format!("{} {}", "b".repeat(511), "c".repeat(20));
+    assert_eq!(searched(&mut app, &spaced), search_ask(&app, &"b".repeat(511)));
+    land_search(&mut app, &"b".repeat(511), &["Long"]);
+    assert_eq!(app.search_phase(), SearchPhase::Landed);
+}
+
+/// A server let go kept "2 matches" under an empty box, the place in its
+/// hits and an open box, with the next server's keys going into it unseen.
+#[test]
+fn a_session_let_go_takes_searchs_count_its_place_and_an_open_box() {
+    let mut app = connected_app();
+    searched(&mut app, "moon");
+    land_search(&mut app, "moon", &["Moonstruck"]);
+    open_titles(&mut app);
+    typed_search(&mut app, "light");
+    app.shed_server_state();
+    assert_eq!((app.search_summary.as_deref(), app.search_hits.is_some()), (None, false));
+    assert_eq!((app.search_node(), app.search.trail.len()), (&SearchNode::Root, 0), "the place in its hits");
+    assert_eq!((app.editing_query, app.query.as_str(), app.searched()), (false, "", None), "the box, shut and empty");
+    assert_eq!(app.search_phase(), SearchPhase::Never);
+    assert!(app.handle_action(Action::Back).is_empty() && app.search.entries.is_empty(), "nothing of it to walk");
+    // And one that was out is not waited for.
+    searched(&mut app, "moon");
+    app.shed_server_state();
+    assert_eq!((app.search_phase(), app.search.loading), (SearchPhase::Never, false));
+}
+
+/// The note while a search is out was English in every language, with the
+/// words in a programmer's quotes: a backslash showed twice.
+#[test]
+fn the_note_while_a_search_is_out_quotes_the_words_as_they_are() {
+    let _en = english();
+    let mut app = connected_app();
+    searched(&mut app, r#"AC\DC "live""#);
+    assert_eq!(app.message.as_ref().unwrap().text, r#"searching for “AC\DC "live"”…"#);
+    land_search(&mut app, r#"AC\DC "live""#, &["Live"]);
+    assert!(app.message.is_none(), "and goes when it lands");
+}
+
 #[test]
 fn a_path_reply_for_a_length_since_changed_keeps_waiting() {
     let mut app = connected_app();
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     let first = app.sonic.length;
     // Ask for a longer one before the first reply lands.
     on_sonic_row(&mut app, SonicRow::Length);
@@ -5671,6 +8737,8 @@ fn a_path_reply_for_a_length_since_changed_keeps_waiting() {
     // The reply to the original length answers a request nobody is
     // tracking any more: the stops stay empty and the tab keeps waiting.
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("stale", 0.0)],
         note: None,
         length: first, issue: crate::tui::worker::JourneyIssue::None
@@ -5679,6 +8747,8 @@ fn a_path_reply_for_a_length_since_changed_keeps_waiting() {
     assert!(app.sonic.pending, "still waiting on the length actually asked for");
 
     app.apply_event(Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
         stops: vec![stop("fresh", 0.0)],
         note: None,
         length: first + 1, issue: crate::tui::worker::JourneyIssue::None
@@ -5693,7 +8763,7 @@ fn drilling_out_of_search_lights_the_search_tab_spinner() {
     // forget a case: the old SearchDrill command wasn't in its table at
     // all, and this spinner never lit.
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(2));
+    app.select_tab(2);
     app.search_submitted = Some("moon".into());
     app.apply_event(Event::SearchResults {
         generation: app.session_gen(),
@@ -5718,182 +8788,12 @@ fn a_path_reply_that_arrives_after_start_over_is_dropped() {
     app.replace_queue(vec![track("from")]);
     app.play_index(0);
     browsing(&mut app, &["to"], 0);
-    app.handle_action(Action::StartJourney);
+    plot_to_highlighted(&mut app);
     app.reset_sonic_path();
 
-    app.apply_event(Event::Journey { stops: vec![stop("late", 0.0)], note: None, length: 14, issue: crate::tui::worker::JourneyIssue::None });
+    app.apply_event(Event::Journey { start: "from".into(), end: "to".into(), stops: vec![stop("late", 0.0)], note: None, length: 14, issue: crate::tui::worker::JourneyIssue::None });
     assert!(app.sonic.stops.is_empty(), "a path nobody is waiting for is not drawn");
     assert_eq!(app.queue.items.len(), 1, "and nothing is queued behind the user's back");
-}
-
-/// A `[keys]` section from a config file.
-fn keys(pairs: &[(&str, &[&str])]) -> std::collections::BTreeMap<String, Vec<String>> {
-    pairs
-        .iter()
-        .map(|(name, specs)| {
-            ((*name).to_string(), specs.iter().map(|s| (*s).to_string()).collect())
-        })
-        .collect()
-}
-
-fn press(c: char) -> KeyEvent {
-    KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
-}
-
-#[test]
-fn a_rebound_action_answers_to_its_new_key_and_not_the_old_one() {
-    let (map, warnings) = Keymap::default()
-        .with_overrides(&keys(&[("next-track", &["b"])]));
-    assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(map.action(press('b'), InputMode::Normal), Some(Action::NextTrack));
-    // Naming an action replaces its keys rather than adding to them, so
-    // the default is gone — that is what makes a binding movable.
-    assert_eq!(map.action(press('n'), InputMode::Normal), None);
-    // Everything unmentioned is untouched.
-    assert_eq!(map.action(press('p'), InputMode::Normal), Some(Action::PrevTrack));
-}
-
-#[test]
-fn taking_a_key_from_another_action_just_works() {
-    // Binding `d` to something new should not also require unbinding it
-    // from remove-from-queue first.
-    let (map, warnings) =
-        Keymap::default().with_overrides(&keys(&[("next-track", &["d"])]));
-    assert!(warnings.is_empty(), "no complaint about the old owner: {warnings:?}");
-    assert_eq!(map.action(press('d'), InputMode::Normal), Some(Action::NextTrack));
-    // And the action that lost it still works by its other keys, or not
-    // at all if it had none.
-    assert_eq!(map.action(press('C'), InputMode::Normal), Some(Action::ClearQueue));
-}
-
-#[test]
-fn an_action_can_be_unbound_entirely() {
-    let (map, _) = Keymap::default().with_overrides(&keys(&[("clear-queue", &[])]));
-    assert_eq!(map.action(press('C'), InputMode::Normal), None);
-    // And it drops off the help, rather than listing a key that is gone.
-    assert!(!map.help_rows().iter().any(|(_, what)| *what == "clear the queue"));
-}
-
-#[test]
-fn a_line_of_nothing_but_typos_leaves_the_binding_alone() {
-    // An explicit `[]` means "unbind this". A line where every key was
-    // unreadable means the line is wrong, and taking the key away would
-    // punish a typo far harder than it deserves.
-    let (map, warnings) =
-        Keymap::default().with_overrides(&keys(&[("volume-up", &["not a key"])]));
-    assert_eq!(map.action(press('+'), InputMode::Normal), Some(Action::VolumeUp));
-    assert!(warnings.iter().any(|w| w.contains("left as it was")), "{warnings:?}");
-
-    // But one good key among the bad still takes effect.
-    let (map, _) = Keymap::default()
-        .with_overrides(&keys(&[("volume-up", &["not a key", "V"])]));
-    assert_eq!(map.action(press('V'), InputMode::Normal), Some(Action::VolumeUp));
-    assert_eq!(map.action(press('+'), InputMode::Normal), None);
-}
-
-#[test]
-fn the_help_follows_the_bindings_that_are_actually_in_force() {
-    let (map, _) = Keymap::default().with_overrides(&keys(&[("quit", &["ctrl+q", "Z"])]));
-    let quit = map
-        .help_rows()
-        .into_iter()
-        .find(|(_, what)| *what == "quit")
-        .expect("quit is still listed");
-    assert_eq!(quit.0, "^q Z", "the help shows the new keys, in order");
-}
-
-#[test]
-fn a_broken_keys_section_costs_only_the_broken_line() {
-    let (map, warnings) = Keymap::default().with_overrides(&keys(&[
-        ("next-track", &["b"]),
-        ("teleport", &["t"]),
-        ("previous-track", &["not a key"]),
-    ]));
-    assert!(warnings.iter().any(|w| w.contains("no action called 'teleport'")), "{warnings:?}");
-    assert!(warnings.iter().any(|w| w.contains("'not a key' is not a key")), "{warnings:?}");
-    // The good line still took effect, and the player still works.
-    assert_eq!(map.action(press('b'), InputMode::Normal), Some(Action::NextTrack));
-    assert_eq!(map.action(press(' '), InputMode::Normal), Some(Action::PlayPause));
-    // The line that was all typos kept its default rather than vanishing.
-    assert_eq!(map.action(press('p'), InputMode::Normal), Some(Action::PrevTrack));
-}
-
-#[test]
-fn two_actions_claiming_one_key_is_reported() {
-    let (map, warnings) = Keymap::default()
-        .with_overrides(&keys(&[("next-track", &["z"]), ("previous-track", &["z"])]));
-    assert!(warnings.iter().any(|w| w.contains("bound to both")), "{warnings:?}");
-    // The first claim wins outright — stripping the key from each in turn
-    // would leave it doing nothing, which is nobody's intent.
-    assert_eq!(map.action(press('z'), InputMode::Normal), Some(Action::NextTrack));
-    // And the one that lost keeps the binding it already had, rather than
-    // being left with none at all.
-    assert_eq!(map.action(press('p'), InputMode::Normal), Some(Action::PrevTrack));
-}
-
-#[test]
-fn ctrl_c_cannot_be_taken_away() {
-    // The way out has to survive any config, including a hostile one.
-    let (map, _) = Keymap::default().with_overrides(&keys(&[("quit", &["Z"])]));
-    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    assert_eq!(map.action(ctrl_c, InputMode::Normal), Some(Action::Quit));
-    assert_eq!(map.action(ctrl_c, InputMode::Panel), Some(Action::Quit));
-    assert_eq!(map.action(ctrl_c, InputMode::Editing), Some(Action::Quit));
-}
-
-#[test]
-fn key_specs_round_trip_and_forgive_the_obvious_variants() {
-    for spec in ["j", "G", "space", "enter", "esc", "tab", "up", "pagedown", "ctrl+d", "?"] {
-        let parsed = Key::parse(spec).unwrap_or_else(|| panic!("could not read {spec:?}"));
-        // What it writes back must read as the same key — case included,
-        // since `G` and `g` are different bindings.
-        assert_eq!(Key::parse(&parsed.spec()), Some(parsed), "{spec} did not round-trip");
-    }
-    assert_eq!(Key::parse("G").unwrap().spec(), "G", "a capital stays capital");
-    // Same key, several spellings — this is a hand-edited file.
-    for spec in ["ctrl+d", "Ctrl+D", "ctrl-d", "^d"] {
-        assert_eq!(Key::parse(spec), Some(ctrl('d')), "{spec}");
-    }
-    assert_eq!(Key::parse("PgDn"), Some(key(KeyCode::PageDown)));
-    assert_eq!(Key::parse("Escape"), Some(key(KeyCode::Esc)));
-    // With Ctrl the capital is folded away: the terminal sends the
-    // lowercase form, so `ctrl+D` would otherwise never fire.
-    assert_eq!(Key::parse("ctrl+D"), Some(ctrl('d')));
-    for bad in ["", "  ", "nonsense", "ctrl+"] {
-        assert_eq!(Key::parse(bad), None, "{bad:?} is not a key");
-    }
-}
-
-#[test]
-fn the_dumped_config_is_the_config_that_would_be_read_back() {
-    // `mstream-player keys` is only useful if pasting its output changes
-    // nothing — which means the writer and the parser have to agree.
-    let dumped = Keymap::default().to_config_toml();
-    let parsed: crate::config::Config =
-        toml::from_str(&format!("version = 1\n{dumped}")).expect("valid TOML");
-    let (map, warnings) = Keymap::default().with_overrides(&parsed.keys);
-    assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(map.help_rows(), Keymap::default().help_rows(), "round trip changed something");
-}
-
-#[test]
-fn a_modifier_is_part_of_the_key_not_decoration() {
-    // Ctrl was only ever checked for `c`, so Ctrl+D arrived as plain `d`
-    // and quietly removed a queue entry when a vim user reached for
-    // half-page-down.
-    let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
-    assert_eq!(map_key(ctrl_d, InputMode::Normal), Some(Action::HalfPageDown));
-    let plain_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
-    assert_eq!(map_key(plain_d, InputMode::Normal), Some(Action::RemoveFromQueue));
-
-    // And an unbound Ctrl combination does nothing at all rather than
-    // falling through to the bare letter.
-    let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
-    assert_eq!(map_key(ctrl_r, InputMode::Normal), None);
-    // Including inside a panel, where bare letters are passed through.
-    assert_eq!(map_key(ctrl_r, InputMode::Panel), None);
-    let plain_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
-    assert_eq!(map_key(plain_p, InputMode::Panel), Some(Action::Input('p')));
 }
 
 #[test]
@@ -5935,98 +8835,19 @@ fn jumping_with_nothing_playing_says_so() {
 }
 
 #[test]
-fn the_shifted_seek_keys_move_by_a_minute() {
+fn the_genre_chooser_takes_space_rather_than_pausing_the_music() {
     let mut app = connected_app();
-    app.status.source = "http://host/a.mp3".into();
-    app.status.position = 200.0;
-
-    let effects = app.handle_action(Action::SeekForwardFar);
-    assert_eq!(effects, vec![Effect::Audio(AudioCmd::Seek(260.0))]);
-    // Each press builds on the last target (seek chaining), so back-far
-    // undoes forward-far exactly rather than re-reading a stale status.
-    let effects = app.handle_action(Action::SeekBackwardFar);
-    assert_eq!(effects, vec![Effect::Audio(AudioCmd::Seek(200.0))]);
-    // And the fine keys still move by five.
-    let effects = app.handle_action(Action::SeekForward);
-    assert_eq!(effects, vec![Effect::Audio(AudioCmd::Seek(205.0))]);
-}
-
-#[test]
-fn half_a_page_is_half_of_a_page() {
-    let mut app = connected_app();
-    let names: Vec<String> = (0..40).map(|i| i.to_string()).collect();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    browsing(&mut app, &refs, 0);
-
-    app.handle_action(Action::PageDown);
-    let after_page = app.files.state.selected().unwrap();
-    app.handle_action(Action::First);
-    app.handle_action(Action::HalfPageDown);
-    assert_eq!(app.files.state.selected(), Some(after_page / 2));
-}
-
-#[test]
-fn the_genre_chooser_binds_its_own_keys_rather_than_the_players() {
-    // The one modal left. Sharing the player's bindings meant `p` arrived
-    // as "previous track" inside it.
-    let key = |c: char| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-    assert_eq!(map_key(key('p'), InputMode::Normal), Some(Action::PrevTrack));
-    assert_eq!(map_key(key('p'), InputMode::Panel), Some(Action::Input('p')));
-    assert_eq!(
-        map_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), InputMode::Panel),
-        Some(Action::Cancel)
-    );
-}
-
-#[test]
-fn the_arrows_belong_to_the_tab_and_the_numbers_do_the_navigating() {
-    let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
-    assert_eq!(map_key(press(KeyCode::Left), InputMode::Now), Some(Action::NowLeft));
-    assert_eq!(map_key(press(KeyCode::Right), InputMode::Now), Some(Action::NowRight));
-    assert_eq!(map_key(press(KeyCode::Tab), InputMode::Now), Some(Action::NowTabNext));
-    assert_eq!(map_key(press(KeyCode::BackTab), InputMode::Now), Some(Action::NowTabPrev));
-    // In this view the digits reach its own tabs, not the browser's — which
-    // are behind a screen nobody can see from here.
-    assert_eq!(map_key(press(KeyCode::Char('1')), InputMode::Now), Some(Action::SelectNowTab(0)));
-    assert_eq!(map_key(press(KeyCode::Char('1')), InputMode::Normal), Some(Action::SelectTab(0)));
-
-    let mut app = connected_app();
-    app.replace_queue(vec![track("a")]);
     on_the_dj_tab(&mut app);
-    app.handle_action(Action::NowRight);
-    assert!(app.dj_armed(), "→ toggled the Auto DJ row");
-    assert_eq!(app.now_tab(), NowTab::AutoDj, "and did not leave the tab");
-
-    // The way out is the same key it is on every other tab.
-    let queue = app.now_tabs().iter().position(|t| *t == NowTab::Queue).unwrap();
-    app.handle_action(Action::SelectNowTab(queue));
-    assert_eq!(app.now_tab(), NowTab::Queue);
-
-    // ←→ never navigate now, on any tab — the rule is the same everywhere.
-    app.handle_action(Action::NowLeft);
-    assert_eq!(app.now_tab(), NowTab::Queue);
-    app.handle_action(Action::NowRight);
-    assert_eq!(app.now_tab(), NowTab::Queue);
-}
-
-#[test]
-fn the_genre_chooser_owns_the_keyboard_while_it_is_open() {
-    let mut app = connected_app();
-    assert_eq!(app.input_mode(), InputMode::Normal);
-    on_the_dj_tab(&mut app);
-    assert_eq!(app.input_mode(), InputMode::Now);
 
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Genres).unwrap();
     app.handle_action(Action::Activate);
-    assert_eq!(app.input_mode(), InputMode::Panel);
 
     // Space toggles a genre in there rather than pausing the music.
     app.replace_queue(vec![track("a")]);
-    let effects = app.handle_action(Action::PlayPause);
+    let effects = app.handle_action(Action::PickerToggle);
     assert!(effects.is_empty(), "no playback from inside the chooser");
 
     app.handle_action(Action::Cancel);
-    assert_eq!(app.input_mode(), InputMode::Now);
 }
 
 #[test]
@@ -6080,21 +8901,22 @@ fn choosing_a_genre_switches_the_filter_on() {
     assert!(matches!(effects.as_slice(), [Effect::Api(ApiCmd::Genres { .. })]), "{effects:?}");
     assert!(app.dj_panel.genres.as_ref().unwrap().loading);
 
-    app.apply_event(Event::Genres(vec![
+    let genres = vec![
         Genre { name: "Ambient".into(), track_count: Some(4) },
         Genre { name: "Techno".into(), track_count: Some(9) },
-    ]));
+    ];
+    app.apply_event(Event::Genres { seq: app.dj_panel.genres_seq, genres });
     let picker = app.dj_panel.genres.as_ref().unwrap();
     assert_eq!(picker.all, vec!["Ambient", "Techno"]);
     assert!(!picker.loading);
 
-    app.handle_action(Action::PlayPause); // toggle "Ambient"
+    app.handle_action(Action::PickerToggle); // toggle "Ambient"
     assert_eq!(app.dj.genres, vec!["Ambient"]);
     assert!(app.dj.genre_filter, "switched on for you");
     assert_eq!(app.dj.genre_mode, dj::GenreMode::Whitelist, "in the default mode");
 
     // And toggling it back off leaves nothing selected.
-    app.handle_action(Action::PlayPause);
+    app.handle_action(Action::PickerToggle);
     assert!(app.dj.genres.is_empty());
 
     app.handle_action(Action::Submit);
@@ -6134,47 +8956,130 @@ fn sampling_asks_for_picks_without_queueing_any() {
     assert!(app.queue.items.is_empty(), "a sample is not a queue");
 }
 
+/// Both ends of a path begin unset, whatever plays, and one is set only as it
+/// is chosen. While neither had been, the song that played was put in as the
+/// Start each time the tab came up: behind a pick that was let go there was a
+/// Start that nobody had chosen, and it could be another server's song.
 #[test]
-fn a_cleared_end_stays_cleared_when_you_come_back() {
-    // The seeding is for a panel nobody has touched. Reading that off "both
-    // ends are empty" made clearing the only end you had chosen look
-    // identical to never having chosen one — so stepping away and back
-    // filled it straight back in, which is the one thing it must not do.
+fn the_ends_of_a_path_begin_unset_whatever_plays() {
     let mut app = connected_app();
     app.replace_queue(vec![track("playing")]);
     app.play_index(0);
+    let sides = [SonicSide::Start, SonicSide::End];
+    let ends = |app: &App| sides.map(|side| app.sonic.side(side).map(|t| t.filepath.clone()));
 
     let sonic = sonic_tab(&app);
-    app.handle_action(Action::SelectTab(sonic));
-    assert_eq!(
-        app.sonic.start.as_ref().map(|t| t.filepath.as_str()),
-        Some("playing"),
-        "a pristine panel does take what is playing"
-    );
+    app.select_tab(sonic);
+    assert_eq!(ends(&app), [None, None], "as the tab comes up");
+    for side in sides {
+        app.arm_capture(Capture::Sonic(side));
+        app.handle_action(Action::Cancel);
+        assert_eq!((app.tab, app.capture), (Tab::SonicPath, None));
+        assert_eq!(ends(&app), [None, None], "behind a pick for the {side:?} that was let go");
+    }
 
-    // Clear it, which is the state that used to read as pristine.
-    app.sonic.set_side(SonicSide::Start, None);
-    assert!(app.sonic.start.is_none() && app.sonic.end.is_none());
-
-    app.handle_action(Action::SelectTab(0));
-    app.handle_action(Action::SelectTab(sonic));
-    assert!(app.sonic.start.is_none(), "cleared is a choice, and it is kept");
-
-    // Start over is a pristine panel again, so the seeding comes back.
+    // What is chosen stands as the tab is left and come back to, and what is
+    // cleared stays so.
+    app.sonic.set_side(SonicSide::End, Some(track("b")));
+    app.select_tab(0);
+    app.select_tab(sonic);
+    assert_eq!(ends(&app), [None, Some("b".to_string())]);
+    app.sonic.set_side(SonicSide::End, None);
+    app.select_tab(0);
+    app.select_tab(sonic);
+    assert_eq!(ends(&app), [None, None]);
     app.reset_sonic_path();
-    app.handle_action(Action::SelectTab(0));
-    app.handle_action(Action::SelectTab(sonic));
-    assert_eq!(app.sonic.start.as_ref().map(|t| t.filepath.as_str()), Some("playing"));
+    app.select_tab(0);
+    app.select_tab(sonic);
+    assert_eq!(ends(&app), [None, None], "started over");
+}
+
+/// What was chosen for a path, and an armed pick, stay as the same server
+/// comes back. Build had met a sign-in that had run out, and as soon as the
+/// user was signed in again both ends were gone, the length was back at 14,
+/// and a pick was let go without a word. They go with the server and with the
+/// account, and where the server that comes back plots no paths any more.
+#[test]
+fn what_was_chosen_for_a_path_stays_as_the_same_server_comes_back() {
+    const HERE: &str = "http://host:3000";
+    let up = |host: &str, who: Option<&str>, discovery_path: bool| Event::Connected {
+        server: host.into(),
+        id: host.into(),
+        username: who.map(str::to_string),
+        token: who.map(|_| "new".to_string()),
+        ping: Box::new(crate::api::types::Ping { discovery: true, discovery_path, ..Default::default() }),
+    };
+    for (what, back, stays) in [
+        ("signed in again", up(HERE, Some("alice"), true), true),
+        ("tried again", up(HERE, None, true), true),
+        ("signed in as somebody else", up(HERE, Some("bob"), true), false),
+        ("back without paths", up(HERE, None, false), false),
+        ("another server", up(OFFICE, None, true), false),
+    ] {
+        let mut app = connected_app();
+        app.session.username = Some("alice".into());
+        app.sonic.set_side(SonicSide::Start, Some(track("a")));
+        app.sonic.set_side(SonicSide::End, Some(track("b")));
+        app.sonic.length = 20;
+        app.capture = Some(Capture::DjSeed);
+        let token = app.session.token.clone();
+        app.apply_event(Event::Unauthorized { token });
+        assert!(!app.connected, "{what}: the sign-in has run out");
+        app.apply_event(back);
+        assert!(app.connected, "{what}");
+        let ends = [SonicSide::Start, SonicSide::End].map(|side| app.sonic.side(side).is_some());
+        let want = if stays { ([true; 2], 20, Some(Capture::DjSeed)) } else { ([false; 2], 14, None) };
+        assert_eq!((ends, app.sonic.length, app.capture), want, "{what}");
+    }
+}
+
+/// A path asked of the server that was left fails without a word under the
+/// next one. It was waited for until the next one had answered, so what the
+/// last one refused was taken for the next one's answer: that one was asked
+/// why it plots none, or a song was said to have no analysis there.
+#[test]
+fn a_path_asked_of_the_server_left_fails_without_a_word() {
+    use crate::tui::worker::JourneyIssue;
+    let refused = |issue: JourneyIssue, note: Option<&str>| Event::Journey {
+        start: "from".into(),
+        end: "to".into(),
+        stops: Vec::new(),
+        note: note.map(str::to_string),
+        length: 14,
+        issue,
+    };
+    let off = || refused(JourneyIssue::Disabled, None);
+    for (what, heard, late) in [
+        ("it plots none", None, off()),
+        ("a song has no analysis", None, refused(JourneyIssue::NotAnalyzed, Some("no analysis yet"))),
+        ("why it plots none", Some(off()), Event::DiscoveryProbe { available: false, taste: false }),
+    ] {
+        let mut app = connected_app();
+        app.sonic.set_side(SonicSide::Start, Some(track("from")));
+        app.sonic.set_side(SonicSide::End, Some(track("to")));
+        assert!(!app.build_sonic_path().is_empty(), "{what}: the path is asked for");
+        if let Some(event) = heard {
+            app.apply_event(event);
+        }
+        assert!(app.sonic.pending || app.sonic.probe, "{what}: and waited for");
+
+        app.adopt_server(office_session(), None);
+        let said = |app: &App| app.message.as_ref().map(|message| message.text.clone());
+        let before = said(&app);
+        let effects = app.apply_event(late);
+        assert!(effects.is_empty(), "{what}: the next one is asked nothing for it: {effects:?}");
+        assert_eq!((app.sonic.note.as_deref(), app.sonic.probe, said(&app)), (None, false, before), "{what}");
+    }
 }
 
 #[test]
 fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
-    // `consume_journey` drops a reply whose length is not the current one,
-    // so once the slider moves, nothing is coming — and a wait kept for it
-    // left the row saying "plotting…" for the rest of the session.
+    // A reply whose length is not the current one is dropped, so once the
+    // slider moves, nothing is coming — and a wait kept for it left the row
+    // saying "plotting…" for the rest of the session.
     let mut app = connected_app();
     let sonic = sonic_tab(&app);
-    app.handle_action(Action::SelectTab(sonic));
+    app.select_tab(sonic);
     app.sonic.set_side(SonicSide::Start, Some(track("a")));
     app.sonic.set_side(SonicSide::End, Some(track("b")));
     app.refresh_sonic_rows();
@@ -6204,25 +9109,27 @@ fn changing_the_length_stops_waiting_for_a_path_of_the_old_one() {
 
     // And the reply plotted for the old length is still ignored when it
     // lands — clearing the wait must not have opened a door for it.
-    app.consume_journey(Vec::new(), None, was, crate::tui::worker::JourneyIssue::None);
+    app.apply_event(Event::Journey {
+        start: "a".into(),
+        end: "b".into(),
+        length: was,
+        stops: Vec::new(),
+        note: None,
+        issue: crate::tui::worker::JourneyIssue::None,
+    });
     assert!(!app.sonic.fetched, "a path of the wrong length is not this panel's answer");
 }
 
 #[test]
 fn a_wait_nothing_will_answer_is_given_up_on() {
-    // Every "waiting" flag in the player has to be cleared by the error
-    // funnel as well as by its own reply, because the reply is exactly what
-    // an error means you will not get. Two of these were missed: the
-    // Auto-DJ sample lost its reset when the panel stopped being a modal
-    // that could be closed, and the full-screen Discover panel never had
-    // one — and neither can be retried while its flag is still up.
+    use crate::tui::worker::{DjFailure, DjNote};
+    // The Auto-DJ sample cannot be asked for again while its flag is up,
+    // and the panel, no modal any more, is never closed: a preview that
+    // failed has to say so in its own answer.
     let mut app = connected_app();
     app.replace_queue(vec![track("first")]);
     app.play_index(0);
-    on_the_now_discover_tab(&mut app);
-    assert!(app.now_discover.as_ref().unwrap().pending);
-
-    // Same view, one tab along — leaving Discover does not answer its wait.
+    app.fullscreen = true;
     while app.now_tab() != NowTab::AutoDj {
         app.handle_action(Action::NowTabNext);
     }
@@ -6230,20 +9137,30 @@ fn a_wait_nothing_will_answer_is_given_up_on() {
     app.handle_action(Action::Activate);
     assert!(app.dj_panel.sample_pending);
 
-    app.apply_event(Event::Error("the server hung up".into()));
+    app.apply_event(Event::Error("cannot seek".into()));
+    assert!(app.dj_panel.sample_pending, "what else goes wrong is not its answer");
+    app.apply_event(Event::AutoDjSample {
+        tracks: Vec::new(),
+        pool: None,
+        note: Some(DjNote::PreviewFailed(DjFailure::Network("the server hung up".into()))),
+    });
 
     assert!(!app.dj_panel.sample_pending, "the sample row is askable again");
-    let shown = app.now_discover.as_ref().unwrap();
-    assert!(!shown.pending, "the panel stops saying it is looking");
-    // And it must not claim the *server* said there was nothing close —
-    // that is an answer, and this is the absence of one.
-    let why = shown.note.as_deref().unwrap_or_default();
-    assert!(!why.contains("nothing close"), "got {why:?}");
-    assert!(why.contains("didn't come back"), "got {why:?}");
 
     // Asking again is the point of clearing it.
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sample).unwrap();
     assert!(!app.handle_action(Action::Activate).is_empty(), "the sample can be re-asked");
+    assert!(app.dj_panel.sample_pending);
+    // The session ends with a 401 to something else, and the preview is on
+    // its way as before. One that is refused itself says so.
+    app.apply_event(refused(&app));
+    assert!(app.dj_panel.sample_pending, "its own answer is still to come");
+    app.apply_event(Event::AutoDjSample {
+        tracks: Vec::new(),
+        pool: None,
+        note: Some(DjNote::PreviewFailed(DjFailure::Auth)),
+    });
+    assert!(!app.dj_panel.sample_pending, "a 401 of its own is an answer too");
 }
 
 #[test]
@@ -6640,6 +9557,47 @@ fn a_duplicate_next_is_never_announced_and_still_advances() {
     assert!(announced_url(&effects).expect("y follows").contains("y.mp3"));
 }
 
+/// Two servers with a song at the same path: the second was taken for the
+/// first once more, and came in with a gap where every other song blends.
+#[test]
+fn a_song_at_the_same_path_of_another_server_is_blended_into() {
+    let mut app = connected_app();
+    app.crossfade = 6.0;
+    app.servers.push(known_server("http://attic:3000"));
+    app.queue.replace(vec![at("http://host:3000", "lib/x.mp3"), at("http://attic:3000", "lib/x.mp3")]);
+    let url = played_url(&app.play_index(0));
+    let status = PlayerStatus { source: url.clone(), playing: true, ..Default::default() };
+    let effects = app.apply_event(Event::Status(status.clone()));
+    let next = announced_url(&effects).expect("another file, whatever its path");
+    assert!(next != url && next.contains("x.mp3"), "{url} into {next}");
+
+    // The row is changed for the same path of the server that plays: what was
+    // announced is no longer what follows.
+    app.queue.items[1].origin = app.queue.items[0].origin.clone();
+    let effects = app.apply_event(Event::Status(status.clone()));
+    assert!(effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::ClearNext))), "{effects:?}");
+    app.queue.items[1] = at("http://attic:3000", "lib/x.mp3");
+    assert_eq!(announced_url(&app.apply_event(Event::Status(status))), Some(next.clone()));
+
+    // The hand-over shows, and the cursor goes with it.
+    app.apply_event(Event::HandedOver { from: url, to: next });
+    assert_eq!(app.queue.current, Some(1));
+}
+
+/// One server saved under two spellings: its song has one address, and a
+/// blend from the one into the other would show nowhere.
+#[test]
+fn a_song_at_the_address_that_plays_is_not_blended_into() {
+    let mut app = connected_app();
+    app.crossfade = 6.0;
+    app.servers.push(KnownServer { token: Some("tok".into()), ..known_server("http://HOST:3000") });
+    app.queue.replace(vec![at("http://host:3000", "lib/x.mp3"), at("http://HOST:3000", "lib/x.mp3")]);
+    let url = played_url(&app.play_index(0));
+    assert_eq!(app.queue_url(&app.queue.items[1]).as_ref(), Some(&url), "one address");
+    let status = PlayerStatus { source: url, playing: true, ..Default::default() };
+    assert_eq!(announced_url(&app.apply_event(Event::Status(status))), None);
+}
+
 #[test]
 fn the_fallback_adopts_the_copy_ahead_not_behind() {
     // Duplicate filepaths are legal; an engine handover reconciled through
@@ -6781,148 +9739,6 @@ fn gapless_repeat_one_announces_its_own_seam() {
 }
 
 #[test]
-fn the_logs_room_switches_levels_and_opens_the_viewer() {
-    let mut app = connected_app();
-    app.handle_action(Action::SelectTab(5));
-    app.handle_action(Action::Down); // Crossfade → Logs
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { row: SettingRow::LogsMenu, .. })),
-        "the root has a Logs row"
-    );
-    app.handle_action(Action::Activate);
-    assert_eq!(*app.settings_node(), SettingsNode::Logs);
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { row: SettingRow::LogWrite, .. })),
-        "the cursor rests on the write switch"
-    );
-
-    // In tests no subscriber is installed, so flipping the switch on takes
-    // the degraded road: the file cannot open, the switch snaps back to
-    // off, and the row says so — which is also what a read-only disk
-    // would do in a real session.
-    app.handle_action(Action::Activate);
-    assert!(!app.log_write);
-    assert!(app.message.as_ref().unwrap().text.contains("no log file"));
-    assert_eq!(app.chosen_log_write(), Some(false), "the switch was chosen here");
-    assert_eq!(app.chosen_log_level(), None, "but the level was not — it must not persist");
-
-    // The level is its own row, adjustable whether or not anything writes
-    // yet — it is the loudness the switch will use.
-    app.handle_action(Action::Down);
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { row: SettingRow::LogLevel, .. }))
-    );
-    app.handle_action(Action::Activate);
-    app.handle_action(Action::Activate);
-    assert_eq!(app.log_level, crate::logging::Level::Trace);
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { detail, .. }) if detail.contains("trace")),
-        "the row reads the level back"
-    );
-
-    // No subscriber in a unit test means nothing was ever captured, so the
-    // viewer refuses politely — the same words a fresh session would give
-    // before anything had been logged.
-    app.handle_action(Action::Down);
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { row: SettingRow::ViewLog, .. }))
-    );
-    app.handle_action(Action::Activate);
-    assert!(app.log_view.is_none());
-    assert!(app.message.as_ref().unwrap().text.contains("nothing captured"));
-
-    // With lines in hand the viewer is modal: j scrolls it and does not
-    // move the settings cursor; q closes the viewer, not the player.
-    app.log_view = Some(LogView {
-        source: "in memory · not written to disk".into(),
-        lines: (1..=50).map(|n| format!("line {n}")).collect(),
-        scroll: usize::MAX,
-        follow: true,
-        refreshed: crate::clock::Instant::now(),
-    });
-    let before = app.pane().state.selected();
-    app.handle_action(Action::Down);
-    assert_eq!(app.pane().state.selected(), before, "the list under it holds still");
-    assert!(!app.log_view.as_ref().unwrap().follow, "scrolling detaches from the end");
-    app.handle_action(Action::Last);
-    assert!(app.log_view.as_ref().unwrap().follow, "G re-attaches");
-    app.handle_action(Action::Quit);
-    assert!(app.log_view.is_none(), "q closes the viewer");
-    assert!(!app.should_quit, "and only the viewer");
-
-    // Untouched sessions remember nothing.
-    let fresh = connected_app();
-    assert_eq!(fresh.chosen_log_write(), None);
-    assert_eq!(fresh.chosen_log_level(), None);
-}
-
-/// The two switches persist independently: walking the level in a session
-/// that the environment turned logging on for must not also write
-/// `write = true` into the config and keep it on forever after.
-#[test]
-fn choosing_a_level_does_not_persist_the_write_switch() {
-    let mut app = connected_app();
-    // As if MSTREAM_LOG=1 had started this session writing.
-    app.log_write = true;
-    app.handle_action(Action::SelectTab(5));
-    app.handle_action(Action::Down);      // Logs
-    app.handle_action(Action::Activate);  // into the room
-    app.handle_action(Action::Down);      // Log level
-    app.handle_action(Action::Activate);  // info -> debug
-
-    assert_eq!(app.log_level, crate::logging::Level::Debug);
-    assert_eq!(app.chosen_log_level(), Some(crate::logging::Level::Debug));
-    assert_eq!(app.chosen_log_write(), None, "the switch was never touched here");
-}
-
-#[test]
-fn the_settings_menu_reads_the_state_at_a_glance_and_backs_out_whole() {
-    let mut app = connected_app();
-    app.crossfade = 6.0;
-    app.handle_action(Action::SelectTab(settings_tab(&app)));
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { detail, .. }) if detail.contains("6s blend")),
-        "the root row summarises without opening"
-    );
-
-    // In, back out via h on the `..` row, and the menu is whole again.
-    app.handle_action(Action::Activate);
-    assert_eq!(*app.settings_node(), SettingsNode::Crossfade);
-    app.handle_action(Action::Up); // onto `..`
-    app.handle_action(Action::Back);
-    assert_eq!(*app.settings_node(), SettingsNode::Root);
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { row: SettingRow::CrossfadeMenu, .. })),
-        "back lands on the menu, not an empty pane"
-    );
-
-    // Leaving and returning keeps the live values fresh in the details.
-    app.handle_action(Action::SelectTab(0));
-    app.crossfade = 0.0;
-    app.gapless = true;
-    app.handle_action(Action::SelectTab(settings_tab(&app)));
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { detail, .. }) if detail.contains("gapless")),
-        "a revisit reads the values as they are now"
-    );
-}
-
-#[test]
-fn a_fractional_crossfade_snaps_to_whole_steps() {
-    // A hand-written 4.5 must step to 5 and 4 — not 5.5 forever.
-    let mut app = connected_app();
-    app.crossfade = 4.5;
-    app.handle_action(Action::SelectTab(settings_tab(&app)));
-    app.handle_action(Action::Activate); // cursor rests on Blend length
-
-    app.handle_action(Action::Activate);
-    assert_eq!(app.crossfade, 5.0, "up from 4.5 lands on the next whole second");
-    app.crossfade = 4.5;
-    app.handle_action(Action::Back);
-    assert_eq!(app.crossfade, 4.0, "down from 4.5 lands on the previous");
-}
-
-#[test]
 fn a_lone_track_under_repeat_all_gets_its_seam() {
     // One track on repeat-all loops exactly like repeat-one, and the
     // engine's candidate logic treats them alike; the app was starving
@@ -6949,8 +9765,8 @@ fn a_lone_track_under_repeat_all_gets_its_seam() {
 fn turning_crossfade_on_withdraws_a_standing_seam_announcement() {
     // The seam announces the track to itself, which is lawful only while
     // gapless-without-blend holds. Crossfade coming on must take the seam
-    // with it in the same keystroke — left standing, the engine holds a
-    // self to blend into (the pending-seam bug).
+    // with it in the next batch — left standing, the engine holds a self to
+    // blend into (the pending-seam bug).
     let mut app = connected_app();
     app.gapless = true;
     app.queue.repeat = Repeat::One;
@@ -6964,78 +9780,18 @@ fn turning_crossfade_on_withdraws_a_standing_seam_announcement() {
     }));
     assert_eq!(announced_url(&effects).as_deref(), Some(url.as_str()), "the seam stands");
 
-    app.handle_action(Action::SelectTab(settings_tab(&app)));
-    app.handle_action(Action::Activate); // cursor rests on Blend length
-    let effects = app.handle_action(Action::Activate); // crossfade 0 -> 1
+    // The shell's Settings room sets the blend on the app; whatever batch
+    // comes next settles it.
+    app.crossfade = 1.0;
+    let effects = app.apply_event(Event::Status(PlayerStatus {
+        source: url,
+        playing: true,
+        ..Default::default()
+    }));
     assert!(
         effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::ClearNext))),
-        "the keystroke that armed the blend disarmed the seam"
+        "the batch after the blend was armed disarmed the seam: {effects:?}"
     );
-}
-
-#[test]
-fn the_settings_tab_adjusts_the_blend_and_tells_the_engine_in_the_same_keystroke() {
-    let mut app = connected_app();
-    app.handle_action(Action::SelectTab(settings_tab(&app)));
-    assert_eq!(app.tab, Tab::Settings, "6 lands on Settings");
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { row: SettingRow::CrossfadeMenu, .. })),
-        "the root offers Crossfade"
-    );
-
-    app.handle_action(Action::Activate);
-    // Rows: [.., Blend length, Gapless]; the cursor rests past the `..`,
-    // already on the blend.
-    let effects = app.handle_action(Action::Activate); // Enter steps up
-    assert_eq!(app.crossfade, 1.0);
-    assert!(
-        effects
-            .iter()
-            .any(|e| matches!(e, Effect::Audio(AudioCmd::SetCrossfade(s)) if *s == 1.0)),
-        "the engine hears the nudge at once"
-    );
-    let effects = app.handle_action(Action::Back); // <- steps down on a value row
-    assert_eq!(app.crossfade, 0.0, "and back down to off, never below");
-    assert!(
-        effects
-            .iter()
-            .any(|e| matches!(e, Effect::Audio(AudioCmd::SetCrossfade(s)) if *s == 0.0))
-    );
-    assert_eq!(app.tab, Tab::Settings, "a value row's Back adjusts, it does not leave");
-
-    app.handle_action(Action::Down); // Gapless
-    let effects = app.handle_action(Action::Activate);
-    assert!(app.gapless);
-    assert!(
-        effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::SetGapless(true)))),
-        "gapless toggles through the same funnel"
-    );
-    // The rows show the change without losing the cursor.
-    assert!(
-        matches!(app.pane().selected(), Some(Entry::Setting { detail, .. }) if detail.contains("on")),
-        "the row reads back the live value"
-    );
-
-    // The C6 pair toggle through the same rows.
-    app.handle_action(Action::Down); // Blend skips
-    let effects = app.handle_action(Action::Activate);
-    assert!(app.blend_skips);
-    assert!(effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::SetBlendSkips(true)))));
-    app.handle_action(Action::Down); // Pause fade
-    let effects = app.handle_action(Action::Back); // toggles either way
-    assert!(app.pause_fade);
-    assert!(effects.iter().any(|e| matches!(e, Effect::Audio(AudioCmd::SetPauseFade(true)))));
-
-    // What the tab set is what the config remembers.
-    let prefs = app.prefs();
-    assert_eq!(prefs.crossfade_seconds, 0.0);
-    assert!(prefs.gapless);
-    assert!(prefs.blend_skips);
-    assert!(prefs.pause_fade);
-
-    // And the ways out: Esc steps back to the settings menu.
-    app.handle_action(Action::Cancel);
-    assert_eq!(*app.settings_node(), SettingsNode::Root);
 }
 
 #[test]
@@ -7063,18 +9819,13 @@ fn connecting_tells_the_engine_the_blend_length() {
 }
 
 #[test]
-fn the_connect_screen_swallows_playback_only_where_a_shell_shows_one() {
-    // The TUI draws the App's connect screen while no session is up, and a
-    // Space typed into it must not toggle anything; the GUI has no such
-    // screen and keeps the queue's transport live (multi-server contract,
-    // clauses 11 and 13).
+fn the_transport_answers_with_no_session_up() {
+    // No session is no bar to the transport: the queue's rows from other
+    // servers keep it live (multi-server contract, clauses 11 and 13).
     let mut app = App::new(Some("http://host:3000".into()), None, None);
     assert!(!app.connected);
     app.handle_action(Action::ToggleShuffle);
-    assert!(!app.queue.shuffle, "the connect screen swallows the key");
-    app.connect_screen = false;
-    app.handle_action(Action::ToggleShuffle);
-    assert!(app.queue.shuffle, "a shell without the screen lets it through");
+    assert!(app.queue.shuffle);
 }
 
 // ── Auto DJ (docs/ux-contracts/auto-dj.md) ──────────────────────────────────
@@ -7522,7 +10273,6 @@ fn switching_on_with_an_empty_queue_asks_and_the_opener_seeds_the_session() {
         "and nothing goes out but the ask for what was played last: {effects:?}"
     );
     assert!(app.dj_server.is_none(), "not armed until it is answered");
-    assert_eq!(app.input_mode(), InputMode::Panel);
 
     // Surprise me: the filtered opener, one song, nothing else.
     let effects = app.handle_action(Action::Activate);
@@ -7573,7 +10323,7 @@ fn the_chooser_remembers_when_asked_and_esc_leaves_the_dj_off() {
 
     app.handle_action(Action::ToggleAutoDj);
     app.handle_action(Action::Down); // Let me choose
-    app.handle_action(Action::PlayPause); // remember this
+    app.handle_action(Action::PickerToggle); // remember this
     app.handle_action(Action::Activate);
     assert_eq!(app.dj.empty_queue, dj::EmptyQueueStart::Pick, "remembered");
     assert_eq!(app.capture, Some(Capture::DjSeed), "the library, under the banner");
@@ -7636,6 +10386,48 @@ fn the_djs_tunnel_server_is_a_target_while_armed_and_its_turn_is_owed_until_it_s
     assert!(!app.lane.owed);
 }
 
+/// The queue ran out while the DJ's server did not answer, and the turn that
+/// failed was owed. Only a tunnel that came up asked for it again: with a
+/// server at an address of its own, connected once more by Try again, nothing
+/// played until the user started a song.
+#[test]
+fn an_owed_turn_is_asked_for_as_the_djs_server_is_connected_again() {
+    let owing = || {
+        let mut app = connected_app();
+        app.servers.push(KnownServer { id: OFFICE.into(), token: Some("ot".into()), pairing: None, ..faraway() });
+        app.adopt_server(office_session(), None);
+        app.apply_event(did_not_answer(OFFICE));
+        app.queue.push(at(OFFICE, "music/last.mp3"));
+        app.queue.current = Some(0);
+        let epoch = dj_request(&app.arm_dj(OFFICE.into())).expect("asked at its own address").epoch;
+        app.apply_event(Event::AutoDjPick {
+            epoch,
+            songs: vec![],
+            ignore_list: vec![],
+            sonic: false,
+            note: None,
+            failure: Some(crate::tui::worker::DjFailure::Network("down".into())),
+        });
+        assert!(app.lane.owed);
+        app
+    };
+
+    // Try again, and it answers: the session's own client asks, once it is
+    // seated there.
+    let mut app = owing();
+    assert_eq!(connects(&app.reconnect()), [(OFFICE.to_string(), None, Some("ot".to_string()))]);
+    let effects = app.apply_event(connected_to(OFFICE, OFFICE, "ot"));
+    let seat = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::Seat { .. })));
+    let turn = effects.iter().position(|e| matches!(e, Effect::Api(ApiCmd::AutoDj(turn)) if turn.reach.is_none()));
+    assert!(seat.is_some() && seat < turn && !app.lane.owed, "{effects:?}");
+
+    // Another one that is connected is no news of it.
+    let mut app = owing();
+    app.adopt_server(attic_session(), None);
+    let effects = app.apply_event(connected_to(ATTIC, ATTIC, "at"));
+    assert!(app.connected && dj_request(&effects).is_none() && app.lane.owed, "{effects:?}");
+}
+
 #[test]
 fn the_dj_tab_only_offers_rows_the_settings_and_the_server_allow() {
     let mut app = connected_app();
@@ -7695,6 +10487,61 @@ fn a_rating_patches_every_copy_at_once_and_a_refusal_reverts_it() {
     assert!(app.message.as_ref().unwrap().text.contains("Could not save rating"));
 }
 
+/// Search's hits are copies like any other: a class is made of them each
+/// time it is opened. Rated on the class's own rows alone, a song had its
+/// old stars back as soon as the class was left and opened again, and under
+/// the other classes it was found by it never had the new ones.
+#[test]
+fn a_rating_given_in_search_stands_when_its_class_is_opened_again_and_in_the_others() {
+    use crate::api::types::SearchTrack;
+    let mut app = connected_app();
+    let hit = |path: &str| SearchTrack {
+        name: "Vela - Moonstruck".into(),
+        filepath: path.into(),
+        metadata: TrackMetadata {
+            title: Some("Moonstruck".into()),
+            artist: Some("Vela".into()),
+            rating: Some(4),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    searched(&mut app, "moon");
+    let results = SearchResults {
+        title: vec![hit("lib/a.mp3"), hit("lib/b.mp3")],
+        files: vec![hit("lib/a.mp3")],
+        lyrics: vec![hit("lib/a.mp3")],
+        ..Default::default()
+    };
+    app.apply_event(Event::SearchResults { generation: app.session_gen(), query: "moon".into(), results: Box::new(results) });
+    // The class at `row` of the menu, opened: its songs' ratings.
+    let opened = |app: &mut App, row: usize| -> Vec<Option<u32>> {
+        app.search.state.select(Some(row));
+        app.handle_action(Action::Activate);
+        let rows = app.search.entries.iter();
+        rows.filter_map(|e| match e {
+            Entry::Track { track, .. } => Some(track.metadata.rating),
+            _ => None,
+        })
+        .collect()
+    };
+    assert_eq!(opened(&mut app, 0), [Some(4), Some(4)]);
+    let origin = app.origin();
+    app.rate_track(&origin, "lib/a.mp3", Some(10));
+    app.handle_action(Action::Back);
+    assert_eq!(opened(&mut app, 0), [Some(10), Some(4)], "Titles again, and its other song as it was");
+    for other in [1, 2] {
+        app.handle_action(Action::Back);
+        assert_eq!(opened(&mut app, other), [Some(10)], "class {other}");
+    }
+    // Refused, the old one is back in all of them.
+    app.apply_event(Event::Rated { filepath: "lib/a.mp3".into(), rating: Some(10), seq: 1, error: Some("boom".into()) });
+    for class in [0, 1, 2] {
+        app.handle_action(Action::Back);
+        assert_eq!(opened(&mut app, class)[0], Some(4), "class {class}");
+    }
+}
+
 #[test]
 fn the_latest_rating_wins_over_an_older_refusal() {
     let mut app = connected_app();
@@ -7740,7 +10587,6 @@ fn the_tabs_keyword_row_takes_typed_words_and_x_removes_the_last() {
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Keywords).unwrap();
     app.handle_action(Action::Activate);
     assert_eq!(app.dj_keyword.as_deref(), Some(""), "Enter opens the entry");
-    assert_eq!(app.input_mode(), InputMode::Editing, "and the keys are letters");
     for c in "live".chars() {
         app.handle_action(Action::Input(c));
     }
@@ -7765,7 +10611,7 @@ fn a_failed_genres_load_ends_the_pickers_loading_with_the_reason() {
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Genres).unwrap();
     app.handle_action(Action::Activate);
     assert!(app.dj_panel.genres.as_ref().is_some_and(|p| p.loading), "Enter opens the picker, loading");
-    app.apply_event(Event::GenresFailed("boom".into()));
+    app.apply_event(Event::GenresFailed { seq: app.dj_panel.genres_seq, why: "boom".into() });
     let picker = app.dj_panel.genres.as_ref().unwrap();
     assert!(!picker.loading, "no longer loading");
     assert_eq!(picker.failed.as_deref(), Some("boom"));
@@ -7827,16 +10673,6 @@ fn dj_tab_settings_are_remembered() {
 }
 
 #[test]
-fn g_and_shift_g_jump_to_the_ends_of_the_dj_tab() {
-    let mut app = connected_app();
-    on_the_dj_tab(&mut app);
-    app.handle_action(Action::Last);
-    assert_eq!(app.dj_panel.selected(), DjRow::Sample, "the last row");
-    app.handle_action(Action::First);
-    assert_eq!(app.dj_panel.selected(), DjRow::Armed);
-}
-
-#[test]
 fn the_sources_chooser_keeps_one_library_on() {
     let _en = english();
     let mut app = connected_app();
@@ -7865,11 +10701,11 @@ fn the_sources_chooser_keeps_one_library_on() {
     app.dj_panel.row = app.dj_panel.rows.iter().position(|r| *r == DjRow::Sources).unwrap();
     app.handle_action(Action::Activate);
     assert!(app.dj_panel.sources.is_some());
-    let effects = app.handle_action(Action::PlayPause); // Music off
+    let effects = app.handle_action(Action::PickerToggle); // Music off
     assert_eq!(app.dj_sources_off(), vec!["Music"]);
     assert!(matches!(effects.as_slice(), [Effect::SaveDjLibrary { server, .. }] if server == HOST));
     app.handle_action(Action::Down);
-    let effects = app.handle_action(Action::PlayPause); // Audiobooks off too?
+    let effects = app.handle_action(Action::PickerToggle); // Audiobooks off too?
     assert!(effects.is_empty());
     assert_eq!(app.dj_sources_off(), vec!["Music"], "the last source stays on");
     assert!(app.message.as_ref().unwrap().text.contains("At least one source"));
@@ -8505,6 +11341,69 @@ fn a_removed_server_takes_its_seeds_and_a_renamed_one_keeps_them() {
     assert_eq!(app.seeds.negatives(&other), ["far"], "another server's row stays");
 }
 
+/// attic lists Nas under another number, for it was taken off there and added
+/// again: all that is kept of it by the old one follows, and what is kept of
+/// attic and of attic's other servers stays. The session waits (its reads name
+/// the number it was seated with), and a row held for Nas' access is played.
+#[test]
+fn what_is_kept_of_a_connected_server_follows_it_to_its_new_number() {
+    let now = crate::clock::Instant::now();
+    let numbered = |peer: i64| Origin { server: ATTIC.into(), peer: Some(peer) };
+    let owed = |peer: i64| crate::tui::app::stats::Owed {
+        origin: numbered(peer),
+        play: crate::tui::app::stats::Play {
+            id: format!("p{peer}"),
+            file_path: "music/y.mp3".into(),
+            peer_id: Some(peer),
+            started_at: 1,
+            ended_at: 2,
+            played_ms: 1,
+            duration_ms: None,
+            outcome: crate::tui::app::stats::Outcome::Completed,
+            source: "queue".into(),
+            session_id: "s".into(),
+            pause_count: 0,
+            track: None,
+        },
+        account: None,
+    };
+    let mut app = federated_app();
+    app.adopt_server(nas_session(), None);
+    app.apply_event(connected_to(ATTIC, &nas(), "at"));
+    let mut lofts = nas_row("music/z.mp3");
+    lofts.origin = numbered(4);
+    app.queue.items = vec![nas_row("music/y.mp3"), lofts, at(ATTIC, "music/x.mp3")];
+    app.stats.outbox = vec![owed(3), owed(4)];
+    (app.dj_server, app.dj_home) = (Some(nas()), Some(nas()));
+    app.seeds.add_manual(SeedList::MoreLike, SeedKey::new(&numbered(3), "theirs"), track("theirs"), now);
+    app.lane.picked = [SeedKey::new(&numbered(3), "p"), SeedKey::new(&numbered(4), "q")].into_iter().collect();
+    app.tunnel_wait = Some(TunnelWait { index: 0, id: nas() });
+
+    let renumbered = crate::config::peer_identity(ATTIC, 9);
+    app.servers[1].id = renumbered.clone();
+    app.servers[1].peer = Some((ATTIC.into(), 9));
+    let effects = app.renumbered(&nas(), &renumbered);
+    assert_eq!(played_url(&effects), "http://attic:3000/api/v1/federation/peers/9/stream/music/y.mp3?token=at");
+    assert!(app.tunnel_wait.is_none());
+    let rows: Vec<Option<i64>> = app.queue.items.iter().map(|item| item.origin.peer).collect();
+    assert_eq!(rows, [Some(9), Some(4), None]);
+    let plays: Vec<(Option<i64>, Option<i64>)> = app.stats.outbox.iter().map(|owed| (owed.origin.peer, owed.play.peer_id)).collect();
+    assert_eq!(plays, [(Some(9), Some(9)), (Some(4), Some(4))], "a number attic does not list is let go by there");
+    assert_eq!((app.dj_server.as_deref(), app.dj_home.as_deref()), (Some(&*renumbered), Some(&*renumbered)));
+    assert_eq!(app.seeds.positives(&numbered(9)), ["theirs"]);
+    assert!(app.lane.picked.contains(&SeedKey::new(&numbered(9), "p")) && app.lane.picked.contains(&SeedKey::new(&numbered(4), "q")));
+    assert_eq!((app.session.server_id.as_str(), &app.session.peer), (&*nas(), &Some((ATTIC.to_string(), 3))));
+
+    // And it is called by its name till the session has gone over.
+    let name = app.servers[1].name.clone();
+    assert_eq!((app.server_display(), app.server_name_of(&nas())), (format!("{name} via {ATTIC}"), name));
+    app.adopt_server(attic_session(), None);
+    assert_eq!(app.server_name_of(&nas()), nas(), "no other session's");
+    let elsewhere = "http://elsewhere:3000";
+    app.adopt_server(Session { server: elsewhere.into(), server_id: elsewhere.into(), ..Session::default() }, None);
+    assert_eq!(app.server_name_of(elsewhere), crate::quickconnect::display_server(elsewhere), "nor is it a server's that is not saved");
+}
+
 #[test]
 fn a_removal_that_empties_the_queue_is_a_new_lane_though_the_dj_stays() {
     // The DJ on the session's server, the queue wholly another's: its
@@ -8659,7 +11558,7 @@ fn an_unpinned_skip_expires_on_the_tick_but_not_while_stay_close_holds_it() {
     app.tick_at(start + thirty * 2);
     assert!(app.seeds.holds(SeedList::LessLike, &seed("s")), "Stay close pauses the clock");
     app.dj_edit(DjEdit::SeedMode(dj::SonicAnchor::Rolling));
-    app.tick_at(start + thirty + std::time::Duration::from_secs(1));
+    app.tick_at(start + thirty + std::time::Duration::from_secs(60));
     assert!(!app.seeds.holds(SeedList::LessLike, &seed("s")), "past its life in Drift time");
 }
 
@@ -8921,9 +11820,13 @@ fn every_play_that_replaces_the_queue_is_a_new_queue_for_the_seeds() {
     }
     fn journey(app: &mut App) {
         browsing(app, &["to"], 0);
-        app.handle_action(Action::StartJourney);
+        plot_to_highlighted(app);
         let length = app.sonic.length;
+        // From the song that plays, in the plays of this test one or another.
+        let start = app.sonic.start.as_ref().expect("a start").filepath.clone();
         app.apply_event(Event::Journey {
+            start,
+            end: "to".into(),
             stops: vec![stop("from", 0.0), stop("mid", 0.5), stop("to", 1.0)],
             note: None,
             length,
@@ -9314,8 +12217,8 @@ fn stay_close_keeps_every_row_through_a_restart() {
     assert_eq!(rows(&back), [("p".to_string(), true), ("b".to_string(), false), ("s".to_string(), false)]);
     // Back in Drift only the user's own pin stays pinned, and the skip's
     // clock takes up where it stopped.
-    let launched = crate::clock::Instant::now();
     back.dj_edit(DjEdit::SeedMode(dj::SonicAnchor::Rolling));
+    let launched = crate::clock::Instant::now();
     assert_eq!(rows(&back)[..2], [("p".to_string(), true), ("b".to_string(), false)]);
     back.tick_at(launched + std::time::Duration::from_secs(29 * 60));
     assert!(back.seeds.holds(SeedList::LessLike, &seed("s")), "its clock was paused, not run");
@@ -10518,6 +13421,44 @@ fn a_connected_for_another_identity_starts_a_fresh_session_without_the_old_token
     assert_eq!(app.session.token.as_deref(), Some("tok-b"));
 }
 
+/// A server that comes up in the place of another, by its answer alone, had
+/// the other's word on certificates: one that nobody vouches for was taken from
+/// it, or its own, which the user had said yes to, was refused. It has what is
+/// saved of it, a connected server what is saved of its parent, whatever its own
+/// entry says, and a tunnel none. One that is not saved keeps what it was asked
+/// with. So is the account's name saved, which nobody's took the place of: what
+/// is played there is reported under it, and the server chosen again known by it.
+#[test]
+fn a_server_that_comes_up_in_the_place_of_another_has_its_own_trust_and_account() {
+    let [shed, new, barn] = ["https://shed:3000", "https://new:3000", "mstream+iroh://endpointb"];
+    let of_shed = crate::config::peer_identity(shed, 7);
+    let nas = nas();
+    let cases = [
+        // The server, where it answers, the last one's flag, and its own.
+        (OFFICE, OFFICE, true, false),
+        (shed, shed, false, true),
+        (of_shed.as_str(), shed, false, true),
+        (of_shed.as_str(), NAS_BRIDGE, false, true),
+        (nas.as_str(), ATTIC, true, false),
+        (barn, NAS_BRIDGE, true, false),
+        (new, new, true, true),
+        (new, new, false, false),
+    ];
+    for (id, server, last, own) in cases {
+        let mut app = federated_app();
+        app.servers.push(known_server(OFFICE));
+        app.servers.push(KnownServer { self_signed: true, username: Some("ann".into()), ..known_server(shed) });
+        app.servers.push(KnownServer { peer: Some((shed.into(), 7)), ..known_server(&of_shed) });
+        app.session.self_signed = last;
+        app.session.username = Some("bo".into());
+        app.apply_event(connected_to(server, id, "t"));
+        assert_eq!(app.session.server_id, id);
+        assert_eq!(app.session.self_signed, own, "{id} at {server}, after one with {last}");
+        let who = (crate::config::account_of(id) == shed).then_some("ann");
+        assert_eq!(app.session.username.as_deref(), who, "{id}");
+    }
+}
+
 #[test]
 fn a_restored_spot_follows_its_track_through_queue_edits() {
     let mut app = stats_app();
@@ -10551,7 +13492,7 @@ fn a_reply_from_the_server_the_session_left_fills_nothing() {
     // and playing a hit stamped the new server as its origin. The ask is
     // stamped with the session generation; a reply must carry it.
     let mut app = connected_app();
-    app.handle_action(Action::SelectTab(1));
+    app.select_tab(1);
     app.handle_action(Action::Activate); // into Artists on the old server
     let old = app.session_gen();
     app.shed_server_state();
@@ -10606,7 +13547,7 @@ fn a_re_login_on_a_proxied_peer_signs_in_through_the_parent_and_keeps_the_peer()
     // The review's finding: the parent's token expired while a peer was
     // browsed through it; the sign-in pinged the parent plainly, so the
     // header named the peer while the browser listed the parent's library
-    // and new rows carried the wrong origin. The login names the peer.
+    // and new rows carried the wrong origin. The sign-in names the peer.
     let mut app = App::new(None, None, None);
     let parent = "http://10.0.0.5:3000";
     app.connected = true;
@@ -10615,19 +13556,9 @@ fn a_re_login_on_a_proxied_peer_signs_in_through_the_parent_and_keeps_the_peer()
     app.session.peer = Some((parent.into(), 3));
     app.session.token = Some("stale".into());
 
-    app.apply_event(Event::Unauthorized);
-    assert_eq!(app.connect.stage, ConnectStage::Direct);
-    assert_eq!(app.connect.server, parent, "the form aims at the parent, which holds the accounts");
-    app.connect.username = "alice".into();
-    app.connect.password = "pw".into();
-    let effects = app.handle_action(Action::Submit);
-    assert!(
-        matches!(
-            effects.as_slice(),
-            [Effect::Api(ApiCmd::Login { identity, peer: Some(3), .. })] if identity == parent
-        ),
-        "the sign-in is the parent's and carries the peer: {effects:?}"
-    );
+    app.apply_event(refused(&app));
+    assert_eq!(app.session.server, parent, "the sign-in aims at the parent, which holds the accounts");
+    assert_eq!(app.peer_behind(parent), Some(3), "and carries the peer");
     // A sign-in at a server that is not the peer's parent carries none.
     app.session.peer = Some(("http://10.0.0.9:3000".into(), 3));
     assert_eq!(app.peer_behind(parent), None);
@@ -10792,14 +13723,18 @@ fn a_shape_that_lands_after_the_cache_let_go_of_its_claim_is_still_evictable() {
         app.fetch_waveform(&format!("t{i}.mp3"), &origin);
     }
     for i in 0..ART_CACHE_CAP {
-        app.apply_event(Event::Waveform { filepath: format!("t{i}.mp3"), bars: Some(vec![1]), settled: true });
+        app.apply_event(shape_of(&format!("t{i}.mp3"), Some(vec![1]), true));
     }
     assert_eq!(app.waveforms.len(), ART_CACHE_CAP);
     assert_eq!(app.waveform_order.len(), app.waveforms.len());
 }
 
 /// Pretend `name`'s last failed ask happened `secs` ago.
-fn age_rung(retry: &mut HashMap<String, TunnelRetry>, name: &str, secs: u64) {
+fn age_rung<K, Q>(retry: &mut HashMap<K, TunnelRetry>, name: &Q, secs: u64)
+where
+    K: std::borrow::Borrow<Q> + Eq + std::hash::Hash,
+    Q: Eq + std::hash::Hash + ?Sized,
+{
     retry.get_mut(name).expect("a failure on the ladder").failed_at =
         crate::clock::Instant::now() - std::time::Duration::from_secs(secs);
 }
@@ -10864,7 +13799,7 @@ fn failed_asks_leave_no_names_behind_in_the_eviction_order() {
         assert!(!app.fetch_art_from("aa.jpeg", None, true).is_empty());
         app.apply_event(unanswered("aa.jpeg"));
         assert!(app.fetch_waveform("a.mp3", &origin).is_some());
-        app.apply_event(Event::Waveform { filepath: "a.mp3".into(), bars: None, settled: false });
+        app.apply_event(shape_of("a.mp3", None, false));
     }
     assert!(app.art_order.is_empty() && app.art.is_empty());
     assert!(app.waveform_order.is_empty() && app.waveforms.is_empty());
@@ -10905,13 +13840,13 @@ fn the_next_tracks_shape_whose_ask_failed_is_not_asked_after_every_event() {
     app.replace_queue(vec![track("a"), track("b")]);
     assert!(waveforms_asked(&app.handle_action(Action::PlayPause)).contains(&"b".to_string()));
 
-    let effects = app.apply_event(Event::Waveform { filepath: "b".into(), bars: None, settled: false });
+    let effects = app.apply_event(shape_of("b", None, false));
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
-    let effects = app.apply_event(Event::PlaylistNames { names: None });
+    let effects = app.apply_event(Event::PlaylistNames { seq: 0, names: None });
     assert!(waveforms_asked(&effects).is_empty(), "{effects:?}");
 
-    age_rung(&mut app.waveform_retry, "b", 5);
-    let effects = app.apply_event(Event::PlaylistNames { names: None });
+    age_rung(&mut app.waveform_retry, &here("b"), 5);
+    let effects = app.apply_event(Event::PlaylistNames { seq: 0, names: None });
     assert_eq!(waveforms_asked(&effects), vec!["b".to_string()]);
 }
 
@@ -10942,12 +13877,12 @@ fn a_long_session_keeps_the_shape_cache_at_its_cap() {
     for n in 0..399 {
         app.play_index(n);
         for filepath in [format!("lib/{n}.mp3"), format!("lib/{}.mp3", n + 1)] {
-            app.apply_event(Event::Waveform { filepath, bars: Some(vec![1]), settled: true });
+            app.apply_event(shape_of(&filepath, Some(vec![1]), true));
         }
     }
     assert!(app.waveforms.len() <= ART_CACHE_CAP, "{}", app.waveforms.len());
     for held in ["lib/398.mp3", "lib/399.mp3"] {
-        assert!(app.waveforms.get(held).is_some_and(|bars| bars.is_some()), "{held}: playing and next stay");
+        assert!(app.waveforms.get(&here(held)).is_some_and(|bars| bars.is_some()), "{held}: playing and next stay");
     }
 }
 
@@ -11429,28 +14364,6 @@ fn the_whole_list_verbs_act_on_the_tab_in_front() {
 }
 
 #[test]
-fn the_rooms_verbs_leave_the_tuis_discover_state_untouched() {
-    let mut app = answered_taste();
-    app.discover_seed = Some(track("music/tui-seed.mp3"));
-    app.discover.set(vec![Entry::Parent]);
-    let before = format!(
-        "{:?}",
-        (&app.discover.entries, &app.discover_stack, &app.discover_seed, &app.discover_artists, &app.now_discover, app.capture)
-    );
-    app.activate_taste_row(TasteRow::Song(0), TasteVerb::PlayFrom);
-    app.activate_taste_row(TasteRow::Song(1), TasteVerb::Now);
-    app.activate_taste_row(TasteRow::Peer { group: 0, row: 0 }, TasteVerb::Queue);
-    app.taste_queue_all();
-    app.set_taste_window(7);
-    app.taste_seeds_closed(&["h1".into()], &[], false);
-    let after = format!(
-        "{:?}",
-        (&app.discover.entries, &app.discover_stack, &app.discover_seed, &app.discover_artists, &app.now_discover, app.capture)
-    );
-    assert_eq!(before, after, "clause 67");
-}
-
-#[test]
 fn a_forbidden_answer_reprobes_once_and_latches_off_or_scan_pending() {
     let mut app = taste_app();
     let effects = app.taste_open();
@@ -11504,7 +14417,9 @@ fn a_forbidden_answer_reprobes_once_and_latches_off_or_scan_pending() {
     let effects = app.taste_open();
     let (main, generation, _) = taste_ask(&effects, TastePart::Main);
     app.apply_event(Event::Taste { seq: main, generation, part: TastePart::Main, answer: Err(TasteFailure::Forbidden) });
-    app.apply_event(Event::Error("could not reach server".into()));
+    app.apply_event(Event::Error("cannot seek".into()));
+    assert_eq!(app.taste.latch, TasteLatch::Probing, "another thing's failure is not its");
+    app.apply_event(came_to_nothing(ApiCmd::DiscoveryProbe));
     assert_eq!(app.taste.latch, TasteLatch::Clear);
 
     // The sonic room's probe is its own: an unasked one moves nothing here.
@@ -11842,23 +14757,21 @@ fn the_remembered_tab_reads_its_two_words_and_nothing_else() {
 }
 
 #[test]
-fn an_error_ends_every_taste_wait_so_the_room_asks_again() {
-    for event in [Event::Unauthorized, Event::Error("not connected to a server".into())] {
-        let mut app = taste_app();
-        let effects = app.taste_open();
-        let (main, generation, _) = taste_ask(&effects, TastePart::Main);
-        app.apply_event(event);
-        assert!(!app.taste.asking(), "no part left saying asking…");
-        assert!(app.taste.library.failed.is_some() && app.taste.peers.failed.is_some(), "Try again is offered (clause 83)");
-        // A re-login to the same server resets nothing (session.rs: not a
-        // fresh server); the next visit asks.
-        app.connected = true;
-        assert_eq!(taste_asks(&app.taste_open()).len(), 1, "the room asks again on its own");
-        // An old reply that lands after all is dropped by its seq, not
-        // mistaken for the new ask's.
-        app.apply_event(Event::Taste { seq: main, generation, part: TastePart::Main, answer: Ok(Box::new(taste_main())) });
-        assert!(app.taste.library.pending, "the newer ask still waits");
-    }
+fn a_session_gone_bad_ends_every_taste_wait_so_the_room_asks_again() {
+    let mut app = taste_app();
+    let effects = app.taste_open();
+    let (main, generation, _) = taste_ask(&effects, TastePart::Main);
+    app.apply_event(refused(&app));
+    assert!(!app.taste.asking(), "no part left saying asking…");
+    assert!(app.taste.library.failed.is_some() && app.taste.peers.failed.is_some(), "Try again is offered (clause 83)");
+    // A re-login to the same server resets nothing (session.rs: not a
+    // fresh server); the next visit asks.
+    app.connected = true;
+    assert_eq!(taste_asks(&app.taste_open()).len(), 1, "the room asks again on its own");
+    // An old reply that lands after all is dropped by its seq, not
+    // mistaken for the new ask's.
+    app.apply_event(Event::Taste { seq: main, generation, part: TastePart::Main, answer: Ok(Box::new(taste_main())) });
+    assert!(app.taste.library.pending, "the newer ask still waits");
 }
 
 #[test]
@@ -12122,11 +15035,11 @@ fn the_window_shown_is_the_one_asked_while_it_is_out() {
     assert_eq!(main.window, Some(30));
     assert!(app.set_taste_window(30).is_empty(), "the window shown again changes nothing");
 
-    // An error ends the wait with 7 still asked and 30 still drawn: picking
+    // A 401 ends the wait with 7 still asked and 30 still drawn: picking
     // 30 is asked, so the room, the ask and `[gui]` cannot part ways.
     let mut app = answered_taste();
     taste_ask(&app.set_taste_window(7), TastePart::Main);
-    app.apply_event(Event::Error("could not reach server".into()));
+    app.apply_event(refused(&app));
     app.connected = true;
     assert_eq!(app.taste.shown_window(), Some(30));
     let (_, _, main) = taste_ask(&app.set_taste_window(30), TastePart::Main);
@@ -12630,26 +15543,31 @@ mod keep {
             (app, effects)
         };
         // Esc on `[ Adding… ]`: the start still lands, and the status line
-        // is handed the copy it started — once.
-        let (mut app, effects) = ready_room();
-        answer_lookup(&mut app, &effects, &[]);
-        let generation = app.session_gen();
-        app.apply_event(Event::Jobs { seq: job_asks(&effects)[0], generation, answer: Ok(Box::new(PluginJobList::default())) });
-        open_late(&mut app);
-        let effects = app.keep_start();
-        app.keep_close();
-        assert!(app.keep_take_landed().is_empty(), "nothing yet");
-        let queued = copy_job(42, "text:late train verse", None, "queued", B, serde_json::Value::Null);
-        land_start(&mut app, &effects, Ok(JobStarted { job: queued.clone(), created: true }));
-        assert_eq!(app.keep_take_landed(), vec![Ok(queued.clone())]);
-        assert!(app.keep_take_landed().is_empty(), "taken once");
-        // Seen live, its end is news as any copy's.
-        let mut done = queued;
-        done.state = crate::api::types::JobState::Done;
-        app.keep.watch = KeepWatch::Room;
-        let polled = app.tick_at(crate::clock::Instant::now() + std::time::Duration::from_secs(5));
-        app.apply_event(Event::Jobs { seq: job_asks(&polled)[0], generation, answer: Ok(Box::new(PluginJobList { jobs: vec![done], runner: None })) });
-        assert_eq!(app.keep_take_news().iter().map(|j| j.id).collect::<Vec<_>>(), [42]);
+        // is handed the copy it started — once. An open window says it itself.
+        for closed in [true, false] {
+            let (mut app, effects) = ready_room();
+            answer_lookup(&mut app, &effects, &[]);
+            let generation = app.session_gen();
+            app.apply_event(Event::Jobs { seq: job_asks(&effects)[0], generation, answer: Ok(Box::new(PluginJobList::default())) });
+            open_late(&mut app);
+            let effects = app.keep_start();
+            if closed {
+                app.keep_close();
+            }
+            assert!(app.keep_take_landed().is_empty(), "nothing yet");
+            let queued = copy_job(42, "text:late train verse", None, "queued", B, serde_json::Value::Null);
+            land_start(&mut app, &effects, Ok(JobStarted { job: queued.clone(), created: true }));
+            assert_eq!(app.keep_take_landed(), if closed { vec![Ok(queued.clone())] } else { Vec::new() });
+            assert!(app.keep_take_landed().is_empty(), "taken once");
+            // Seen live, its end is news as any copy's.
+            let mut done = queued;
+            done.state = crate::api::types::JobState::Done;
+            app.keep.watch = KeepWatch::Room;
+            let polled = app.tick_at(crate::clock::Instant::now() + std::time::Duration::from_secs(5));
+            app.apply_event(Event::Jobs { seq: job_asks(&polled)[0], generation, answer: Ok(Box::new(PluginJobList { jobs: vec![done], runner: None })) });
+            let news = app.keep_take_news().iter().map(|j| j.id).collect::<Vec<_>>();
+            assert_eq!(news, if closed { vec![42] } else { Vec::new() }, "closed: {closed}");
+        }
         // Refused: the refusal, for its words.
         let (mut app, effects) = open_and_start();
         app.keep_close();
@@ -13778,19 +16696,19 @@ mod keep {
         app.shed_server_state();
         assert!(app.keep_gate() && app.keep.flow.is_none());
         assert!(app.keep.book.jobs.contains_key(&7) || app.copies_rows().is_empty());
-        // An error clears every wait: no start stays "starting…".
+        // A session gone bad clears every wait: no start stays "starting…".
         let (mut app, effects) = ready_room();
         answer_lookup(&mut app, &effects, &[]);
         open_late(&mut app);
         app.keep_start();
-        app.apply_event(Event::Error("could not reach server".into()));
+        app.apply_event(refused(&app));
         assert_eq!(app.keep.flow.as_ref().unwrap().phase, KeepPhase::Choose);
-        // A 401 clears no wait: a gate ask out when the session went bad
-        // would hold every later visit's back, so a reconnect lets it go.
+        // A gate ask out when the session went bad would hold every later
+        // visit's back: it is let go.
         let mut app = plugin_app();
         app.taste_open();
         assert!(app.keep_ask_gate().is_empty(), "one gate ask at a time");
-        app.apply_event(Event::Unauthorized);
+        app.apply_event(refused(&app));
         app.connected = true;
         app.taste_reconnected();
         assert_eq!(gate_asks(&app.taste_open()), 1);
@@ -13846,12 +16764,12 @@ mod keep {
         app
     }
 
-    /// A move onto Stage Peer B: the switch, then the peer's `Connected`
-    /// (the worker answers with the parent's identity) — its effects.
+    /// A move onto Stage Peer B: the switch, then the peer's `Connected`,
+    /// under its own identity as the worker answers — its effects.
     fn onto_peer(app: &mut App) -> Vec<Effect> {
         app.adopt_server(Session { server: HOST.into(), server_id: peer_b(), token: Some("tok".into()), peer: Some((HOST.into(), B)), ..Default::default() }, None);
         let ping = Ping { vpaths: vec!["peerlib".into()], ..Ping::default() };
-        app.apply_event(Event::Connected { server: HOST.into(), id: HOST.into(), username: None, token: None, ping: Box::new(ping) })
+        app.apply_event(Event::Connected { server: HOST.into(), id: peer_b(), username: None, token: None, ping: Box::new(ping) })
     }
 
     fn reach_of(effects: &[Effect]) -> Vec<Option<(String, Option<i64>)>> {
@@ -13957,6 +16875,111 @@ mod keep {
         app.keep_peers_listed(HOST, vec![9]);
         let gone = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &late, None).unwrap();
         assert!(app.keep_choices(gone).is_empty());
+    }
+
+    /// Another own server browsed, a copy of a queued song of Stage Peer B's
+    /// running, and the window open on it. The session's own server answered
+    /// its probe ping: the window was gone with that, and stood there again
+    /// when its server was next in front. And a Cancel that failed once the
+    /// window was closed was said then, over whatever was open.
+    #[test]
+    fn a_queue_items_window_stays_and_its_cancel_is_heard_whichever_server_is_browsed() {
+        let mut app = with_another_server_browsed();
+        queue_items_window(&mut app, "Late Train Verse");
+        app.apply_event(Event::OwnPing { server: OTHER.into(), ping: Some(plugged_ping()) });
+        assert!(app.keep.flow.is_some() && app.keep.owner == HOST, "{}", app.keep.owner);
+
+        let cancel = |app: &mut App| {
+            let cancel = app.copies_act(71);
+            let Some(Effect::Api(ApiCmd::JobCancel { generation, .. })) = cancel.first() else { panic!("{cancel:?}") };
+            app.keep_close();
+            assert_eq!(app.keep.owner, OTHER);
+            *generation
+        };
+        let generation = cancel(&mut app);
+        app.apply_event(Event::JobCancelled { id: 71, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
+        assert!(app.keep_take_note().is_none(), "not in the list of the server in front");
+        assert!(matches!(app.keep_take_parked_note(), Some(KeepNote::CancelFailed(_))));
+        assert!(app.keep_take_parked_note().is_none(), "said once");
+        // One that took was said no sooner than its server was browsed.
+        queue_items_window(&mut app, "Late Train Verse");
+        let generation = cancel(&mut app);
+        let job = Some(copy_job(71, "text:late train verse", None, "cancelled", B, serde_json::Value::Null));
+        app.apply_event(Event::JobCancelled { id: 71, generation, answer: Ok(CancelAnswer::Cancelled(Box::new(JobCancelled { job, outcome: None }))) });
+        assert_eq!(app.keep_take_news().iter().map(|job| job.id).collect::<Vec<_>>(), [71]);
+
+        // So with a start whose window was closed before it was answered.
+        let (ticket, generation) = queue_items_start(&mut app);
+        app.keep_close();
+        app.apply_event(Event::JobStarted { ticket, generation, answer: Err(PluginFailure::Unreachable("no answer".into())) });
+        assert_eq!(app.keep.owner, OTHER);
+        assert!(matches!(app.keep_take_landed()[..], [Err(_)]));
+    }
+
+    /// A 401 names no ask. One to the list, which is asked for as long as a
+    /// start is out, said of the start that it was refused; and where that had
+    /// been taken the window went on saying so, the copy running.
+    #[test]
+    fn a_start_that_was_said_to_be_refused_is_followed_where_it_was_taken() {
+        for (closed_before, closed_after) in [(false, false), (false, true), (true, false)] {
+            let what = format!("closed before the 401: {closed_before}, after: {closed_after}");
+            let mut app = with_another_server_browsed();
+            let (ticket, generation) = queue_items_start(&mut app);
+            if closed_before {
+                app.keep_close();
+            }
+            app.apply_event(Event::Unauthorized { token: Some("tok".into()) });
+            if closed_before {
+                assert!(matches!(app.keep_take_landed()[..], [Err(_)]), "{what}");
+            } else {
+                assert!(matches!(app.keep_view().unwrap().stage, KeepStage::Refused { .. }), "{what}");
+            }
+            if closed_after {
+                app.keep_close();
+            }
+            let job = copy_job(72, "text:night bus", None, "queued", B, serde_json::Value::Null);
+            app.apply_event(Event::JobStarted { ticket, generation, answer: Ok(Box::new(JobStarted { job: job.clone(), created: true })) });
+            if closed_before || closed_after {
+                assert_eq!(app.keep_take_landed(), [Ok(job)], "{what}");
+            } else {
+                assert!(matches!(app.keep_view().unwrap().stage, KeepStage::Job { .. }), "{what}");
+                assert!(app.keep_take_landed().is_empty(), "the window says it");
+            }
+        }
+    }
+
+    const OTHER: &str = "http://other:3000";
+
+    fn plugged_ping() -> Box<Ping> {
+        Box::new(Ping { discovery_plugins: true, ..Ping::default() })
+    }
+
+    /// Another own server browsed, and a copy of `HOST`'s running, 71.
+    fn with_another_server_browsed() -> App {
+        let mut app = peer_app();
+        let copy = copy_job(71, "text:late train verse", None, "running", B, serde_json::Value::Null);
+        let asked = app.copies_open();
+        let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+        app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs: vec![copy], runner: None })) });
+        app.servers.push(KnownServer { id: OTHER.into(), name: "Other".into(), token: Some("o".into()), username: None, self_signed: false, peer: None, pairing: None, dj: Default::default() });
+        app.adopt_server(Session { server: OTHER.into(), server_id: OTHER.into(), token: Some("o".into()), ..Default::default() }, None);
+        app.apply_event(Event::Connected { server: OTHER.into(), id: OTHER.into(), username: None, token: Some("o".into()), ping: plugged_ping() });
+        app
+    }
+
+    /// Keep a copy open on a queued song of Stage Peer B's.
+    fn queue_items_window(app: &mut App, title: &str) {
+        let song = peer_track(&format!("Boukmanflow/Borrowed Tapes/{title}.mp3"), title, "Boukmanflow", "Borrowed Tapes", None);
+        let target = app.keep_track(&Origin { server: HOST.into(), peer: Some(B) }, &song, None).unwrap();
+        app.keep_open(target);
+    }
+
+    /// And its start out: the ticket and the generation it went with.
+    fn queue_items_start(app: &mut App) -> (u64, u64) {
+        queue_items_window(app, "Night Bus");
+        let start = app.keep_start();
+        let Some(Effect::Api(ApiCmd::JobStart { ticket, generation, .. })) = start.first() else { panic!("{start:?}") };
+        (*ticket, *generation)
     }
 
     /// Stage Peer B browsed, its own server's gate open.
@@ -14080,7 +17103,7 @@ mod keep {
         assert_eq!(artist, "Boukmanflow");
         assert!(app.album_credit_resolving() && app.album_credit_words().is_none(), "nothing drawn while it resolves");
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("Boukmanflow".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq: *seq, generation: *generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq: *seq, generation: *generation, rows: Some(rows), refused: None });
         assert!(!app.album_credit_resolving());
         assert_eq!(app.album_credit_words().as_deref(), Some("Boukmanflow"));
         // No answer in 8 s: unknown, for this visit.
@@ -14592,7 +17615,7 @@ mod keep {
         let asks: Vec<MarkAsk> = std::iter::once(MarkAsk::AlbumPage).chain(tracks.iter().map(MarkAsk::Song)).collect();
         assert!(app.keep_marks_ask(&MarksPage::Library(node), &asks).is_empty(), "nothing while its credit is asked");
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("Boukmanflow".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows), refused: None });
         let page = MarksPage::Library(app.library_stack.here().clone());
         let (_, recs) = lookups(&app.keep_marks_ask(&page, &asks)).pop().expect("the page's lookup");
         assert_eq!(recs.len(), 3);
@@ -14611,13 +17634,13 @@ mod keep {
         // Another album opened meanwhile, its credit known.
         album_page(&mut app, tapes_node(AlbumCredit::Known("Boukmanflow".into())), vec![]);
         let rows = vec![ArtistAlbumRow { name: Some("Second Shift".into()), album_artist: Some("ALM".into()), credit_listed: true, year: Some(2023), ..Default::default() }];
-        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows) });
+        app.apply_event(Event::AlbumCredit { seq, generation, rows: Some(rows), refused: None });
         assert_eq!(app.library_stack.here(), &tapes_node(AlbumCredit::Known("Boukmanflow".into())));
         assert_eq!(app.album_credit_words().as_deref(), Some("Boukmanflow"));
     }
 
     #[test]
-    fn a_lookup_an_error_dropped_is_asked_again_and_its_late_answer_fills_nothing() {
+    fn a_lookup_a_401_dropped_is_asked_again_and_its_late_answer_fills_nothing() {
         let mut app = peer_app();
         let generation = app.session_gen();
         let tracks: Vec<Track> = (0..3).map(|i| peer_track(&format!("Boukmanflow/Borrowed Tapes/{i}.mp3"), &format!("Song {i}"), "Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"))).collect();
@@ -14625,9 +17648,13 @@ mod keep {
         let page = MarksPage::Library(app.library_stack.here().clone());
         let asks: Vec<MarkAsk> = std::iter::once(MarkAsk::AlbumPage).chain(tracks.iter().map(MarkAsk::Song)).collect();
         let (seq, recs) = lookups(&app.keep_marks_ask(&page, &asks)).pop().unwrap();
-        // Any request failing (a cover, say) clears every wait: the page's
-        // rows are asked again, first, on the next frame.
+        // Any request failing (a cover, say) leaves it out. The session gone
+        // bad ends it: once signed in anew the page's rows are asked again,
+        // first, on the next frame.
         app.apply_event(Event::Error("cover gone".into()));
+        assert!(lookups(&app.keep_marks_ask(&page, &asks)).is_empty(), "it is out still");
+        app.apply_event(refused(&app));
+        app.connected = true;
         let (again, recs_again) = lookups(&app.keep_marks_ask(&page, &asks)).pop().expect("asked again");
         assert_eq!(recs_again, recs);
         let kept = copy_job(62, "text:song 1", None, "done", B, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }));
@@ -14738,6 +17765,282 @@ mod keep {
         assert_eq!(again.iter().map(|(_, recs)| recs.len()).collect::<Vec<_>>(), vec![99]);
     }
 
+    /// A copy cleared elsewhere (the web app's Clear finished) leaves the
+    /// list this client polls while another copy runs: a page's row that
+    /// shows it is asked again, and its mark goes with the answer. Asked,
+    /// never dropped on the list's word alone: the list stops at the
+    /// newest hundred, and a copy pushed off its end is still the row's.
+    #[test]
+    fn a_copy_the_server_lists_no_more_is_asked_again_where_a_page_shows_it() {
+        let mut app = peer_app();
+        let generation = app.session_gen();
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let songs: Vec<Track> = (0..2).map(|i| peer_track(&format!("Boukmanflow/Borrowed Tapes/{i}.mp3"), &format!("Song {i}"), "Boukmanflow", "Borrowed Tapes", None)).collect();
+        let page = MarksPage::Files(here.into());
+        let asks = [MarkAsk::Folder(here), MarkAsk::Song(&songs[0]), MarkAsk::Song(&songs[1])];
+        let stopped = copy_job(70, &format!("folder:{}", here.to_lowercase()), Some("folder"), "done", B,
+            serde_json::json!({ "scope": "folder", "counts": { "total": 3, "copied": 1, "skipped": 0, "failed": 2 }, "stopped": "quota" }));
+        let running = copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null);
+        let start = crate::clock::Instant::now();
+        app.keep_watch(KeepWatch::Room);
+        let polled = |app: &mut App, after: u64, jobs: Vec<PluginJob>| {
+            let asked = app.tick_at(start + std::time::Duration::from_secs(after));
+            app.apply_event(Event::Jobs { seq: job_asks(&asked)[0], generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) })
+        };
+        let asked = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &asked, &[running.clone(), stopped.clone()]);
+        polled(&mut app, 10, vec![running.clone(), stopped.clone()]);
+        assert_eq!((app.keep_page_state(), app.keep_song_mark(&songs[1])), (Some(JobMark::Stopped), Some(JobMark::Copying)));
+        let stirred = app.keep_marks_stirred();
+        polled(&mut app, 20, vec![running.clone(), stopped.clone()]);
+        assert_eq!(app.keep_marks_stirred(), stirred, "a list that says the same asks nothing");
+        // Cleared elsewhere, the other copy still running.
+        polled(&mut app, 30, vec![running.clone()]);
+        assert!(app.keep_marks_stirred() > stirred, "the page lists its rows again");
+        let again = app.keep_marks_ask(&page, &asks);
+        assert_eq!(lookups(&again)[0].1.len(), 1, "the open folder's alone: the song's copy is listed still");
+        answer_lookup(&mut app, &again, std::slice::from_ref(&running));
+        assert_eq!((app.keep_page_state(), app.keep_song_mark(&songs[1])), (None, Some(JobMark::Copying)));
+        polled(&mut app, 40, vec![running]);
+        assert!(app.keep_marks_ask(&page, &asks).is_empty(), "asked once");
+    }
+
+    /// The same of a copy cleared here, in the Copies list over the page: the
+    /// page said how it had ended until it was left. One pushed off the
+    /// list's end is cleared with the rest, though this client's own list
+    /// never had it.
+    #[test]
+    fn a_copy_cleared_here_is_asked_again_where_a_page_shows_it() {
+        let mut app = peer_app();
+        let generation = app.session_gen();
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let songs: Vec<Track> = (0..2).map(|i| peer_track(&format!("Boukmanflow/Borrowed Tapes/{i}.mp3"), &format!("Song {i}"), "Boukmanflow", "Borrowed Tapes", None)).collect();
+        let page = MarksPage::Files(here.into());
+        let asks = [MarkAsk::Folder(here), MarkAsk::Song(&songs[0]), MarkAsk::Song(&songs[1])];
+        let stopped = copy_job(70, &format!("folder:{}", here.to_lowercase()), Some("folder"), "done", B,
+            serde_json::json!({ "scope": "folder", "counts": { "total": 3, "copied": 1, "skipped": 0, "failed": 2 }, "stopped": "quota" }));
+        let kept = copy_job(60, "text:song 0", None, "done", B, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }));
+        let running = copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null);
+        app.keep_watch(KeepWatch::Room);
+        let asked = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &asked, &[running.clone(), stopped.clone(), kept]);
+        let list = app.tick_at(crate::clock::Instant::now() + std::time::Duration::from_secs(10));
+        app.apply_event(Event::Jobs { seq: job_asks(&list)[0], generation, answer: Ok(Box::new(PluginJobList { jobs: vec![running.clone(), stopped], runner: None })) });
+        let marks = |app: &App| (app.keep_page_state(), app.keep_song_mark(&songs[0]), app.keep_song_mark(&songs[1]));
+        assert_eq!(marks(&app), (Some(JobMark::Stopped), Some(JobMark::Kept), Some(JobMark::Copying)));
+        app.apply_event(Event::JobsCleared { generation, answer: Ok(2) });
+        let again = app.keep_marks_ask(&page, &asks);
+        assert_eq!(lookups(&again).iter().map(|(_, recs)| recs.len()).collect::<Vec<_>>(), [2], "the two that ended");
+        answer_lookup(&mut app, &again, std::slice::from_ref(&running));
+        assert_eq!(marks(&app), (None, None, Some(JobMark::Copying)));
+    }
+
+    /// A connected server is read over a tunnel of its own while the user's
+    /// own server, reached by Quick Connect, is being dialled anew. The
+    /// window asked the connected one what the user has, so nothing was
+    /// missing; and Keep a copy's buttons and Copies' did nothing, and said
+    /// nothing.
+    #[test]
+    fn a_press_says_so_while_the_own_server_is_out_of_reach() {
+        let no_answer = |failure: &PluginFailure| matches!(failure, PluginFailure::Unreachable(_));
+        let mut app = peer_app();
+        let failed = copy_job(70, "text:song 1", None, "failed", B, serde_json::Value::Null);
+        let moving = copy_job(71, "text:song 2", None, "running", B, serde_json::Value::Null);
+        let asked = app.copies_open();
+        let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+        app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs: vec![failed, moving], runner: None })) });
+        let origin = Origin { server: HOST.into(), peer: Some(B) };
+        let song = peer_track("Boukmanflow/Borrowed Tapes/3.mp3", "Song 3", "Boukmanflow", "Borrowed Tapes", Some("Boukmanflow"));
+        let target = app.keep_track(&origin, &song, None).unwrap();
+        let near = app.keep_open(target.clone());
+        assert!(!facts_ask(&near).1.own_away);
+        app.keep_close();
+
+        // Out of reach: its peer is in the list still.
+        let own = app.servers.iter().position(|s| s.id == HOST).unwrap();
+        let own = app.servers.remove(own);
+        let bare = Track { metadata: TrackMetadata::default(), ..song.clone() };
+        app.keep_open(app.keep_track(&origin, &bare, None).unwrap());
+        assert!(facts_ask(&app.keep_track_info_landed(&song)).1.own_away, "nor once a song's tags are known");
+        app.keep_close();
+        let opened = app.keep_open(target);
+        assert!(facts_ask(&opened).1.own_away, "{opened:?}");
+        assert!(app.keep_start().is_empty());
+        let stage = app.keep_view().unwrap().stage;
+        assert!(matches!(&stage, KeepStage::Refused { failure, verb: Some(_) } if no_answer(failure)), "{stage:?}");
+        assert!(app.copies_act(70).is_empty());
+        assert!(matches!(app.keep_take_note(), Some(KeepNote::StartFailed(failure)) if no_answer(&failure)), "a retry");
+        assert!(app.copies_act(71).is_empty());
+        assert!(matches!(app.keep_take_note(), Some(KeepNote::CancelFailed(failure)) if no_answer(&failure)), "a cancel");
+        assert!(app.copies_clear().is_empty());
+        assert!(matches!(app.keep_take_note(), Some(KeepNote::ClearFailed(failure)) if no_answer(&failure)), "a clear");
+        let (sent, seq) = app.keep_dest_save(None);
+        assert!(sent.is_empty() && app.keep_dest_saving().is_none());
+        assert!(matches!(app.keep_dest_take_saved(), Some((of, Err(failure))) if Some(of) == seq && no_answer(&failure)), "a save");
+
+        // It is back, and the same press goes out.
+        app.servers.push(own);
+        assert_eq!(starts(&app.keep_start()).len(), 1);
+    }
+
+    /// The list out as Clear finished is answered, or a Retry, was read
+    /// before it. Taken after it, it brought every cleared copy back, with
+    /// nothing running that would ask again; and it took the new copy off
+    /// the list, and put the failed one it is made after back there.
+    #[test]
+    fn a_list_asked_before_a_clear_or_a_retry_is_let_go_by() {
+        let failed = copy_job(70, "text:song 1", None, "failed", B, serde_json::Value::Null);
+        let answered = |app: &mut App, asked: &[Effect], jobs: Vec<PluginJob>| {
+            let (seq, generation) = (job_asks(asked)[0], app.session_gen());
+            app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) });
+        };
+        let listed = |app: &App| app.copies_rows().iter().map(|row| row.job.id).collect::<Vec<_>>();
+        let over_a_list = || {
+            let mut app = peer_app();
+            let asked = app.copies_open();
+            answered(&mut app, &asked, vec![failed.clone()]);
+            assert_eq!(listed(&app), [70]);
+            let before = app.copies_open();
+            (app, before)
+        };
+
+        let (mut app, before) = over_a_list();
+        app.copies_clear();
+        let generation = app.session_gen();
+        let anew = app.apply_event(Event::JobsCleared { generation, answer: Ok(1) });
+        answered(&mut app, &before, vec![failed.clone()]);
+        assert!(listed(&app).is_empty(), "cleared");
+        answered(&mut app, &anew, Vec::new());
+        assert!(listed(&app).is_empty() && app.keep.book.asking.is_none());
+        // The clear has its answer: a 401 from here on is another ask's.
+        app.session.token = Some("guest".into());
+        app.apply_event(Event::Unauthorized { token: Some("tok".into()) });
+        assert!(app.keep_take_note().is_none());
+
+        let (mut app, before) = over_a_list();
+        let retry = app.copies_act(70);
+        let job = copy_job(71, "text:song 1", None, "queued", B, serde_json::Value::Null);
+        let anew = land_start(&mut app, &retry, Ok(JobStarted { job: job.clone(), created: true }));
+        answered(&mut app, &before, vec![failed.clone()]);
+        assert_eq!(listed(&app), [71], "the one it is made after is old news");
+        answered(&mut app, &anew, vec![job, failed.clone()]);
+        assert_eq!(listed(&app), [71]);
+    }
+
+    /// A page's row may still wait for its first answer as a copy ends or is
+    /// cleared, and that answer was read before: it said nothing of the copy,
+    /// or drew the one just cleared, until the page was opened anew.
+    #[test]
+    fn a_row_still_waiting_for_its_answer_is_asked_again_too() {
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let song = peer_track("Boukmanflow/Borrowed Tapes/1.mp3", "Song 1", "Boukmanflow", "Borrowed Tapes", None);
+        let (page, asks) = (MarksPage::Files(here.into()), [MarkAsk::Folder(here), MarkAsk::Song(&song)]);
+        let job = |state: &str| copy_job(71, "text:song 1", None, state, B, serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } }));
+        let list = |app: &mut App, jobs: Vec<PluginJob>| {
+            let asked = app.copies_try_again();
+            let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+            app.apply_event(Event::Jobs { seq, generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) });
+        };
+
+        let mut app = peer_app();
+        list(&mut app, vec![job("running")]);
+        let first = app.keep_marks_ask(&page, &asks);
+        list(&mut app, vec![job("done")]);
+        answer_lookup(&mut app, &first, &[]);
+        assert_eq!(app.keep_song_mark(&song), None, "read before it was there");
+        let again = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &again, &[job("done")]);
+        assert_eq!(app.keep_song_mark(&song), Some(JobMark::Kept));
+        list(&mut app, vec![job("done")]);
+        assert!(app.keep_marks_ask(&page, &asks).is_empty(), "a list that says the same asks nothing");
+        let mut app = peer_app();
+        let first = app.keep_marks_ask(&page, &asks);
+        list(&mut app, vec![job("done")]);
+        answer_lookup(&mut app, &first, &[job("done")]);
+        assert!(app.keep_marks_ask(&page, &asks).is_empty(), "nor does one that takes nothing away");
+
+        let mut app = peer_app();
+        let first = app.keep_marks_ask(&page, &asks);
+        let generation = app.session_gen();
+        app.apply_event(Event::JobsCleared { generation, answer: Ok(1) });
+        answer_lookup(&mut app, &first, &[job("done")]);
+        let again = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &again, &[]);
+        assert_eq!(app.keep_song_mark(&song), None, "cleared");
+    }
+
+    /// A lookup and the list are asked apart, and either may land after the
+    /// other though it was read before it. What is newer stands: an ended
+    /// copy was drawn as copying until the next list, and one whose end had
+    /// been said was seen live again, so that list said it a second time.
+    #[test]
+    fn the_newer_of_a_lookup_and_the_list_stands() {
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let song = peer_track("Boukmanflow/Borrowed Tapes/1.mp3", "Song 1", "Boukmanflow", "Borrowed Tapes", None);
+        let (page, asks) = (MarksPage::Files(here.into()), [MarkAsk::Song(&song)]);
+        let result = serde_json::json!({ "copied": { "filepath": "copies/x.mp3" } });
+        let running = PluginJob { updated_at: Some(1_000), ..copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null) };
+        let done = PluginJob { updated_at: Some(2_000), finished_at: Some(2_000), ..copy_job(71, "text:song 1", None, "done", B, result) };
+        let list = |app: &mut App, job: &PluginJob| {
+            let asked = app.copies_try_again();
+            let (seq, generation) = (job_asks(&asked)[0], app.session_gen());
+            let answer = Ok(Box::new(PluginJobList { jobs: vec![job.clone()], runner: None }));
+            app.apply_event(Event::Jobs { seq, generation, answer });
+            app.keep_take_news().len()
+        };
+
+        let mut app = peer_app();
+        assert_eq!(list(&mut app, &running), 0);
+        let asked = app.keep_marks_ask(&page, &asks);
+        answer_lookup(&mut app, &asked, std::slice::from_ref(&done));
+        assert_eq!(app.keep_song_mark(&song), Some(JobMark::Kept), "the list is the older");
+        assert_eq!(list(&mut app, &done), 1, "its end is said");
+
+        let mut app = peer_app();
+        assert_eq!(list(&mut app, &running), 0);
+        let asked = app.keep_marks_ask(&page, &asks);
+        assert_eq!(list(&mut app, &done), 1);
+        answer_lookup(&mut app, &asked, std::slice::from_ref(&running));
+        assert_eq!(app.keep_song_mark(&song), Some(JobMark::Kept), "the lookup is the older");
+        assert_eq!(list(&mut app, &done), 0, "said once");
+    }
+
+    /// With no copy running nothing asks the list, so what this client
+    /// remembers of a copy cleared elsewhere stays: it was put over every
+    /// answer that no longer named the copy, on each visit to its page. What
+    /// an answer was too early for still goes over it: a copy running, and
+    /// how one it names has ended since.
+    #[test]
+    fn a_finished_copy_an_answer_does_not_name_is_gone() {
+        let mut app = peer_app();
+        let generation = app.session_gen();
+        let here = "peerlib/Boukmanflow/Borrowed Tapes";
+        let song = peer_track("Boukmanflow/Borrowed Tapes/1.mp3", "Song 1", "Boukmanflow", "Borrowed Tapes", None);
+        let page = MarksPage::Files(here.into());
+        let asks = [MarkAsk::Folder(here), MarkAsk::Song(&song)];
+        let folder = |state: &str, result| copy_job(70, &format!("folder:{}", here.to_lowercase()), Some("folder"), state, B, result);
+        let stopped = folder("done", serde_json::json!({ "scope": "folder", "counts": { "total": 3, "copied": 1, "skipped": 0, "failed": 2 }, "stopped": "quota" }));
+        let running = copy_job(71, "text:song 1", None, "running", B, serde_json::Value::Null);
+        let visit = |app: &mut App, named: &[PluginJob]| {
+            let above = "peerlib/Boukmanflow";
+            let elsewhere = app.keep_marks_ask(&MarksPage::Files(above.into()), &[MarkAsk::Folder(above)]);
+            answer_lookup(app, &elsewhere, &[]);
+            let asked = app.keep_marks_ask(&page, &asks);
+            answer_lookup(app, &asked, named);
+            (app.keep_page_state(), app.keep_song_mark(&song))
+        };
+        let listed = |app: &mut App, jobs: Vec<PluginJob>| {
+            let asked = app.copies_try_again();
+            app.apply_event(Event::Jobs { seq: job_asks(&asked)[0], generation, answer: Ok(Box::new(PluginJobList { jobs, runner: None })) });
+        };
+        listed(&mut app, vec![stopped.clone()]);
+        assert_eq!(visit(&mut app, std::slice::from_ref(&stopped)), (Some(JobMark::Stopped), None));
+        assert_eq!(visit(&mut app, &[]), (None, None), "cleared in the web app");
+        listed(&mut app, vec![running, stopped]);
+        let before = folder("running", serde_json::Value::Null);
+        assert_eq!(visit(&mut app, &[before]), (Some(JobMark::Stopped), Some(JobMark::Copying)));
+    }
+
     #[test]
     fn a_folder_of_exactly_the_cap_is_no_cap() {
         let mut app = peer_app();
@@ -14796,5 +18099,59 @@ mod keep {
         // The next time its sheet opens: its row.
         assert_eq!(app.keep_choices(app.keep_track(&origin, &late, None).unwrap()), vec![KeepChoice::Song]);
         assert!(app.keep_ask_owner(&origin).is_empty(), "asked once");
+    }
+
+    /// The ping that asks a queued song's own server says as well that it
+    /// hands out direct access: its connected server came up on a tunnel of
+    /// its own, and ten seconds on the own server's was let go. The song's
+    /// sheet went on offering Keep a copy, and every press of it said that
+    /// the server had not answered.
+    #[test]
+    fn a_queued_songs_own_server_keeps_its_tunnel_while_a_copy_can_be_asked_of_it() {
+        const OTHER: &str = "http://other:3000";
+        const OWN: &str = "http://127.0.0.1:4242";
+        let shed = crate::config::peer_identity(FARAWAY, 7);
+        let start = crate::clock::Instant::now();
+        // What its ping says of copies, and whether its tunnel is let go.
+        for (copies, let_go) in [(true, false), (false, true)] {
+            let mut app = connected_app();
+            app.session.server = OTHER.into();
+            app.session.server_id = OTHER.into();
+            let known = |id: &str, name: &str, peer: Option<(String, i64)>| KnownServer { id: id.into(), name: name.into(), token: None, username: None, self_signed: false, peer, pairing: None, dj: Default::default() };
+            app.servers = vec![known(OTHER, "Other", None), faraway(), known(&shed, "Shed", Some((FARAWAY.into(), 7)))];
+            app.keep_sync();
+            let origin = Origin { server: FARAWAY.into(), peer: Some(7) };
+            let late = peer_track("Boukmanflow/Borrowed Tapes/02.mp3", "Late Train Verse", "Boukmanflow", "Borrowed Tapes", None);
+            app.queue.push(Queued { dj: None, origin: origin.clone(), track: late.clone() });
+            app.tick_at(start);
+            app.apply_event(Event::TunnelUp { id: FARAWAY.into(), local_url: OWN.into(), local_token: "lt".into() });
+
+            // The song's sheet opens: the ping, and the gate behind it.
+            assert!(matches!(app.keep_ask_owner(&origin)[..], [Effect::Api(ApiCmd::OwnPing { .. }), ..]));
+            let ping = Ping { discovery_plugins: copies, no_upload: Some(false), federation_direct: true, ..Ping::default() };
+            for effect in app.apply_event(Event::OwnPing { server: FARAWAY.into(), ping: Some(Box::new(ping)) }) {
+                if let Effect::Api(ApiCmd::KeepGate { generation, .. }) = effect {
+                    app.apply_event(Event::KeepGate { generation, plugins: Ok(Box::new(capped(1000))), destination: Some(Ok(Box::new(destination(Some("copies"))))) });
+                }
+            }
+            // Its connected server comes up on a tunnel of its own.
+            assert_eq!(direct_asks(&app.tick_at(start + secs(1))), [(7, false)]);
+            app.apply_event(Event::DirectAccess { parent: FARAWAY.into(), id: 7, answer: crate::api::types::DirectAnswer::Granted(guest("S1", 60, 86_340)) });
+            assert!(app.tick_at(start + secs(2)).iter().any(|e| matches!(e, Effect::Api(ApiCmd::TunnelOpen { id, .. }) if *id == shed)));
+            app.apply_event(Event::TunnelUp { id: shed.clone(), local_url: "http://127.0.0.1:6000".into(), local_token: "lt".into() });
+
+            let mut effects = app.tick_at(start + secs(3));
+            effects.extend(app.tick_at(start + secs(60)));
+            assert_eq!(effects.contains(&Effect::Api(ApiCmd::TunnelClose { id: FARAWAY.into() })), let_go, "copies: {copies}");
+            if copies {
+                app.keep_open(app.keep_track(&origin, &late, None).unwrap());
+                let sent = app.keep_start();
+                let asked = sent.iter().find_map(|e| match e {
+                    Effect::Api(ApiCmd::JobStart { reach: Some(reach), .. }) => Some((reach.base.as_str(), reach.peer)),
+                    _ => None,
+                });
+                assert_eq!(asked, Some((OWN, None)), "{sent:?}");
+            }
+        }
     }
 }

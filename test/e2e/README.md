@@ -25,6 +25,10 @@ run.sh):
   Continue pressed before the answer. Both folders are there at the end,
   the server's still `media` and the new one under a name of its own. (C
   once ended with the new one alone, as `media`, on a busy runner.)
+- **C3** — the same reopen against a server whose list of folders fails
+  the first time it is asked for (`FAKE_FAIL_DIRS=1`): Continue asks once
+  more before it sends, and both folders are there at the end, each under
+  its own name.
 - **D** — public mode (Ctrl+S → Go public anyway) still renders the
   Quick Connect code on Done.
 - **E** — click-to-rename via injected SGR mouse reports.
@@ -189,7 +193,9 @@ run.sh):
    and a replay from byte 0 a frame. Gate expect on FIRST-paint single
    words only: even a first paint skips the blank cell between two plain
    words with a cursor move (`Second` ESC`[9;27H` `Shift`), so "Second
-   Shift" never matches.
+   Shift" never matches. No word of the status line is a gate: the newest
+   note has the line, and where two come between two frames the first is
+   never drawn ("connected to", lost to a sound card's error).
 2. **Drain, don't sleep.** A pty whose output buffer fills freezes the
    TUI mid-run; every wait in a leg is an `expect -timeout N timeout {}`
    drain that keeps reading.
