@@ -753,6 +753,7 @@ fn buffer_ok(buffer: &Buffer, x: u16, y: u16) -> bool {
 /// baseline such a title stood points under the one beside it.
 #[test]
 fn every_language_lays_the_queue_out_in_its_own_face() {
+    use crate::gui::window::panel::tests::where_the_bolds_end;
     let Some(locale) = in_own_process(&LOCALES) else { return };
     let mut rig = Rig::new(100, 30);
     let mut gui = tracks(12);
@@ -763,7 +764,8 @@ fn every_language_lays_the_queue_out_in_its_own_face() {
         assert!(near(drawn.rect.min.x, *from) && drawn.rect.max.x <= to + 0.01, "{locale}: {:?} in its place: {:?}", drawn.words, drawn.rect);
         let whole = if drawn.words == title { rig.measure(|ui| studio::small_caps_width(ui, &title)) } else { rig.width(&clear, body(12.5)) };
         assert_eq!(drawn.cut, whole > to - from + 0.01, "{locale}: {:?} whole, or cut where it would not fit", drawn.words);
-        assert!(drawn.inked.min.y >= 28.0 && drawn.inked.max.y <= 48.0, "{locale}: {:?} inside the head: {:?}", drawn.words, drawn.inked);
+        let inside = drawn.inked.min.y >= 28.0 && drawn.inked.max.y <= 48.0;
+        assert!(inside, "{locale}: {:?} inside the head: {:?}; {}", drawn.words, drawn.inked, where_the_bolds_end());
     }
 
     // No space in them: egui counts one as missing.
@@ -781,7 +783,7 @@ fn every_language_lays_the_queue_out_in_its_own_face() {
                 let baseline = rig.capitals(mid, size);
                 let drawn = shot.lines(1)[line].iter().find(|d| d.words == words).cloned().expect("the line's words");
                 assert!(near(drawn.baseline, baseline), "{locale}: {words:?} {what}, line {line}: on {baseline}: {}", drawn.baseline);
-                assert!(drawn.inked.min.y >= mid - 8.0 && drawn.inked.max.y <= mid + 8.0, "{locale}: {words:?} {what}, line {line}: its ink {:?} about {mid}", drawn.inked);
+                assert!(drawn.inked.min.y >= mid - 8.0 && drawn.inked.max.y <= mid + 8.0, "{locale}: {words:?} {what}, line {line}: its ink {:?} about {mid}; {}", drawn.inked, where_the_bolds_end());
             }
             let length = shot.lines(1)[2].iter().find(|d| d.words == "4:12").map(|d| d.baseline);
             assert_eq!(length.is_some(), at == AWAY, "{locale}: {what}: the length, or the remove in its place");

@@ -1947,6 +1947,7 @@ fn the_thumb_jumps_takes_and_drags_files_by_whole_rows_and_held_still_asks_nothi
 /// here is skipped.
 #[test]
 fn kana_hanzi_and_hangul_names_stand_on_the_rows_baseline() {
+    use crate::gui::window::panel::tests::where_the_bolds_end;
     let _en = in_locale("en");
     let mut rig = Rig::new();
     let baseline = rig.baseline(row(1));
@@ -1960,7 +1961,8 @@ fn kana_hanzi_and_hangul_names_stand_on_the_rows_baseline() {
             listed.playing = playing.then(|| format!("music/Vela/Cassini/{name}"));
             let drawn = rig.rest(&listed.view(), at).text(&name);
             assert!(near(drawn.baseline, baseline), "{name:?} {what}: on {baseline}: {}", drawn.baseline);
-            assert!(row(1).contains(drawn.inked.min.y) && row(1).contains(drawn.inked.max.y), "{name:?} {what}: its ink {:?} in its row", drawn.inked);
+            let inside = row(1).contains(drawn.inked.min.y) && row(1).contains(drawn.inked.max.y);
+            assert!(inside, "{name:?} {what}: its ink {:?} in its row; {}", drawn.inked, where_the_bolds_end());
         }
     }
 }

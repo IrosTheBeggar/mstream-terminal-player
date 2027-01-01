@@ -357,12 +357,21 @@ to every room and the list about to play stay where they are.
       for hanzi and one for hangul, where the system has them, the
       language's own script first: a title is in whatever script it was
       tagged in, and has the symbols it was tagged with (☯, ★). Their
-      letters stand centred on the capitals beside them. The semibold
+      letters stand centred on the capitals beside them. The semibold is
+      the UI face's own, a file beside it or, on a Mac, whose one file has
+      every weight, that file at the semibold's weight (2026-12-22). On a
+      Linux that has Noto Sans but not its semibold it is DejaVu's bold,
+      where that is installed; where a system has no semibold at all, the
+      regular stands for it, its words as plain as the rest. The semibold
       sets kana, hanzi and hangul in each of those faces' bolds, where the
-      system keeps one and its semibold is heavier than its UI face, each
-      just ahead of its own regular (2026-12-10). The pages under the
-      chrome (Stats, the MP3 Player, Admin) and the setup wizard have the
-      same faces (2026-12-22).
+      system keeps one and its semibold is a heavier file than its UI
+      face's, each just ahead of its own regular (2026-12-10). A bold
+      stands on the semibold's capitals as its regular does on the UI
+      face's: where those two are of one family, no name moves as its row
+      lights (2026-12-22). A Mac's bolds are not asked: a name in kana,
+      hanzi or hangul keeps its regular letters there beside the semibold's
+      Latin (2027-01-01). The pages under the chrome (Stats, the MP3 Player,
+      Admin) and the setup wizard have the same faces (2026-12-22).
     - **Words too long for their place** are cut with an ellipsis, in any
       language: a name in the nav, a title, an opener.
     - **A tag's line breaks** and other control characters are not drawn, as
@@ -2216,7 +2225,8 @@ the other contracts are the chrome plan's.
       Gothic, Noto Sans CJK and NanumGothic are asked now; still regular
       in MS Gothic, SimSun, Gulim and the other faces with no bold, and
       on a Mac, whose semibold is SF at its regular weight, beside which
-      a bold would stand heavier than the Latin)*.
+      a bold would stand heavier than the Latin; the semibold is heavier
+      there since 2026-12-22, and these stay regular, 2027-01-01)*.
 - **2026-12-15 — The six list rooms drawn by egui in the window (clauses
   29–35).** D-S4-1 to D-S4-22 are the list rooms' plan's decisions, Q-S4-1
   to Q-S4-3 its questions to the owner.
@@ -2651,3 +2661,24 @@ the other contracts are the chrome plan's.
   modal, and the one on the track sheet, of the modals that are still the
   cells'. Whether the chrome's popups may float over a page is still the
   owner's to say (open question 6).
+- **2026-12-22 — A Mac's semibold is semibold** (clause 11). Whatever
+  wears it, a heading, the row under the pointer, the song that plays, was
+  drawn there as plain as the rest: a Mac keeps every weight of its UI face
+  in one file, which opens in the regular, and the semibold was read as the
+  file opens. It is set at 600 now, on the pages and in the setup wizard
+  too, and its words take the room of that weight's letters.
+- **2026-12-22 — A bold in kana, hanzi or hangul stands where its regular
+  does** (clause 11). It was centred on the capitals by its own letters, and
+  a title in hangul went a pixel down on Windows as its row lit, at 125 %
+  and 150 %.
+- **2027-01-01 — Kana, hanzi and hangul stay regular on a Mac** (clause 11).
+  Their bolds were left out there on 2026-12-10, when their ink came a
+  pixel under the row's foot and the semibold beside them was no heavier
+  than the rest. They were tried again beside the heavier semibold, each
+  raised until the letters it is measured on ended no lower than the
+  regular's. In Japanese and Korean every line stayed in its row. In Chinese
+  (Hiragino Sans GB) the bold is about a pixel taller than the regular at a
+  pixel a point: in the queue a title that played ended a pixel under its
+  row, and the lit word of the strip stood a pixel and a half higher than at
+  rest. So none of them is asked there, and a title with Latin words in it
+  is semibold in those alone as its row lights.

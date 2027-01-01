@@ -431,6 +431,7 @@ fn every_language_measures_the_strip_in_points_and_keeps_the_label_off_it() {
 /// whole inside the strip at both scales.
 #[test]
 fn a_cjk_name_stands_as_high_marked_or_lit_as_at_rest() {
+    use crate::gui::window::panel::tests::where_the_bolds_end;
     let Some(locale) = in_own_process(&["ja", "zh"]) else { return };
     let mut gui = gui_on(&[ATTIC, OFFICE]);
     let ink = |shot: &Shot, words: &str| {
@@ -452,7 +453,8 @@ fn a_cjk_name_stands_as_high_marked_or_lit_as_at_rest() {
             assert_eq!(find(&drawn(&up.full), &words).family, strong_family(), "{locale}: {words} in the semibold");
             let within = if scale > 1.0 { 0.5 } else { 1.0 };
             assert!((lit.center().y - at_rest.center().y).abs() <= within, "{locale} at {scale}: {words} stands at {lit:?}, at rest at {at_rest:?}");
-            assert!(lit.min.y >= up.slots.strip.min.y && lit.max.y <= up.slots.strip.max.y, "{locale} at {scale}: {words} whole inside the strip: {lit:?}");
+            let inside = lit.min.y >= up.slots.strip.min.y && lit.max.y <= up.slots.strip.max.y;
+            assert!(inside, "{locale} at {scale}: {words} whole inside the strip: {lit:?}; {}", where_the_bolds_end());
         }
     }
 }

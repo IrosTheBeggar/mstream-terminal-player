@@ -2060,6 +2060,7 @@ fn the_window_keeps_the_terminals_library_without_the_panel() {
 /// say so.
 #[test]
 fn every_language_lays_the_frame_out_inside_its_parts_at_every_size() {
+    use crate::gui::window::panel::tests::where_the_bolds_end;
     use egui::emath::GuiRounding;
     let Some(locale) = crate::setup::tests::in_own_process(&["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"]) else { return };
     let long = "Words that run on far past the room any panel of any width in any face has for them";
@@ -2096,7 +2097,7 @@ fn every_language_lays_the_frame_out_inside_its_parts_at_every_size() {
                         assert!(rect.min.x >= part.min.x - 0.5 && rect.max.x <= part.max.x + 0.5, "{what}: {says:?} in {rect:?}, its part {part:?}");
                         let ink = text.galley.mesh_bounds.translate(text.pos.round_to_pixels(ppp).to_vec2());
                         let whole = ink.min.y >= part.min.y - 0.01 && ink.max.y <= part.max.y + 0.01;
-                        assert!(whole, "{what}: the ink of {says:?} is in {ink:?}, its part {part:?}");
+                        assert!(whole, "{what}: the ink of {says:?} is in {ink:?}, its part {part:?}; {}", where_the_bolds_end());
                         if text.galley.elided {
                             let last = text.galley.rows.last().and_then(|row| row.row.glyphs.last()).map(|glyph| glyph.chr);
                             assert_eq!(last, Some('…'), "{what}: {says:?} is cut");
@@ -9266,7 +9267,7 @@ fn kana_hanzi_and_hangul_titles_stand_on_the_heads_baseline() {
         let (baseline, ink) = latin(full, window, words);
         let on = on_row(row, font);
         assert!((baseline - on).abs() < 0.01, "{what}: {words:?} on {baseline}, the row's {on}");
-        assert!(ink.min.y >= row.min - 0.01 && ink.max.y <= row.max + 0.01, "{what}: {words:?}'s ink {:?} in {row:?}", ink.y_range());
+        assert!(ink.min.y >= row.min - 0.01 && ink.max.y <= row.max + 0.01, "{what}: {words:?}'s ink {:?} in {row:?}; {}", ink.y_range(), crate::gui::window::panel::tests::where_the_bolds_end());
     };
     // The faces laid out once before they are asked.
     let _ = on_row(egui::Rangef::new(0.0, 20.0), studio::body(13.0));
