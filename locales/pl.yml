@@ -15,9 +15,11 @@ busy:
 
 note:
   folder_dup: "ten folder już jest na liście"
-  committed_rename: "już na serwerze — zmień nazwę w panelu administracyjnym"
+  committed_rename: "już na serwerze — nazwy nie da się później zmienić"
   committed_remove: "%{name} był już na serwerze — usuń go w panelu administracyjnym"
+  committed_renamed: "%{name} był już na serwerze — nazwy nie da się później zmienić"
   need_folder: "najpierw dodaj przynajmniej jeden folder"
+  list_unread: "nie udało się odczytać listy folderów serwera — „%{button}” zapyta ponownie"
   worker_gone: "wątek roboczy zniknął — uruchom kreatora ponownie"
   no_picker: "brak natywnego okna wyboru (%{why}) — przeglądanie na serwerze"
   browse_failed: "nie udało się tam przejrzeć: %{err}"

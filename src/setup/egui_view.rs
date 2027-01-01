@@ -23,7 +23,8 @@
 //! (where the table stands, the window over a field's line, the wordmark's
 //! texture) it keeps in egui's memory under its own ids, and the one thing
 //! egui cannot know, when a key was last pressed, in [`View`], which the
-//! host holds; the wizard holds nothing for it.
+//! host holds; the wizard is told one thing by it, that the button is down,
+//! which the folder browser waits for ([`Wizard::open_browser`]).
 //!
 //! Built only with the window: the terminal build has no panel to draw in.
 
@@ -151,6 +152,8 @@ struct Drawn {
 /// dropped and its field has the keys no more. The acts asked for are
 /// applied; what the host needs is handed back.
 pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, view: &View, composition: &str, key_hints: bool) -> Shown {
+    // On a page under the floor too: the folder browser waits for it.
+    wizard.held = ui.input(|i| i.pointer.primary_down());
     let pal = studio::begin(ui);
     faces(ui.ctx());
     studio::dwell(ui.ctx());
@@ -426,13 +429,14 @@ fn logo_image(halvings: u32) -> Option<egui::ColorImage> {
 }
 
 /// The status line across `rect`, the cells' one row of it: what the
-/// wizard is busy with in the accent, else its note, gold for an error and
-/// dim otherwise (the kit's note line, cut with an ellipsis). A busy line
+/// wizard is busy with in the accent, else what it has to say
+/// ([`Wizard::said`]), gold for an error or a folder's warning and dim
+/// otherwise (the kit's note line, cut with an ellipsis). A busy line
 /// with no words (a quiet op's) hides no note, as the cells' draws nothing
 /// over it.
 fn status_line(ui: &Ui, rect: Rect, wizard: &Wizard, pal: &Pal) {
     let busy = wizard.busy.as_deref().filter(|busy| !busy.is_empty());
-    studio::note_line(ui, rect, busy, wizard.note.as_ref(), pal);
+    studio::note_line(ui, rect, busy, wizard.said().as_ref(), pal);
 }
 
 /// The tips line across `rect`: the cells' footer hint (the modal on top
@@ -502,7 +506,7 @@ fn lift_lines(ui: &Ui, modal: Id, over: Rect, foot: f32, wizard: &Wizard, page: 
 fn bar(ui: &Ui, rect: Rect, wizard: &Wizard, page: &Page, acts: &mut Vec<Act>) {
     let pal = &page.pal;
     let (forward, act, dead, back) = match wizard.screen {
-        Screen::Folders if wizard.folders.is_empty() => {
+        Screen::Folders if !wizard.can_continue() => {
             (t!("folders.continue_disabled"), Act::ContinueFolders, Some(t!("folders.tip_continue_disabled")), None)
         }
         Screen::Folders => (t!("folders.continue_enabled"), Act::ContinueFolders, None, None),
@@ -582,7 +586,7 @@ mod tests {
 
     use super::*;
     use crate::api::Client;
-    use crate::setup::tests::LOCALE_LOCK;
+    use crate::setup::tests::{LOCALE_LOCK, in_own_process};
     use crate::setup::{Op, handle_key};
 
     /// The boards' page, in points.
@@ -835,6 +839,30 @@ mod tests {
         assert!(has(&words, "opening the folder picker…") && !has(&words, "that folder is already in the list"), "busy wins: {words:?}");
     }
 
+    /// The folders' notes have what the user is to know, or to do, in their
+    /// second half, so they stand whole on the status line in every
+    /// language, on a page of the cells' usual 100 by 30: in the cells' one
+    /// row, two cells of margin at each side, and in the window's face.
+    #[test]
+    fn the_folders_notes_stand_whole_on_the_status_line_in_every_language() {
+        let codes = LANGS.map(|(code, _)| code);
+        let Some(code) = in_own_process(&codes) else { return };
+        let probe = Probe::new(vec2(100.0 * 8.0, 30.0 * 16.0));
+        let unread = t!("note.list_unread", button = t!("folders.continue_disabled"));
+        for note in [t!("note.committed_renamed", name = "music"), unread] {
+            let note = note.to_string();
+            assert!(crate::kit::width(&note) <= 100 - 4, "{code}: {} cells: {note}", crate::kit::width(&note));
+            let mut wizard = wizard();
+            wizard.note = Some((note.clone(), true));
+            let (out, _) = probe.settle(&mut wizard);
+            let line = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text() == note => Some(text.galley.clone()),
+                _ => None,
+            });
+            assert!(!line.expect("the note drawn").elided, "{code}: cut short: {note}");
+        }
+    }
+
     #[test]
     fn each_screens_bar_is_the_cells_and_a_click_on_it_does_what_the_cells_do() {
         let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
@@ -903,8 +931,18 @@ mod tests {
         // disabled control carries; Extras' Back has its own.
         let dead = probe.rect(Id::new("setup-forward")).center();
         assert!(has(&drawn(&probe.rest(&mut wizard, dead, 0.6)), &t!("folders.tip_continue_disabled")));
+        // With the server's list unread there is something for it to do: it
+        // is a button, and asks for the list.
+        wizard.list_unread = true;
+        let live = probe.settle(&mut wizard).0;
+        assert_eq!(color_of(&live, "CONTINUE"), Some(Pal::now().on_accent), "lit");
+        probe.click(&mut wizard, Id::new("setup-forward"));
+        assert_eq!(wizard.queued, Some(Op::Ping));
+        (wizard.queued, wizard.busy, wizard.send_behind, wizard.list_unread) = (None, None, false, false);
         wizard.screen = Screen::Extras;
-        let _ = probe.settle(&mut wizard);
+        // As long as a hand takes from there: right after a click egui shows
+        // no tip.
+        let _ = probe.pass_after(&mut wizard, Vec::new(), 0.2);
         let back = probe.rect(Id::new("setup-back")).center();
         assert!(has(&drawn(&probe.rest(&mut wizard, back, 0.6)), &t!("extras.tip_back")));
 

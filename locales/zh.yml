@@ -15,9 +15,11 @@ busy:
 
 note:
   folder_dup: "该文件夹已在列表中"
-  committed_rename: "已在服务器上 — 请在管理面板中重命名"
+  committed_rename: "已在服务器上 — 名称之后无法更改"
   committed_remove: "%{name} 已在服务器上 — 请在管理面板中移除"
+  committed_renamed: "%{name} 已在服务器上 — 名称之后无法更改"
   need_folder: "请先添加至少一个文件夹"
+  list_unread: "无法读取服务器的文件夹列表 — 点“%{button}”会再问一次"
   worker_gone: "工作线程已丢失 — 请重启向导"
   no_picker: "此处没有系统选择器（%{why}）— 改为在服务器上浏览"
   browse_failed: "无法浏览该位置：%{err}"

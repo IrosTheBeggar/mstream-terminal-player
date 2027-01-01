@@ -323,6 +323,7 @@ impl WizardFace {
             directories: vec![crate::api::types::DirEntry { name: "Albums".to_string() }],
             files: Vec::new(),
         };
+        self.wizard.browsing = true;
         self.wizard.apply(Done::Browsed(Ok(listing)));
         assert!(matches!(self.wizard.modal, super::Modal::Browser(_)));
     }
@@ -725,7 +726,7 @@ mod tests {
         frame_of(&mut face, &mut asked);
         frame_of(&mut face, &mut asked);
         assert_eq!(asked, [true], "the hand over the card");
-        face.wizard.apply(Done::Ping(Ok(Vec::new())));
+        face.wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         // A press and its release: the card's act, its op on the wire.
         for pressed in [true, false] {
             let button = egui::Event::PointerButton { pos: add, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
@@ -735,6 +736,57 @@ mod tests {
         let (_, job) = jobs.try_recv().expect("the picker's op, sent after the draw");
         assert!(matches!(job, Job::Plain(Op::PickNative)), "the card is the cells' Browse");
         assert!(!face.ended(), "no click here ends the wizard");
+    }
+
+    /// A press on Continue ends the name being typed, and is a click only as
+    /// the button comes up. The folder browser, which waits for the name,
+    /// opened between the two and took the click; so it did where its listing
+    /// came while the button was down. It waits for the button as well: the
+    /// click is Continue's, which goes on without the browser, and after a
+    /// click on nothing the browser opens.
+    #[test]
+    fn the_folder_browser_does_not_come_between_a_press_and_its_click() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let listing = || {
+            let path = "/home/anna".to_string();
+            Done::Browsed(Ok(crate::api::types::DirListing { path, directories: Vec::new(), files: Vec::new() }))
+        };
+        for (named, on_continue) in [(true, true), (true, false), (false, true), (false, false)] {
+            let said = format!("a name being typed: {named}, on Continue: {on_continue}");
+            let runs = Headless::new();
+            let (mut face, _jobs, answers) = on_egui(runs.clone());
+            let mut asked = Vec::new();
+            face.wizard.add_folder("/srv/music".to_string());
+            face.wizard.browsing = true;
+            if named {
+                face.wizard.act(Act::RenameFolder(0));
+                answers.send(listing()).expect("the frame half listens");
+            }
+            frame_of(&mut face, &mut asked);
+            // Beside the column there is nothing to press.
+            let at = if on_continue { runs.at(egui::Id::new("setup-forward")) } else { egui::pos2(100.0, 300.0) };
+            runs.events.borrow_mut().push(egui::Event::PointerMoved(at));
+            frame_of(&mut face, &mut asked);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            runs.events.borrow_mut().push(button(true));
+            frame_of(&mut face, &mut asked);
+            assert!(face.wizard.editing.is_none(), "{said}: the press ends the name");
+            if !named {
+                answers.send(listing()).expect("the frame half listens");
+            }
+            runs.events.borrow_mut().push(button(false));
+            frame_of(&mut face, &mut asked);
+            assert_eq!(face.wizard.modal, Modal::None, "{said}: nothing under the click");
+            assert_eq!(face.wizard.queued, on_continue.then_some(Op::CommitFolders), "{said}: what the click was for");
+            frame_of(&mut face, &mut asked);
+            let up = matches!(&face.wizard.modal, Modal::Browser(b) if b.path == "/home/anna");
+            assert_eq!(up, !on_continue, "{said}: the browser, once the button is up");
+        }
     }
 
     /// The field with the keyboard in the egui view notes its caret on the
