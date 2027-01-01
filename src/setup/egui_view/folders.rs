@@ -141,8 +141,8 @@ pub(super) fn show(ui: &mut Ui, wizard: &mut Wizard, page: &Page) -> Drawn {
 /// as the boards' button cuts it and the kit cuts a name (the cells cut it
 /// plainly, its last letter touching the path: no gap in the cells, the
 /// columns' 16 points here). Its tooltip says what a click does, in the
-/// cells' words: rename it, or for a folder already on the server that it
-/// cannot be renamed here. Whether it was clicked.
+/// cells' words: rename it, or for a folder already on the server that its
+/// name stays. Whether it was clicked.
 fn name(ui: &Ui, row: &RowCtx, i: usize, folder: &Folder, page: &Page) -> bool {
     let pal = &page.pal;
     let cell = row.cell(0);
@@ -198,6 +198,7 @@ mod tests {
 
     use super::super::tests::{BOARD, Probe, color_of, drawn, has, key, tipped, wheel, wizard};
     use crate::gui::window::studio::{self, Pal};
+    use crate::kit::warned;
     use crate::setup::tests::LOCALE_LOCK;
     use crate::setup::{Act, Done, FolderCheck, Modal, Op, Wizard, ellipsize_path_start};
 
@@ -271,7 +272,7 @@ mod tests {
         let (out, _) = probe.settle(&mut wizard);
         assert_eq!(color_of(&out, "/home/anna/Music/Jazz"), Some(pal.gold), "the problem path in gold");
         assert_eq!(color_of(&out, "/home/anna/Music"), Some(pal.soft), "its parent plain");
-        let note = wizard.note.clone().expect("the gold note").0;
+        let note = warned(&wizard.said().expect("the gold warning").0);
         assert_eq!(color_of(&out, &note), Some(pal.gold), "and the status line says so: {note}");
         assert_eq!(color_of(&out, "CONTINUE"), Some(pal.on_accent), "checks advise: Continue stays live");
         // One gold LED, at the start of the problem row's FOLDER cell.
@@ -326,12 +327,14 @@ mod tests {
         assert_eq!(wizard.sel, None);
         let (_, shown) = probe.settle(&mut wizard);
         assert!(shown.caret.is_some(), "the field has the keyboard");
+        key(&mut wizard, KeyCode::Char('s'));
+        let _ = probe.settle(&mut wizard);
         // A row's cross removes it, the press keeping the draft first.
         probe.click(&mut wizard, nth("setup-remove", 2));
-        assert_eq!(wizard.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["music", "vinyl"]);
+        assert_eq!(wizard.folders.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["music", "vinyls"]);
         assert!(wizard.editing.is_none() && wizard.folders[1].named_by_user, "blur kept the draft");
-        // A folder already on the server takes no rename: the note says
-        // where to, and its tip.
+        // A folder already on the server takes no rename: the note says so,
+        // and its tip.
         wizard.folders[0].committed = true;
         let _ = probe.settle(&mut wizard);
         probe.click(&mut wizard, nth("setup-name", 0));

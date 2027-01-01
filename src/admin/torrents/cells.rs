@@ -554,32 +554,31 @@ fn draw_connect(frame: &mut Frame, room: &mut Room, column: Rect, c: &Connect) {
     room.cells.ui.click(https_at, Act::ConnectHttps);
 
     // The probe's answer, the form's own complaint, or qBittorrent's caveat.
-    let verdict: Option<(String, Style)> = if let Some(e) = &c.error {
-        Some((format!("{} {e}", g("−", "-")), Style::default().fg(th().gold)))
+    let rows = column.width as usize;
+    let gold = Style::default().fg(th().gold);
+    let verdict: Option<(Vec<String>, Style)> = if let Some(e) = &c.error {
+        Some((kit::warned_rows(e, rows), gold))
     } else {
         match &c.probe {
-            Some(Ok((version, rpc))) => Some((
-                format!(
-                    "{} {}",
-                    g("✓", "+"),
-                    t!(
-                        "tor.probe_ok",
-                        client = c.kind.label(),
-                        version = version,
-                        rpc = if rpc.is_empty() { String::new() } else { t!("tor.probe_rpc", n = rpc).to_string() }
-                    )
-                ),
-                Style::default().fg(th().ok),
-            )),
-            Some(Err(e)) => Some((format!("{} {}", g("−", "-"), t!("tor.probe_failed", err = e)), Style::default().fg(th().gold))),
-            None if c.kind == Kind::Qbittorrent => Some((t!("tor.csrf_note").to_string(), Style::default().fg(th().gold))),
+            Some(Ok((version, rpc))) => {
+                let words = t!(
+                    "tor.probe_ok",
+                    client = c.kind.label(),
+                    version = version,
+                    rpc = if rpc.is_empty() { String::new() } else { t!("tor.probe_rpc", n = rpc).to_string() }
+                );
+                Some((kit::wrap_whole(&format!("{} {words}", g("✓", "+")), rows), Style::default().fg(th().ok)))
+            }
+            Some(Err(e)) => Some((kit::warned_rows(&t!("tor.probe_failed", err = e), rows), gold)),
+            None if c.kind == Kind::Qbittorrent => Some((kit::warned_rows(&t!("tor.csrf_note"), rows), gold)),
             None => None,
         }
     };
-    if let Some((text, style)) = verdict
+    if let Some((said, style)) = verdict
         && y < column.bottom()
     {
-        frame.render_widget(Paragraph::new(Span::styled(text, style)).wrap(Wrap { trim: true }), Rect { x, y, width: column.width, height: 2.min(column.bottom() - y) });
+        let lines: Vec<Line> = said.into_iter().map(|row| Line::from(Span::styled(row, style))).collect();
+        frame.render_widget(Paragraph::new(lines), Rect { x, y, width: column.width, height: 2.min(column.bottom() - y) });
     }
     let by = column.bottom().saturating_sub(1).max(y + 2);
     if by < column.bottom() + 1 {
@@ -687,6 +686,9 @@ fn table_rows(
             );
         }
         draw_row(frame, room, i, rect, selected, hovered);
+        if room.filter_focus {
+            room.cells.ui.note_narrowed(rect);
+        }
         room.cells.ui.click(rect, Act::Select(i));
     }
     let bar = Rect { x: at.x + at.width, y: at.y, width: 1, height: visible as u16 };
@@ -768,8 +770,10 @@ fn draw_torrents(frame: &mut Frame, room: &mut Room, body: Rect) {
         ],
     );
     if let Some(err) = &room.list_error {
+        let rows = kit::warned_rows(&t!("tor.list_error", err = printable(err, 200)), table.width as usize);
+        let lines: Vec<Line> = rows.into_iter().map(|row| Line::from(Span::styled(row, Style::default().fg(th().gold)))).collect();
         frame.render_widget(
-            Paragraph::new(Span::styled(t!("tor.list_error", err = printable(err, 200)).to_string(), Style::default().fg(th().gold))).wrap(Wrap { trim: true }),
+            Paragraph::new(lines),
             Rect { x: table.x, y: rows_y, width: table.width, height: 2.min(table.bottom().saturating_sub(rows_y)) },
         );
         return;
@@ -1198,7 +1202,10 @@ fn draw_client(frame: &mut Frame, room: &mut Room, body: Rect) {
     if room.note.is_none() && room.busy.is_none() {
         let text = match (&room.status, room.status_at) {
             (Some(s), Some(at)) if s.connected => Some((ago_words("reachable", at.elapsed().as_secs() as i64), dim())),
-            (Some(s), _) => Some((t!("tor.note_unreachable", reason = printable(s.reason.as_deref().unwrap_or(""), 200)).to_string(), Style::default().fg(th().gold))),
+            (Some(s), _) => {
+                let words = t!("tor.note_unreachable", reason = printable(s.reason.as_deref().unwrap_or(""), 200));
+                Some((kit::warned(&words), Style::default().fg(th().gold)))
+            }
             _ => None,
         };
         if let Some((text, style)) = text {
@@ -1235,7 +1242,7 @@ fn draw_entry_modal(
         y += 1;
     }
     if let Some(e) = error {
-        frame.render_widget(Paragraph::new(Span::styled(format!("{} {}", g("−", "-"), clip(e, w.saturating_sub(2))), Style::default().fg(th().gold))), line(y));
+        frame.render_widget(Paragraph::new(Span::styled(clip(&kit::warned(e), w), Style::default().fg(th().gold))), line(y));
     }
     let by = inner.bottom().saturating_sub(1);
     let mut right = inner.right().saturating_sub(1);
@@ -1291,6 +1298,23 @@ mod tests {
 
     fn row(frame: &str, start: &str) -> String {
         frame.lines().find(|l| l.trim_start().starts_with(start)).map(str::to_string).unwrap_or_default()
+    }
+
+    /// The rows the filter narrows are noted while it has the keyboard, those
+    /// drawn and no more: the window lets go of letters still being composed as one
+    /// of them is pressed.
+    #[test]
+    fn the_rows_the_filter_narrows_are_noted_while_it_has_the_keyboard() {
+        let _en = english();
+        let mut room = connected();
+        draw(&mut room);
+        assert_eq!(room.cells.ui.narrowed(), None, "no field has the keyboard");
+        press(&mut room, KeyCode::Char('/'));
+        draw(&mut room);
+        let rows = room.cells.ui.clicks.iter().filter(|(_, act)| matches!(act, Act::Select(_))).map(|(rect, _)| *rect);
+        let rows = rows.reduce(|all, row| all.union(row));
+        assert!(rows.is_some_and(|rows| rows.height > 1), "{rows:?}");
+        assert_eq!(room.cells.ui.narrowed(), rows.map(crate::kit::Patch::from));
     }
 
     #[test]
@@ -1375,7 +1399,7 @@ mod tests {
         assert_eq!(room.connect.as_ref().map(|c| c.focused()), Some(CField::Host));
         press(&mut room, KeyCode::Enter);
         let frame = draw(&mut room);
-        assert!(frame.contains("− a host is needed"), "{frame}");
+        assert!(frame.contains("! a host is needed"), "{frame}");
         assert!(room.queued.is_none());
         type_text(&mut room, "127.0.0.1");
         press(&mut room, KeyCode::Tab); // port: digits only
@@ -1420,7 +1444,7 @@ mod tests {
             result: Ok(ProbeAnswer { ok: false, error: Some("connection_failed".into()), message: Some("connect ECONNREFUSED 127.0.0.1:9091".into()), ..Default::default() }),
         });
         let frame = draw(&mut room);
-        assert!(frame.contains("− connection failed: connect ECONNREFUSED 127.0.0.1:9091"), "{frame}");
+        assert!(frame.contains("! connection failed: connect ECONNREFUSED 127.0.0.1:9091"), "{frame}");
         assert_eq!(room.phase(), Phase::Connect, "nothing was saved");
         press(&mut room, KeyCode::Enter);
         room.queued = None;
@@ -1624,7 +1648,7 @@ mod tests {
         room.queued = None;
         room.apply(Done::Mapped { vpath: "vinyl".into(), result: Err(ApiError::Server { status: 422, message: "daemon free-space returned -1".into() }) });
         assert!(matches!(&room.modal, Modal::Mapping { error: Some(e), .. } if e.contains("daemon free-space returned -1")));
-        assert!(draw(&mut room).contains("− the daemon could not verify the path: server error 422"));
+        assert!(draw(&mut room).contains("! the daemon could not verify the path: server error 422"));
         room.queued = None;
         room.apply(Done::Mapped {
             vpath: "vinyl".into(),
@@ -2069,8 +2093,14 @@ mod tests {
         }
         press(&mut room, KeyCode::Tab);
         press(&mut room, KeyCode::Char('a'));
-        std::thread::sleep(Duration::from_millis(50));
-        room.absorb();
+        // (`listed` waits for the modal's question, which the typing has
+        // taken back.)
+        let until = Instant::now() + Duration::from_secs(10);
+        while !room.seed_listing.is_empty() && Instant::now() < until {
+            room.absorb();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(room.seed_listing.is_empty(), "the listing landed");
         let Modal::SeedPath { path, matches, asked, .. } = &room.modal else { panic!("the path modal") };
         assert!(path.value().ends_with("/a") && matches.is_empty() && asked.is_none(), "{}", path.value());
         // Tabs at a folder already being listed ask no second time; its
@@ -2103,6 +2133,28 @@ mod tests {
     /// The whole buffer as text, a row a line.
     fn text_of(buf: &Buffer) -> String {
         (buf.area.top()..buf.area.bottom()).map(|y| hosting::row(buf, y)).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The room's warnings, each in the gold behind one mark, a second row
+    /// in under the words; the gates, gold from the frame in, have none.
+    #[test]
+    fn every_warning_of_the_room_leads_with_its_mark() {
+        let _en = english();
+        let gold = |room: &mut Room| hosting::gold(&hosting::draw_hosted(room, (176, 46), DOCKED));
+        for (mut room, warning) in warned_rooms() {
+            let seen = gold(&mut room);
+            let rows: Vec<&str> = seen.iter().map(String::as_str).skip_while(|row| !row.starts_with('!')).collect();
+            let hung = rows.iter().skip(1).take_while(|row| row.starts_with("  "));
+            let whole = rows.iter().take(1).chain(hung).map(|row| row.trim()).collect::<Vec<_>>().join(" ");
+            assert_eq!(whole, warning, "{seen:?}");
+            assert_eq!(seen.iter().filter(|row| row.starts_with('!')).count(), 1, "{seen:?}");
+        }
+        for gate in [Modal::Disconnect, Modal::Remove(list().torrents[0].info_hash.clone())] {
+            let mut room = connected();
+            room.modal = gate;
+            let seen = gold(&mut room);
+            assert!(!seen.iter().any(|row| row.starts_with('!')), "{:?}: {seen:?}", room.modal);
+        }
     }
 
     #[test]

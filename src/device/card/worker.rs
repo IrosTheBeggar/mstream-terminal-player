@@ -33,7 +33,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::budget::{Budget, DEFAULT_MB, MB, PeerKey};
@@ -881,7 +881,11 @@ pub(crate) enum Event {
 /// never merely a reader: another card in that reader is its own subject
 /// (clause 53), with a key of its own, so nothing asked of a card taken out
 /// (a command from its tab, a late answer of its job) ever lands on the one
-/// put in after it.
+/// put in after it. One the OS lists before its serial has its path alone
+/// until that comes ([`Event::Rekeyed`]), as the next such card there will:
+/// what a job read of either is told apart by its slot ([`SlotKey`]), and
+/// who sends a command minds whose key the path is by then
+/// ([`Event::Gone`]).
 pub(crate) fn key_of(found: &Found) -> String {
     let path = found.volume.path.display().to_string();
     match &found.volume.serial {
@@ -922,11 +926,47 @@ pub(crate) fn listed(found: &Found) -> bool {
 
 // ── The link and the fold ───────────────────────────────────────────────────
 
+/// A slot's key, shared with what runs on its card: the answer of a job or
+/// a sync is heard under the key the card has by then, the one with its
+/// serial once that came ([`Event::Rekeyed`]). The key it was begun under
+/// may be another card's by then: the next one listed in that reader
+/// before its serial.
+#[derive(Clone)]
+pub(crate) struct SlotKey(Arc<Mutex<String>>);
+
+impl SlotKey {
+    fn new(key: &str) -> SlotKey {
+        SlotKey(Arc::new(Mutex::new(key.to_string())))
+    }
+
+    fn held(&self) -> MutexGuard<'_, String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The key as it is now.
+    fn now(&self) -> String {
+        self.held().clone()
+    }
+
+    fn is(&self, key: &str) -> bool {
+        *self.held() == key
+    }
+
+    /// Both are one slot's, not merely two that read the same.
+    fn same(&self, other: &SlotKey) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    fn set(&self, key: &str) {
+        *self.held() = key.to_string();
+    }
+}
+
 /// The worker's inbox: the page's commands, and its jobs' reports.
 pub(crate) enum In {
     Cmd(Cmd),
-    Job(String, JobDone),
-    RunEvent(String, RunEvent),
+    Job(SlotKey, JobDone),
+    RunEvent(SlotKey, RunEvent),
 }
 
 /// The page's way to the worker: a clone of its inbox's sender.
@@ -976,8 +1016,13 @@ pub(crate) struct Fold {
     /// them: the Settings sheet's From (clause 48).
     pub(crate) servers: Vec<ServerLink>,
     /// Each card given a new key ([`Event::Rekeyed`]), from its old one:
-    /// what holds a key follows it ([`Fold::key_now`]).
+    /// what holds a key follows it ([`Fold::key_now`]), until another card
+    /// is told under the old key and has it for its own.
     pub(crate) rekeyed: Vec<(String, String)>,
+    /// The keys of the cards put in with no serial since a page last looked:
+    /// each is its reader's path, and the lines the page has under it are of
+    /// the card that was there before.
+    pub(crate) put_in: Vec<String>,
 }
 
 impl Fold {
@@ -997,6 +1042,14 @@ impl Fold {
                 match self.cards.iter_mut().find(|c| c.key == card.key) {
                     Some(known) => *known = *card,
                     None => {
+                        // Its key is its own, whichever card had it before,
+                        // and with no serial so are the lines told under it.
+                        self.rekeyed.retain(|(from, _)| *from != card.key);
+                        if card.found.volume.serial.is_none() {
+                            self.logs.retain(|(key, _)| *key != card.key);
+                            self.put_in.retain(|key| *key != card.key);
+                            self.put_in.push(card.key.clone());
+                        }
                         self.cards.push(*card);
                         self.cards.sort_by_key(|c| c.drive().to_lowercase());
                     }
@@ -1011,6 +1064,15 @@ impl Fold {
             Event::Rekeyed { from, to } => {
                 if let Some(card) = self.cards.iter_mut().find(|c| c.key == from) {
                     card.key = to.clone();
+                }
+                // What no page has taken yet is told of it still.
+                let logs = self.logs.iter_mut().map(|(key, _)| key);
+                let notes = self.notes.iter_mut().filter_map(|note| match note {
+                    Note::Read { key } => Some(key),
+                    _ => None,
+                });
+                for key in logs.chain(notes).filter(|key| **key == from) {
+                    *key = to.clone();
                 }
                 self.rekeyed.push((from, to));
             }
@@ -1096,14 +1158,18 @@ pub(crate) fn spawn(setup: Setup) -> (Link, Receiver<Event>) {
     (link, events)
 }
 
-/// The one sync: its card and its stop.
+/// The one sync: its card, by its slot's key, and its stop. The slot may be
+/// given up since ([`Cmd::GiveUp`]): its card, put back, waits for the
+/// run's end, which comes under this key.
 struct Running {
-    key: String,
+    key: SlotKey,
     stop: Arc<AtomicBool>,
 }
 
 struct Slot {
     view: CardView,
+    /// The view's key, shared with its jobs and its sync.
+    key: SlotKey,
     /// Read again once the job on it is done.
     look_again: bool,
     /// Its look couldn't open the card: read again at the next look at the
@@ -1127,6 +1193,24 @@ struct Slot {
     deferred: Vec<Cmd>,
 }
 
+impl Slot {
+    fn new(view: CardView) -> Slot {
+        Slot {
+            key: SlotKey::new(&view.key),
+            view,
+            look_again: false,
+            reopen: false,
+            unopened: 0,
+            synced_with: None,
+            told: None,
+            retry: None,
+            tries: 0,
+            copies: Vec::new(),
+            deferred: Vec::new(),
+        }
+    }
+}
+
 struct Worker {
     setup: Setup,
     me: Sender<In>,
@@ -1137,9 +1221,9 @@ struct Worker {
     /// Syncs waiting their turn, with their gates' answers.
     queue: Vec<(String, Allow)>,
     quitting: bool,
-    /// Each slot given a new key, from its old one: a job's or a sync's
-    /// answer, or a command, under the old key reaches it
-    /// ([`Event::Rekeyed`]).
+    /// Each slot given a new key, from its old one ([`Event::Rekeyed`]): a
+    /// command sent under the old key reaches it, until another card is
+    /// listed there and has that key for its own.
     rekeyed: Vec<(String, String)>,
 }
 
@@ -1168,9 +1252,7 @@ impl Worker {
             }
             let wait = next_watch.saturating_duration_since(Instant::now());
             match inbox.recv_timeout(wait) {
-                Ok(In::Cmd(cmd)) => self.cmd(cmd),
-                Ok(In::Job(key, done)) => self.done(&rekeyed(&self.rekeyed, &key), done),
-                Ok(In::RunEvent(key, event)) => self.progress(&rekeyed(&self.rekeyed, &key), event),
+                Ok(message) => self.hear(message),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
@@ -1178,6 +1260,28 @@ impl Worker {
                 let _ = self.out.send(Event::Idle);
                 return;
             }
+        }
+    }
+
+    /// What came in: a command, or an answer, its card's by the key that
+    /// card has now. What a job read is its own slot's alone: with its card
+    /// taken out, the card at its key by then is the next one there, or
+    /// itself put back, and is read for itself. What a job did, or a run,
+    /// has that card read once more.
+    fn hear(&mut self, message: In) {
+        match message {
+            In::Cmd(cmd) => self.cmd(cmd),
+            In::Job(key, done) => {
+                let read = matches!(
+                    done,
+                    JobDone::Read(_) | JobDone::Looked(_) | JobDone::Unopened | JobDone::Fit(..)
+                );
+                // No slot's key is empty.
+                let its = !read || self.slots.iter().any(|s| s.key.same(&key));
+                let key = if its { key.now() } else { String::new() };
+                self.done(&key, done)
+            }
+            In::RunEvent(key, event) => self.progress(&key.now(), event),
         }
     }
 
@@ -1237,7 +1341,7 @@ impl Worker {
             let key = key_of(f);
             let back = self.slots.iter().position(|s| s.view.out && same_volume(f, &s.view.found));
             if let Some(at) = back {
-                let running = self.running.as_ref().is_some_and(|r| r.key == key);
+                let running = self.running.as_ref().is_some_and(|r| r.key.is(&key));
                 if running && self.slots[at].view.key == key {
                     self.slots[at].view.out = false;
                     self.told(&key);
@@ -1254,23 +1358,12 @@ impl Worker {
                 }
                 continue;
             }
-            let view = CardView::new(f.clone());
-            let accepted = f.accepted();
-            let slot = Slot {
-                view,
-                look_again: false,
-                reopen: false,
-                unopened: 0,
-                synced_with: None,
-                told: None,
-                retry: None,
-                tries: 0,
-                copies: Vec::new(),
-                deferred: Vec::new(),
-            };
-            self.slots.push(slot);
+            // The key is this card's from here on: a command under it goes
+            // no more to the card that had it before and was re-keyed.
+            self.rekeyed.retain(|(from, _)| *from != key);
+            self.slots.push(Slot::new(CardView::new(f.clone())));
             self.told(&key);
-            if accepted {
+            if f.accepted() {
                 self.tell(Event::Note(Note::PutIn { drive: drive_of(f) }));
                 self.look(&key);
             }
@@ -1280,8 +1373,9 @@ impl Worker {
 
     /// A card listed with no serial at first (Linux's lsblk may list a UUID
     /// late), its key its path alone, that `found` lists now with one: the
-    /// slot takes the key with the serial, and stays the same card, its run
-    /// and its queue place with it. Never one taken out, nor two of a kind.
+    /// slot takes the key with the serial, and stays the same card, its run,
+    /// its queue place and the commands put off on it with it. Never one
+    /// taken out, nor two of a kind.
     /// Only while it is the card the slot read: its root's card id, when the
     /// slot read one, else the listing's label and size ([`listed_alike`]).
     /// Another card in that reader by then is another card: the slot is
@@ -1313,8 +1407,13 @@ impl Worker {
         let slot = &mut self.slots[at];
         slot.view.key = key.clone();
         slot.view.found.volume.serial = found.volume.serial.clone();
-        if let Some(running) = self.running.as_mut().filter(|r| r.key == path) {
-            running.key = key.clone();
+        slot.key.set(&key);
+        for old in slot.deferred.iter_mut().filter_map(Cmd::key_mut) {
+            *old = key.clone();
+        }
+        // The run it waits for, begun on a slot given up since.
+        if let Some(running) = self.running.as_ref().filter(|r| r.key.is(&path)) {
+            running.key.set(&key);
         }
         for (k, _) in self.queue.iter_mut().filter(|(k, _)| *k == path) {
             *k = key.clone();
@@ -1329,7 +1428,7 @@ impl Worker {
     /// it, one that brings one stops asking), never while a run is bound to
     /// it, whose plan was made for the card as it was.
     fn seen_again(&mut self, key: &str, found: &Found) {
-        let running = self.running.as_ref().is_some_and(|r| r.key == key);
+        let running = self.running.as_ref().is_some_and(|r| r.key.is(key));
         let Some(slot) = self.slot(key) else { return };
         if running || slot.view.out || slot.view.found == *found {
             return;
@@ -1348,7 +1447,7 @@ impl Worker {
     }
 
     fn taken_out(&mut self, key: &str) {
-        let running = self.running.as_ref().is_some_and(|r| r.key == key);
+        let running = self.running.as_ref().is_some_and(|r| r.key.is(key));
         let Some(at) = self.slots.iter().position(|s| s.view.key == key) else { return };
         let drive = self.slots[at].view.drive();
         let card = self.slots[at].view.name().unwrap_or_else(|| drive.clone());
@@ -1401,12 +1500,10 @@ impl Worker {
     // ── Commands ────────────────────────────────────────────────────────────
 
     fn cmd(&mut self, mut cmd: Cmd) {
-        // Sent, or put off, under a key its card has had to give up since
-        // (its serial came): the command follows the card, or a press in
-        // that moment would be lost without a word.
-        if let Some(key) = cmd.key_mut()
-            && !self.slots.iter().any(|s| s.view.key == *key)
-        {
+        // Sent under a key its card has had to give up since (its serial
+        // came): the command follows the card, or a press in that moment
+        // would be lost without a word.
+        if let Some(key) = cmd.key_mut() {
             *key = rekeyed(&self.rekeyed, key);
         }
         // A job on a card waits for the one under way on it, a sync's too.
@@ -1419,7 +1516,7 @@ impl Worker {
             _ => None,
         };
         if let Some(key) = job_key {
-            let running = self.running.as_ref().is_some_and(|r| r.key == key);
+            let running = self.running.as_ref().is_some_and(|r| r.key.is(&key));
             if let Some(slot) = self.slot(&key)
                 && (slot.view.busy.is_some() || running)
             {
@@ -1478,14 +1575,14 @@ impl Worker {
             Cmd::DontWait { key } => {
                 self.queue.retain(|(k, _)| *k != key);
                 // A sync that started meanwhile is no longer waiting.
-                let running = self.running.as_ref().is_some_and(|r| r.key == key);
+                let running = self.running.as_ref().is_some_and(|r| r.key.is(&key));
                 if let Some(slot) = self.slot(&key).filter(|_| !running) {
                     slot.view.run = None;
                 }
                 self.told(&key);
             }
             Cmd::Stop { key } => {
-                if let Some(running) = self.running.as_ref().filter(|r| r.key == key) {
+                if let Some(running) = self.running.as_ref().filter(|r| r.key.is(&key)) {
                     running.stop.store(true, Ordering::SeqCst);
                     if let Some(slot) = self.slot(&key)
                         && let Some(run) = slot.view.run.as_mut()
@@ -1598,7 +1695,7 @@ impl Worker {
     where
         F: FnOnce(&dyn CardWrite, &Found, &dyn Home, Option<ServerLink>) -> JobDone + Send + 'static,
     {
-        let running = self.running.as_ref().is_some_and(|r| r.key == key);
+        let running = self.running.as_ref().is_some_and(|r| r.key.is(key));
         let Some(slot) = self.slot(key) else { return };
         // A card taken out is asked nothing until it is back (clause 53).
         if slot.view.out {
@@ -1611,11 +1708,11 @@ impl Worker {
             return;
         }
         slot.view.busy = Some(job);
-        let found = slot.view.found.clone();
+        let (found, its) = (slot.view.found.clone(), slot.key.clone());
         let link = slot.view.server.link().cloned();
         let (volumes, home) = (self.setup.volumes.clone(), self.setup.home.clone());
-        let (me, key) = (self.me.clone(), key.to_string());
-        self.told(&key);
+        let me = self.me.clone();
+        self.told(key);
         spawn_caught(JOB_THREAD, move || {
             // The card as it is now: its free space at the job's start.
             let done = unbroken(job, || {
@@ -1624,7 +1721,7 @@ impl Worker {
                     None => unopened(job),
                 }
             });
-            let _ = me.send(In::Job(key, done));
+            let _ = me.send(In::Job(its, done));
         });
     }
 
@@ -1640,16 +1737,16 @@ impl Worker {
     /// Reads the card, then asks its server what a sync would do.
     fn look(&mut self, key: &str) {
         let servers = self.servers.clone();
-        let take_over = self.slot(key).is_some_and(|s| s.view.take_over);
-        let serial = self.slot(key).and_then(|s| s.view.found.volume.serial.clone());
+        let Some(slot) = self.slot(key) else { return };
+        let (take_over, serial) = (slot.view.take_over, slot.view.found.volume.serial.clone());
+        let its = slot.key.clone();
         let me = self.me.clone();
-        let key_owned = key.to_string();
         self.job(key, Job::Look, move |card, now, home, _| {
             let facts = match read(card, &home.cards()) {
                 Ok(facts) => facts,
                 Err(e) => return JobDone::Read(Err(e)),
             };
-            let _ = me.send(In::Job(key_owned.clone(), JobDone::Read(Ok(Box::new(facts.clone())))));
+            let _ = me.send(In::Job(its, JobDone::Read(Ok(Box::new(facts.clone())))));
             let server = server_of(&facts, &servers, take_over);
             // A card its settings gave another server is asked as its
             // take-over would run.
@@ -1692,11 +1789,11 @@ impl Worker {
             self.told(key);
             return;
         };
-        let found = slot.view.found.clone();
+        let (found, its) = (slot.view.found.clone(), slot.key.clone());
         let picked = self.picked(key);
         let (volumes, home) = (self.setup.volumes.clone(), self.setup.home.clone());
-        let (me, key) = (self.me.clone(), key.to_string());
-        self.told(&key);
+        let me = self.me.clone();
+        self.told(key);
         // A fit is a read alone (a dry run): it runs beside another job. Its
         // free space is the card's now.
         spawn_caught(FIT_THREAD, move || {
@@ -1720,7 +1817,7 @@ impl Worker {
             };
             let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(fit));
             let next = next.unwrap_or_else(|_| Next::Refused(BROKE.into()));
-            let _ = me.send(In::Job(key, JobDone::Fit(seq, next)));
+            let _ = me.send(In::Job(its, JobDone::Fit(seq, next)));
         });
     }
 
@@ -1784,18 +1881,18 @@ impl Worker {
     }
 
     fn eject(&mut self, key: &str) {
-        let running = self.running.as_ref().is_some_and(|r| r.key == key);
+        let running = self.running.as_ref().is_some_and(|r| r.key.is(key));
         let Some(slot) = self.slot(key) else { return };
         if running || slot.view.busy.is_some() || slot.view.out {
             return;
         }
         slot.view.busy = Some(Job::Eject);
-        let found = slot.view.found.clone();
-        let (volumes, me, key) = (self.setup.volumes.clone(), self.me.clone(), key.to_string());
-        self.told(&key);
+        let (found, its) = (slot.view.found.clone(), slot.key.clone());
+        let (volumes, me) = (self.setup.volumes.clone(), self.me.clone());
+        self.told(key);
         spawn_caught(EJECT_THREAD, move || {
             let done = unbroken(Job::Eject, || JobDone::Ejected(volumes.eject(&found)));
-            let _ = me.send(In::Job(key, done));
+            let _ = me.send(In::Job(its, done));
         });
     }
 
@@ -1822,7 +1919,7 @@ impl Worker {
             return;
         }
         let allow = self.answers_for(key, allow);
-        let running_here = self.running.as_ref().is_some_and(|r| r.key == key);
+        let running_here = self.running.as_ref().is_some_and(|r| r.key.is(key));
         let another = self.running.is_some();
         let started = self.setup.home.now();
         let accepted: Vec<PathBuf> = self
@@ -1857,17 +1954,17 @@ impl Worker {
         slot.view.ended = None;
         slot.view.gate = None;
         slot.view.run = Some(Run { phase: Phase::Listing, started, ..Run::default() });
-        let found = slot.view.found.clone();
+        let (found, its) = (slot.view.found.clone(), slot.key.clone());
         let stop = Arc::new(AtomicBool::new(false));
-        self.running = Some(Running { key: key.to_string(), stop: stop.clone() });
+        self.running = Some(Running { key: its.clone(), stop: stop.clone() });
         let (volumes, home) = (self.setup.volumes.clone(), self.setup.home.clone());
-        let (me, key) = (self.me.clone(), key.to_string());
-        self.told(&key);
+        let me = self.me.clone();
+        self.told(key);
         spawn_caught(SYNC_THREAD, move || {
             let (volumes, home) = (&*volumes, &*home);
             let on = Card { found: &found, volumes, home, link: &link, facts: &facts, picked: &picked };
             // A sync that breaks ends with why, never "running" for ever.
-            let run = std::panic::AssertUnwindSafe(|| run_sync(&on, &allow, stop.clone(), accepted, &me, &key));
+            let run = std::panic::AssertUnwindSafe(|| run_sync(&on, &allow, stop.clone(), accepted, &me, &its));
             let finished = std::panic::catch_unwind(run).unwrap_or_else(|_| Finished {
                 synced: None,
                 why: Some(BROKE.into()),
@@ -1875,7 +1972,7 @@ impl Worker {
                 removal_libs: Vec::new(),
                 stopped: false,
             });
-            let _ = me.send(In::Job(key, JobDone::Synced(Box::new(finished))));
+            let _ = me.send(In::Job(its, JobDone::Synced(Box::new(finished))));
         });
     }
 
@@ -1961,7 +2058,7 @@ impl Worker {
         if let Some(item) = log {
             self.tell(Event::Log { key: key.to_string(), item });
         }
-        if asks_out && let Some(running) = self.running.as_ref().filter(|r| r.key == key) {
+        if asks_out && let Some(running) = self.running.as_ref().filter(|r| r.key.is(key)) {
             running.stop.store(true, Ordering::SeqCst);
         }
     }
@@ -2143,7 +2240,7 @@ impl Worker {
         }
         let again = self.slot(key).is_some_and(|s| s.look_again && s.view.busy.is_none());
         self.next_in_queue();
-        if again && self.running.as_ref().is_none_or(|r| r.key != key) {
+        if again && self.running.as_ref().is_none_or(|r| !r.key.is(key)) {
             if let Some(slot) = self.slot(key) {
                 slot.look_again = false;
             }
@@ -2840,7 +2937,7 @@ fn run_sync(
     stop: Arc<AtomicBool>,
     accepted: Vec<PathBuf>,
     me: &Sender<In>,
-    key: &str,
+    its: &SlotKey,
 ) -> Finished {
     let Card { found, volumes, home, link, facts, picked } = *on;
     let failed = |why: String| Finished {
@@ -2892,7 +2989,7 @@ fn run_sync(
     let mut envs = home.envs();
     let space = now.volume.space;
     let mut say = |event: RunEvent| {
-        let _ = me.send(In::RunEvent(key.to_string(), event));
+        let _ = me.send(In::RunEvent(its.clone(), event));
     };
     let (plays, reached, envs) = (home.plays(), link.reached(), &mut *envs);
     let synced =

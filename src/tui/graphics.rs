@@ -1379,7 +1379,7 @@ mod native {
                     .unwrap();
                 let cached = start.elapsed();
                 eprintln!("  and {cached:?} for the same cover again");
-                assert!(cached < encode, "{protocol:?}: the cache saved nothing");
+                assert_eq!(graphics.encodes(), 1, "{protocol:?}: the cache saved nothing");
             }
         }
 

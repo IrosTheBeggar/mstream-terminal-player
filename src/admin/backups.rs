@@ -1202,6 +1202,13 @@ fn status_word(status: &str) -> String {
     .to_string()
 }
 
+/// Whether a run went wrong: its story is told in gold, behind a warning's
+/// mark. One still going, or in a state this build does not know, warns of
+/// nothing.
+fn troubled(status: &str) -> bool {
+    matches!(status, "failed" | "partial" | "skipped")
+}
+
 /// The webapp's formatRunSummary: each non-zero count, or "no changes".
 fn run_summary(run: &BackupRun) -> String {
     let mut parts = Vec::new();
@@ -1270,10 +1277,13 @@ mod tests {
     }
 
     pub(super) fn run(status: &str, ago: i64, copied: u64, unchanged: u64, trashed: u64, bytes: u64, error: Option<&str>) -> BackupRun {
+        // The clock is read once: a second may pass between two reads, and
+        // the run is a second longer then.
+        let started = unix_now() - ago;
         BackupRun {
             id: 7,
-            started_at: sqlite_at(unix_now() - ago),
-            finished_at: Some(sqlite_at(unix_now() - ago + 134)),
+            started_at: sqlite_at(started),
+            finished_at: Some(sqlite_at(started + 134)),
             status: status.into(),
             trigger_reason: Some(if status == "failed" { "daily".into() } else { "after-scan".into() }),
             files_copied: copied,
@@ -1323,6 +1333,26 @@ mod tests {
         room.queued = None;
         room.busy = None;
         room.apply(loaded(dests(), BackupStatus::default()));
+        room
+    }
+
+    /// The add form, or the edit form, with both of its warnings up: the
+    /// destination's, in two rows, and the form's own.
+    pub(super) fn warned_form(editing: bool) -> Form {
+        let mut form = if editing { Form::edit(&dests()[1]) } else { Form::add(&[("music".into(), 10)], &defaults()) };
+        form.dest = Input::new("/Volumes/Backup/pods".into());
+        form.checked_for = "/Volumes/Backup/pods".into();
+        let warnings = vec!["Destination does not exist yet. It will be created on the first backup run.".into()];
+        form.check = Some(PathCheck { ok: true, warnings, ..Default::default() });
+        form.error = Some("the hour is 0 to 23".into());
+        form
+    }
+
+    /// Podcasts' history of one run in `status`, open over the room.
+    pub(super) fn one_run(status: &str) -> Room {
+        let mut room = idle();
+        let runs = vec![run(status, 3 * 3600, 4, 0, 0, 0, None)];
+        room.modal = Modal::History { dest: Box::new(dests().remove(1)), runs, loaded: true, sel: 0 };
         room
     }
 

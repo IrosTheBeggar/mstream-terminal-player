@@ -9,8 +9,8 @@
 //!
 //! The rule the shaper keeps: a room failure stays in the room's event. It
 //! returns `Err` only for a 401, which is the session's problem and goes
-//! out as `Event::Unauthorized`; anything else becoming `Event::Error`
-//! would clear Discover's waits.
+//! out as `Event::Unauthorized`; anything else would become an
+//! `Event::Failed`, which is said in the bar and ends no wait of the room's.
 
 use serde_json::Value;
 

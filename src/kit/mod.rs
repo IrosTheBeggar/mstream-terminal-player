@@ -270,6 +270,49 @@ struct RegionReg<A> {
     act: Rc<dyn Fn(Grip, Position) -> A>,
 }
 
+/// A part of the screen measured in cells, its edges inside one where a page
+/// that is drawn in points has them: the foot of a field and the first row under
+/// it may share a cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Patch {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl From<Rect> for Patch {
+    fn from(cells: Rect) -> Patch {
+        let [left, top, right, bottom] = [cells.left(), cells.top(), cells.right(), cells.bottom()].map(f32::from);
+        Patch { left, top, right, bottom }
+    }
+}
+
+impl Patch {
+    /// Whether the point at column `x` and row `y` is on it, half a cell past a
+    /// cell's edges being its middle.
+    // Only the window asks: its pointer is on a pixel, a terminal's in a cell.
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub fn holds(&self, (x, y): (f32, f32)) -> bool {
+        (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
+    }
+
+    fn union(self, other: Patch) -> Patch {
+        Patch {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+}
+
+/// The middle of a cell, as [`Patch::holds`] takes it.
+#[cfg(test)]
+pub(crate) fn middle_of(cell: Position) -> (f32, f32) {
+    (f32::from(cell.x) + 0.5, f32::from(cell.y) + 0.5)
+}
+
 /// The per-screen interaction state. Rebuild the registries every frame
 /// ([`Surface::begin_frame`], then widget calls); the input state
 /// (pointer, dwell, capture) lives across frames.
@@ -287,6 +330,10 @@ pub struct Surface<A> {
     pub pointer: Option<Position>,
     /// The tip target the pointer is resting on, and since when.
     dwell: Option<(Rect, String, Instant)>,
+    /// The frame last drawn showed a ripe tooltip of a target it no longer
+    /// has, or of one whose words are others now ([`Surface::dwell_tick`]):
+    /// the next one takes it down, or says the new ones.
+    tip_gone: bool,
     bars: Vec<BarReg<A>>,
     /// An active thumb drag: index into this frame's `bars`.
     drag: Option<usize>,
@@ -361,6 +408,9 @@ pub struct Surface<A> {
     /// candidate list here. A field under a modal may still draw its caret
     /// (and keep the blink's clock), but the modal owns the keys.
     caret_at: Option<Position>,
+    /// The rows that field narrows with every letter, noted as they are drawn
+    /// ([`Self::note_narrowed`]) and cleared with `caret_at`.
+    narrowed: Option<Patch>,
     /// How many times `caret_at` was set or cleared (see
     /// [`Self::caret_seq`]), wrapping.
     caret_seq: u32,
@@ -395,6 +445,7 @@ impl<A> Default for Surface<A> {
             tips: Vec::new(),
             pointer: None,
             dwell: None,
+            tip_gone: false,
             bars: Vec::new(),
             drag: None,
             regions: Vec::new(),
@@ -414,6 +465,7 @@ impl<A> Default for Surface<A> {
             caret_drawn: false,
             drawn_at: None,
             caret_at: None,
+            narrowed: None,
             caret_seq: 0,
             composition: String::new(),
             cleared: 0,
@@ -433,6 +485,7 @@ impl<A: Clone> Surface<A> {
         self.banded.clear();
         self.clear_registries();
         self.cleared = 0;
+        self.tip_gone = false;
         self.drawn_at = Some(Instant::now());
     }
 
@@ -493,14 +546,14 @@ impl<A: Clone> Surface<A> {
 
     /// Whether the last frame is out of date on time alone, with nothing
     /// having happened: the caret it drew has blinked since, a tooltip has
-    /// ripened since, or an overlay came or went in it — the frame after
-    /// one repaints the pictures beneath it (see `overlays`). A loop that
-    /// skips unchanged frames draws when this says so (performance audit
-    /// #102); anything else that changes a frame is an input, an answer or
-    /// a timer of the loop's own.
+    /// ripened since or lost its target in it, or an overlay came or went
+    /// in it — the frame after one repaints the pictures beneath it (see
+    /// `overlays`). A loop that skips unchanged frames draws when this says
+    /// so (performance audit #102); anything else that changes a frame is
+    /// an input, an answer or a timer of the loop's own.
     pub fn stale(&self) -> bool {
         let Some(drawn) = self.drawn_at else { return true };
-        if self.overlays != self.covered {
+        if self.tip_gone || self.overlays != self.covered {
             return true;
         }
         let now = Instant::now();
@@ -592,6 +645,7 @@ impl<A: Clone> Surface<A> {
         self.contexts.clear();
         self.caret_drawn = false;
         self.caret_at = None;
+        self.narrowed = None;
         self.caret_seq = self.caret_seq.wrapping_add(1);
     }
 
@@ -655,7 +709,20 @@ impl<A: Clone> Surface<A> {
     /// keeps its rhythm.
     pub fn modal_over(&mut self) {
         self.caret_at = None;
+        self.narrowed = None;
         self.caret_seq = self.caret_seq.wrapping_add(1);
+    }
+
+    /// Rows of the list that the field with the keyboard narrows with every
+    /// letter, as this frame draws them: a row, or all of them at once.
+    pub fn note_narrowed(&mut self, rows: impl Into<Patch>) {
+        let rows = rows.into();
+        self.narrowed = Some(self.narrowed.map_or(rows, |noted| noted.union(rows)));
+    }
+
+    /// Those rows, all of them, while a field has the keyboard.
+    pub fn narrowed(&self) -> Option<Patch> {
+        self.caret_at.and(self.narrowed)
     }
 
     /// How many times the caret's cell was set or cleared: by a field's
@@ -951,6 +1018,7 @@ impl<A: Clone> Surface<A> {
     /// moment the pointer leaves. Call once per event-loop pass, after
     /// the frame was drawn.
     pub fn dwell_tick(&mut self) {
+        let shown = self.ripe_tooltip().map(|(rect, text)| (rect, text.to_string()));
         let tip = self
             .pointer
             .and_then(|p| self.tips.iter().find(|(rect, _)| rect.contains(p)).cloned());
@@ -961,12 +1029,18 @@ impl<A: Clone> Surface<A> {
             (Some((rect, text)), _) => Some((rect, text, Instant::now())),
             (None, _) => None,
         };
+        self.tip_gone = shown.is_some_and(|(was, said)| {
+            self.dwell.as_ref().is_none_or(|(rect, text, _)| *rect != was || *text != said)
+        });
     }
 
-    /// The tooltip to draw this frame, if the dwell has matured.
+    /// The tooltip to draw this frame, if the dwell has matured and the
+    /// pointer still rests on its target: the dwell is advanced after the
+    /// frame, so the frame a move draws would show the tip it just left.
     pub fn ripe_tooltip(&self) -> Option<(Rect, &str)> {
         let (rect, text, since) = self.dwell.as_ref()?;
-        (since.elapsed() >= TIP_DELAY).then_some((*rect, text.as_str()))
+        let resting = self.pointer.is_some_and(|p| rect.contains(p));
+        (resting && since.elapsed() >= TIP_DELAY).then_some((*rect, text.as_str()))
     }
 
     /// Typing dismisses a tooltip (the dwell re-arms if the pointer just
@@ -1213,12 +1287,25 @@ pub fn modal_frame_anchored(
 }
 
 /// Wipe `rect` back to bare ground: `Clear`, then the fixed scheme's
-/// ground repainted where the window's ground is owned — the first two
-/// steps of [`frame_at`], without the border. A shell hosting another
-/// page's drawing calls it over whatever that page must not have touched,
-/// so a row the page wrote past its area never reaches the screen.
+/// ground repainted where the window's ground is owned — the first steps
+/// of [`frame_at`], without the border. A letter two cells wide that
+/// starts just left of `rect` and reaches into it goes too: a terminal
+/// draws nothing in its second cell, so a border there had a hole. A shell
+/// hosting another page's drawing calls it over whatever that page must
+/// not have touched, so a row the page wrote past its area never reaches
+/// the screen.
 pub fn blank(frame: &mut Frame, rect: Rect) {
     frame.render_widget(Clear, rect);
+    if let Some(x) = rect.x.checked_sub(1) {
+        let buffer = frame.buffer_mut();
+        for y in rect.top()..rect.bottom() {
+            if let Some(cell) = buffer.cell_mut((x, y)).filter(|cell| width(cell.symbol()) > 1) {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+    // Clear resets cells to the terminal default — repaint the ground so
+    // the interior matches the fixed scheme (when it is owned).
     if let Some(ground) = th().ground.filter(|_| theme::ground_owned()) {
         frame.render_widget(
             Block::default().style(Style::default().bg(ground).fg(th().text)),
@@ -1228,18 +1315,10 @@ pub fn blank(frame: &mut Frame, rect: Rect) {
 }
 
 /// A frame where the caller puts it — a dropdown under its control, a
-/// modal at its computed spot: `Clear`, the ground repainted, a Rounded
-/// border in `color`. Returns the inner rect.
+/// modal at its computed spot: wiped ([`blank`]), a Rounded border in
+/// `color`. Returns the inner rect.
 pub fn frame_at(frame: &mut Frame, rect: Rect, color: Color) -> Rect {
-    frame.render_widget(Clear, rect);
-    // Clear resets cells to the terminal default — repaint the ground so
-    // the interior matches the fixed scheme (when it is owned).
-    if let Some(ground) = th().ground.filter(|_| theme::ground_owned()) {
-        frame.render_widget(
-            Block::default().style(Style::default().bg(ground).fg(th().text)),
-            rect,
-        );
-    }
+    blank(frame, rect);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -1600,6 +1679,35 @@ pub fn wrap_whole(text: &str, width: usize) -> Vec<String> {
     wrap_at(text, width, true)
 }
 
+/// What leads a warning, a line in the gold: every one, in either face
+/// (the 2026-12-01 ruling). The code puts it on as it draws; the languages'
+/// words, what is stored and a cut line's tooltip never have it.
+pub const WARN: &str = "! ";
+
+/// The cells [`WARN`] takes from the words' room.
+pub const WARN_W: usize = 2;
+
+/// A warning's words on one row, behind [`WARN`]; none where there are
+/// none, for a form draws its error whether it has one or not. Cut after
+/// this, never before: the mark is the line's.
+pub fn warned(words: &str) -> String {
+    if words.is_empty() { String::new() } else { format!("{WARN}{words}") }
+}
+
+/// A warning's rows, wrapped (and capped) by its caller to [`WARN_W`] less
+/// than the room: the first behind [`WARN`], the others in under its words.
+pub fn hung(rows: Vec<String>) -> Vec<String> {
+    let lead = |(i, row): (usize, String)| if i == 0 { warned(&row) } else { " ".repeat(WARN_W) + &row };
+    rows.into_iter().enumerate().map(lead).collect()
+}
+
+/// A warning wrapped whole to `room` cells ([`wrap_whole`]), its mark among
+/// them; no rows where it has no words. They are lines ready to draw: a
+/// paragraph that trims would take the blanks of those after the first.
+pub fn warned_rows(words: &str, room: usize) -> Vec<String> {
+    hung(wrap_whole(words, room.saturating_sub(WARN_W).max(1)))
+}
+
 fn wrap_at(text: &str, width: usize, hard_break: bool) -> Vec<String> {
     use unicode_segmentation::UnicodeSegmentation;
     let mut lines = Vec::new();
@@ -1692,13 +1800,7 @@ pub fn draw_tooltip(frame: &mut Frame, area: Rect, target: Rect, text: &str) -> 
     let w = lines.iter().map(|l| width(l)).max().unwrap_or(0) as u16 + 4;
     let h = lines.len() as u16 + 2;
     let rect = tooltip_rect(area, target, w, h);
-    frame.render_widget(Clear, rect);
-    if let Some(ground) = th().ground.filter(|_| theme::ground_owned()) {
-        frame.render_widget(
-            Block::default().style(Style::default().bg(ground).fg(th().text)),
-            rect,
-        );
-    }
+    blank(frame, rect);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -2078,6 +2180,36 @@ mod tests {
         assert!(lines.iter().all(|l| width(l) <= 79), "{lines:?}");
         assert_eq!(lines.join(" "), text);
         assert_eq!(wrap_words("one two three", 7), vec!["one two", "three"], "a Latin line is as it was");
+    }
+
+    /// A form draws its error every frame, empty as a rule: a mark before no
+    /// words would stand under a field that is fine.
+    #[test]
+    fn a_warning_with_no_words_has_no_mark() {
+        assert_eq!(warned(""), "");
+        assert!(hung(Vec::new()).is_empty() && warned_rows("", 40).is_empty() && warned_rows(" ", 40).is_empty());
+        assert_eq!(warned("no answer"), "! no answer");
+    }
+
+    /// The first row alone has the mark, the others stand under the words,
+    /// none past the room and nothing lost. A second mark would read as a
+    /// second warning. Japanese and Chinese have no blanks to break at, so a
+    /// wrap by words left them on one row, cut at the room's end.
+    #[test]
+    fn a_warning_is_led_once_and_hangs_under_its_words_in_every_language() {
+        assert_eq!(warned_rows("the server did not answer", 12), ["! the server", "  did not", "  answer"]);
+        let packed = |text: &str| text.split_whitespace().collect::<String>();
+        for code in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
+            let words = rust_i18n::t!("gui.discover.turned_off", locale = code).repeat(4);
+            for room in [20, 47, 79] {
+                let rows = warned_rows(&words, room);
+                assert!(rows.len() > 1 && rows.iter().all(|row| width(row) <= room), "{code} at {room}: {rows:?}");
+                assert!(rows[0].starts_with(WARN) && !rows[0].starts_with("!  "), "{code} at {room}: {rows:?}");
+                assert!(rows[1..].iter().all(|row| row.starts_with("  ") && !row.starts_with("   ")), "{code} at {room}: {rows:?}");
+                let said: String = rows.iter().map(|row| &row[WARN_W..]).collect();
+                assert_eq!(packed(&said), packed(&words), "{code} at {room}: nothing lost");
+            }
+        }
     }
 
     #[test]
@@ -2495,6 +2627,34 @@ mod tests {
         assert_eq!(s.caret_seq(), 0, "it wraps");
     }
 
+    /// The rows a field narrows are told as one patch, however many times they
+    /// were noted, while a field has the keyboard; a modal laid over them and the
+    /// next frame drop them, so a modal's own field narrows none of them. A list
+    /// drawn in points ends inside a cell, and has none of the rest of it.
+    #[test]
+    fn the_rows_a_field_narrows_are_told_while_it_has_the_keyboard() {
+        let mut s: Surface<i32> = Surface::new();
+        let row = |y| Rect { x: 4, y, width: 20, height: 1 };
+        let both = |s: &mut Surface<i32>| {
+            s.note_narrowed(row(6));
+            s.note_narrowed(row(7));
+        };
+        both(&mut s);
+        assert_eq!(s.narrowed(), None, "no field has the keyboard");
+        s.note_caret(Position { x: 7, y: 3 });
+        assert_eq!(s.narrowed(), Some(Patch { left: 4.0, top: 6.0, right: 24.0, bottom: 8.0 }));
+        s.note_narrowed(Patch { left: 5.0, top: 5.75, right: 24.5, bottom: 6.0 });
+        let rows = s.narrowed().expect("all of them");
+        assert!([(4.0, 5.75), (24.4, 7.9)].iter().all(|at| rows.holds(*at)), "{rows:?}");
+        assert!(![(4.0, 5.7), (3.9, 6.5), (24.5, 6.5), (4.0, 8.0)].iter().any(|at| rows.holds(*at)), "{rows:?}");
+        for (over, drop) in [("a modal", Surface::modal_over as fn(&mut Surface<i32>)), ("a frame", Surface::begin_frame)] {
+            drop(&mut s);
+            s.note_caret(Position { x: 9, y: 9 });
+            assert_eq!(s.narrowed(), None, "{over}");
+            both(&mut s);
+        }
+    }
+
     /// A hosted page's focused field ([`field_display`]): while nothing is
     /// composing the line is the one [`input_display`] draws, and the cell
     /// noted holds the caret wherever the window over a long value stands;
@@ -2612,6 +2772,80 @@ mod tests {
         assert!(s.stale(), "it just left: the pictures beneath come back next frame");
         s.begin_frame();
         assert!(!s.stale());
+    }
+
+    /// A tooltip "hides the instant the pointer leaves" (ui-kit.md,
+    /// Tooltip). The dwell is advanced after the frame, so the frame a move
+    /// draws holds back the tip the pointer just left; and where the page
+    /// turned under a pointer at rest, the frame that showed a tip of
+    /// something it no longer has is out of date at once. A loop that skips
+    /// unchanged frames left either one standing for up to a second.
+    #[test]
+    fn a_tooltip_goes_with_the_pointer_and_with_its_target() {
+        let tip = Rect { x: 1, y: 1, width: 4, height: 1 };
+        let ripe = || {
+            let mut s: Surface<i32> = Surface::new();
+            s.begin_frame();
+            s.tip(tip, "a tip");
+            s.pointer = Some(Position { x: 2, y: 1 });
+            s.dwell_tick();
+            s.dwell_backdate(TIP_DELAY);
+            s.begin_frame();
+            s.tip(tip, "a tip");
+            assert!(s.ripe_tooltip().is_some(), "ripe, and drawn");
+            s.dwell_tick();
+            assert!(!s.stale(), "it stands as long as the pointer does");
+            s
+        };
+        // Moved within the target: it stays.
+        let mut s = ripe();
+        s.motion(Position { x: 4, y: 1 });
+        assert!(s.ripe_tooltip().is_some());
+        // Moved off it: the frame that move draws is without it, and owes
+        // no other.
+        s.motion(Position { x: 5, y: 1 });
+        s.begin_frame();
+        s.tip(tip, "a tip");
+        assert!(s.ripe_tooltip().is_none(), "the pointer has left");
+        s.dwell_tick();
+        assert!(!s.stale(), "nothing to take down");
+        // Moved onto another target: the new one's dwell starts over.
+        let mut s = ripe();
+        let other = Rect { x: 9, y: 1, width: 4, height: 1 };
+        s.motion(Position { x: 10, y: 1 });
+        s.begin_frame();
+        s.tip(tip, "a tip");
+        s.tip(other, "another");
+        assert!(s.ripe_tooltip().is_none());
+        s.dwell_tick();
+        assert!(s.ripe_tooltip().is_none() && !s.stale());
+        // The target gone from under a pointer that never moved.
+        let mut s = ripe();
+        s.begin_frame();
+        s.dwell_tick();
+        assert!(s.ripe_tooltip().is_none());
+        assert!(s.stale(), "that frame may have shown it: the next takes it down");
+        s.begin_frame();
+        s.dwell_tick();
+        assert!(!s.stale(), "once");
+        // Rows that slide under it: another's where the last one was, and
+        // that frame said the last one's words.
+        let mut s = ripe();
+        s.begin_frame();
+        s.tip(tip, "another");
+        s.dwell_tick();
+        assert!(s.stale(), "the next says the new one's");
+        s.begin_frame();
+        s.tip(tip, "another");
+        assert_eq!(s.ripe_tooltip(), Some((tip, "another")));
+        s.dwell_tick();
+        assert!(!s.stale(), "once");
+        // Or one of another size, whose dwell starts over.
+        let mut s = ripe();
+        s.begin_frame();
+        s.tip(Rect { width: 6, ..tip }, "a longer one");
+        s.dwell_tick();
+        assert!(s.stale() && s.ripe_tooltip().is_none());
     }
 
     #[test]
@@ -2837,6 +3071,57 @@ mod tests {
         let short = Rect { x: 17, y: 1, width: 83, height: 17 };
         let r = modal_rect(short, 84, 22, 22);
         assert_eq!(r, Rect { x: 19, y: 2, width: 79, height: 15 }, "a form taller and wider than the area clamps inside it");
+    }
+
+    /// Over a page of letters two cells wide the left side of a window, a
+    /// tooltip or a band falls on the second cell of some, where a terminal
+    /// draws the letter and never the side: it had a hole there. What the
+    /// terminal gets has the whole side, and the letters clear of it.
+    #[test]
+    fn a_boxs_side_stands_whole_over_a_page_of_wide_letters() {
+        // What a terminal holds once `draw` has gone over the page.
+        let over = |draw: &dyn Fn(&mut Frame) -> Rect| {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+            let mut rect = Rect::default();
+            terminal
+                .draw(|frame| {
+                    let page = vec![Line::from("\u{63a5}\u{7d9a}\u{4e2d}".repeat(10)); 12];
+                    frame.render_widget(Paragraph::new(page), frame.area());
+                    rect = draw(frame);
+                })
+                .unwrap();
+            (rect, terminal.backend().buffer().clone())
+        };
+        let mut met = [0; 2];
+        for x in 10..14 {
+            let window = |frame: &mut Frame| {
+                let rect = Rect { x, y: 3, width: 20, height: 5 };
+                frame_at(frame, rect, Color::Blue);
+                rect
+            };
+            let tooltip = |frame: &mut Frame| {
+                let area = frame.area();
+                draw_tooltip(frame, area, Rect { x: x + 10, y: 3, width: 4, height: 1 }, "a word")
+            };
+            for (what, (rect, got)) in [("a window", over(&window)), ("a tooltip", over(&tooltip))] {
+                let side = |x: u16| (rect.top()..rect.bottom()).map(|y| got[(x, y)].symbol().to_string()).collect::<String>();
+                let sides = format!("\u{256d}{}\u{2570}", "\u{2502}".repeat(usize::from(rect.height) - 2));
+                assert_eq!(side(rect.x), sides, "{what} at {}: its side", rect.x);
+                // The page's letters start on the even columns.
+                let clear = rect.x % 2 == 0;
+                met[usize::from(clear)] += 1;
+                let letter = got[(rect.x - if clear { 2 } else { 1 }, rect.y)].symbol().to_string();
+                assert_eq!(width(&letter) > 1, clear, "{what} at {}: {letter:?} beside it", rect.x);
+            }
+            let band = |frame: &mut Frame| {
+                let rect = Rect { x, y: 3, width: 20, height: 5 };
+                blank(frame, rect);
+                rect
+            };
+            let (rect, got) = over(&band);
+            assert!((rect.top()..rect.bottom()).all(|y| x % 2 == 0 || got[(x - 1, y)].symbol() == " "), "a band at {x}: no letter reaches into it");
+        }
+        assert!(met.iter().all(|n| *n >= 2), "both kinds of column were met: {met:?}");
     }
 
     /// A mark survives nothing: a layer that drops the registries after it

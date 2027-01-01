@@ -495,8 +495,8 @@ fn the_seek_row_agrees_with_its_times_and_previews_the_press() {
 }
 
 /// The note slot: the shell's note before the App's, in the shell's tone;
-/// the App's in its kind's tone, every one of the five; a long one cut with
-/// an ellipsis inside the slot.
+/// the App's in its kind's tone, every one of the five, an error of either
+/// behind its "! "; a long one cut with an ellipsis inside the slot.
 #[test]
 fn the_note_slot_says_the_shells_note_first_and_each_tone_in_its_colour() {
     let _en = crate::setup::tests::in_locale("en");
@@ -511,17 +511,17 @@ fn the_note_slot_says_the_shells_note_first_and_each_tone_in_its_colour() {
     assert!(note.contains(at.center()) && (at.min.x - note.min.x).abs() <= 0.5, "in the slot: {at:?} of {note:?}");
     assert!(!p.has("copying Borrowed Tapes…"), "it outranks the App's");
     gui.note = Some(("the visualizer window could not open".into(), true));
-    assert_eq!(paint(&mut gui).drawn("the visualizer window could not open").0, pal.gold, "the shell's error in the gold");
+    assert_eq!(paint(&mut gui).drawn("! the visualizer window could not open").0, pal.gold, "the shell's error in the gold");
     gui.note = None;
-    for (kind, color) in [
-        (MessageKind::Info, pal.dim),
-        (MessageKind::Error, pal.gold),
-        (MessageKind::Busy, pal.accent),
-        (MessageKind::Success, pal.ok),
-        (MessageKind::Plain, pal.text),
+    for (kind, words, color) in [
+        (MessageKind::Info, "repeat: all", pal.dim),
+        (MessageKind::Error, "! repeat: all", pal.gold),
+        (MessageKind::Busy, "repeat: all", pal.accent),
+        (MessageKind::Success, "repeat: all", pal.ok),
+        (MessageKind::Plain, "repeat: all", pal.text),
     ] {
         gui.app.message = Some(Message { text: "repeat: all".into(), kind });
-        assert_eq!(paint(&mut gui).drawn("repeat: all").0, color, "{kind:?}");
+        assert_eq!(paint(&mut gui).drawn(words).0, color, "{kind:?}");
     }
     let long = "Sonic similarity is too strict for this library: nothing it would pick passes. Loosen the match slider to use it again.";
     gui.app.message = Some(Message { text: long.into(), kind: MessageKind::Info });

@@ -96,22 +96,22 @@ fn field_top(k: usize) -> f32 {
 /// The skip gate (`Modal::SkipWarning`) over `over`, the whole page, as the
 /// LoginSkip board draws it: the kit's gold gate, no close (Esc, b and the
 /// way back cover it), asking the cells' question; their sentences, the
-/// upsides in the ok green and the downsides in gold, each led by its "+"
-/// or "−" in a column of its own (`Para::listed`), the last dim; and the
-/// two answers, the way back lit, side by side, or going public on a row of
-/// its own above the way back where a translation will not fit, as the
-/// cells move their confirmation up (`skip_buttons`). Enter goes public, as
-/// the model has it; no answer takes egui's focus. The frame's status and
-/// tips lines stand lit over the scrim where the window leaves them clear
-/// (`lift_lines`).
+/// upsides in the ok green, each led by its "+" in a column of its own
+/// (`Para::listed`), and the downsides in gold, warnings whose "!" stands in
+/// that column (`Para::warned_listed`), the last dim; and the two answers,
+/// the way back lit, side by side, or going public on a row of its own above
+/// the way back where a translation will not fit, as the cells move their
+/// confirmation up (`skip_buttons`). Enter goes public, as the model has it;
+/// no answer takes egui's focus. The frame's status and tips lines stand lit
+/// over the scrim where the window leaves them clear (`lift_lines`).
 pub(super) fn skip_gate(ui: &mut Ui, over: Rect, wizard: &mut Wizard, page: &Page) -> Drawn {
     let pal = &page.pal;
     let sentences = vec![
         Para::new(&t!("skip_modal.body"), body(14.0), pal.text),
         Para::listed(&t!("skip_modal.plus_access"), body(14.0), pal.ok),
         Para::listed(&t!("skip_modal.plus_tv"), body(14.0), pal.ok),
-        Para::listed(&t!("skip_modal.minus_control"), body(14.0), pal.gold),
-        Para::listed(&t!("skip_modal.minus_qc"), body(14.0), pal.gold),
+        Para::warned_listed(&t!("skip_modal.minus_control"), body(14.0), pal.gold),
+        Para::warned_listed(&t!("skip_modal.minus_qc"), body(14.0), pal.gold),
         Para::new(&t!("skip_modal.later"), body(14.0), pal.dim),
     ];
     let answers = [t!("skip_modal.back"), t!("skip_modal.confirm")];
@@ -136,8 +136,9 @@ mod tests {
     use super::super::tests::{BOARD, Probe, color_of, drawn, has, key, lifted, tipped, wheel, wizard};
     use super::FORM_W;
     use crate::gui::window::studio::{FORM_BUTTON_H, Pal, foot, foot_rects};
+    use crate::kit::warned;
     use crate::setup::cells::footer_hint;
-    use crate::setup::tests::LOCALE_LOCK;
+    use crate::setup::tests::{LOCALE_LOCK, in_own_process};
     use crate::setup::{LANGS, LoginField, Modal, Op, Screen, Wizard};
 
     const FIELDS: [&str; 3] = ["setup-username", "setup-password", "setup-confirm"];
@@ -146,6 +147,10 @@ mod tests {
     const GATE_W: f32 = 600.0;
     const PAD: f32 = 24.0;
     const ANSWER_GAP: f32 = 10.0;
+
+    /// The gate's list, by its keys.
+    const UPSIDES: [&str; 2] = ["skip_modal.plus_access", "skip_modal.plus_tv"];
+    const DOWNSIDES: [&str; 2] = ["skip_modal.minus_control", "skip_modal.minus_qc"];
 
     /// The gate's two answers, the kit's gate's foot's: the way back first.
     fn answer(k: usize) -> Id {
@@ -311,13 +316,37 @@ mod tests {
         assert_eq!(wizard.note, Some((mismatch.clone(), true)));
         assert!(wizard.queued.is_none(), "nothing sent");
         let (out, shown) = probe.settle(&mut wizard);
-        assert_eq!(color_of(&out, &mismatch), Some(pal.gold));
+        assert_eq!(color_of(&out, &warned(&mismatch)), Some(pal.gold));
         assert!(shown.caret.is_some(), "the confirmation keeps the keyboard");
         // Mended, Create queues the call with its busy line.
         wizard.confirm = Input::new("correct-horse-7".into());
         let _ = probe.settle(&mut wizard);
         probe.click(&mut wizard, Id::new("setup-forward"));
         assert_eq!(wizard.queued, Some(Op::CreateAdmin));
+    }
+
+    /// The gate's four lines are one list: the words of all four start on
+    /// one edge in every language, though a warning's "!" is narrower than
+    /// an upside's "+".
+    #[test]
+    fn the_gates_four_lines_start_their_words_on_one_edge_in_every_language() {
+        let codes = LANGS.map(|(code, _)| code);
+        let Some(code) = in_own_process(&codes) else { return };
+        let probe = Probe::new(BOARD);
+        let mut wizard = login();
+        wizard.act(crate::setup::Act::SkipLogin);
+        let (out, _) = probe.settle(&mut wizard);
+        let starts = UPSIDES.into_iter().chain(DOWNSIDES).map(|key| {
+            let line = t!(key).to_string();
+            let words = line.strip_prefix("+ ").unwrap_or(&line);
+            let at = out.shapes.iter().find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text() == words => Some(text.pos.x),
+                _ => None,
+            });
+            at.unwrap_or_else(|| panic!("{code}: {words:?} not drawn: {:?}", drawn(&out)))
+        });
+        let starts: Vec<f32> = starts.collect();
+        assert!(starts.iter().all(|x| (x - starts[0]).abs() < 0.6), "{code}: {starts:?}");
     }
 
     #[test]
@@ -334,14 +363,17 @@ mod tests {
         assert_eq!(color_of(&out, &t!("skip_modal.title")), Some(pal.gold), "the gate's gold title");
         assert_eq!(color_of(&out, &t!("skip_modal.body")), Some(pal.text));
         // The marks in a column of their own, in their line's colour.
-        let lines = [("skip_modal.plus_access", pal.ok), ("skip_modal.plus_tv", pal.ok), ("skip_modal.minus_control", pal.gold), ("skip_modal.minus_qc", pal.gold)];
-        for (key, tone) in lines {
+        for key in UPSIDES {
             let line = t!(key).to_string();
-            let (mark, words_of) = line.split_once(' ').expect("a mark and its words");
-            assert!(has(&words, words_of), "{key}'s words without their mark: {words:?}");
-            assert_eq!(color_of(&out, words_of), Some(tone), "{key}");
-            assert_eq!(color_of(&out, mark), Some(tone), "{key}'s mark");
+            let words_of = line.strip_prefix("+ ").expect("a mark and its words");
+            assert_eq!(color_of(&out, words_of), Some(pal.ok), "{key}'s words without their mark: {words:?}");
         }
+        assert_eq!(color_of(&out, "+"), Some(pal.ok));
+        for key in DOWNSIDES {
+            assert_eq!(color_of(&out, &t!(key)), Some(pal.gold), "{key}, which has no mark of its own: {words:?}");
+        }
+        assert_eq!(color_of(&out, "!"), Some(pal.gold));
+        assert_eq!(words.iter().filter(|w| *w == "+" || *w == "!").count(), 4, "a mark each: {words:?}");
         assert_eq!(color_of(&out, &t!("skip_modal.later")), Some(pal.dim));
         for w in ["BACK — CREATE A LOGIN", "GO PUBLIC ANYWAY", &*footer_hint(&wizard)] {
             assert!(has(&words, w), "{w} drawn: {words:?}");
@@ -414,10 +446,11 @@ mod tests {
             wizard.act(crate::setup::Act::SkipLogin);
             let (out, _) = probe.settle(&mut wizard);
             let (words, hint) = (drawn(&out), footer_hint(&wizard));
+            let said = warned(&problem);
             assert_eq!(hint, t!("hint.skip"));
-            assert!(has(&words, &hint) && has(&words, &problem), "at {size:?}: {words:?}");
+            assert!(has(&words, &hint) && has(&words, &said), "at {size:?}: {words:?}");
             assert_eq!(lifted(&out, size, &hint), clear, "at {size:?}: the hint");
-            assert_eq!(lifted(&out, size, &problem), clear, "at {size:?}: the problem");
+            assert_eq!(lifted(&out, size, &said), clear, "at {size:?}: the problem");
             // Lifted or not, they take no click: a press on the status line
             // leaves the gate up.
             let status = super::super::parts(Rect::from_min_size(Pos2::ZERO, size)).status;

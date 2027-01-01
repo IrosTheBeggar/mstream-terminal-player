@@ -61,8 +61,8 @@ use crate::api::types::{
 };
 use crate::kit::theme::{legacy_conhost, th};
 use crate::kit::{ListView, dim, scroll_list, table_view, width};
-use crate::tui::app::{Focus, Tab};
-use crate::tui::worker::{ApiCmd, Event};
+use crate::tui::app::Focus;
+use crate::tui::worker::Event;
 
 use super::keep::{self, crumb_sep};
 use super::opener::{HandOff, open_target};
@@ -689,6 +689,12 @@ fn in_room(gui: &Gui) -> bool {
     gui.screen == Screen::Library && gui.active == super::TORRENT_NAV
 }
 
+/// Whether the form is on screen: the room is up, and a session with it. With
+/// none [`draw_room`] draws nothing of it, and nothing works it unseen.
+fn form_up(gui: &Gui) -> bool {
+    in_room(gui) && gui.app.connected
+}
+
 /// Open the room WITH a torrent already in hand (entry point 2): the nav
 /// room, by the nav's own way in, from whatever was up.
 fn open_room_with(gui: &mut Gui, incoming: Incoming) {
@@ -704,7 +710,7 @@ fn open_room_with(gui: &mut Gui, incoming: Incoming) {
 
 /// Ask `/torrent/preflight` (and the path templates, best-effort) for the
 /// live session. Not connected: nothing to ask — the room says so, and
-/// [`observe`] asks the moment a Connected lands.
+/// [`poll`] asks as soon as it is up on a session.
 fn request_gate(gui: &mut Gui) {
     let server = gui.app.session.server.clone();
     if gui.torrent.gate_for == server && !matches!(gui.torrent.gate, Gate::NotAsked | Gate::Failed(_)) {
@@ -738,8 +744,9 @@ fn request_gate(gui: &mut Gui) {
     });
 }
 
-/// The event loop's hook: a fresh connection stales the gate and, with
-/// the room open, asks again for the new server.
+/// The event loop's hook: a fresh connection lets go of what was the last
+/// server's. The App has not taken the new one up yet, so nobody is asked
+/// here: [`poll`] asks, once the room is up on it.
 pub(crate) fn observe(gui: &mut Gui, event: &Event) {
     if let Event::Connected { .. } = event {
         gui.torrent.gate = Gate::NotAsked;
@@ -756,10 +763,6 @@ pub(crate) fn observe(gui: &mut Gui, event: &Event) {
         // What was sent is the server's and the account's: another's now.
         gui.torrent.receipts.clear();
         gui.torrent.receipts_for = None;
-        if gui.active == super::TORRENT_NAV {
-            request_gate(gui);
-            load_receipts(gui);
-        }
     }
 }
 
@@ -1285,13 +1288,28 @@ fn picker_load(gui: &mut Gui, path: String) {
 
 // ── Background replies ──────────────────────────────────────────────────────
 
-/// Drain what the threads sent since the last pass; true when anything
-/// came — a frame to draw.
+/// Drain what the threads sent since the last pass, and ask the gate where
+/// the room is up on a session whose server has not been asked: one that came
+/// with the room up, or under another screen. True when anything came, or
+/// was asked — a frame to draw.
 pub(crate) fn poll(gui: &mut Gui) -> bool {
     let mut folded = false;
     while let Ok(reply) = gui.torrent.rx.try_recv() {
         apply_reply(gui, reply);
         folded = true;
+    }
+    // With no session the form is off screen, and what stands over it goes
+    // too, a late answer's as well. Torrent received stays: it is no part of
+    // the form, and may be up over any room.
+    if !gui.app.connected {
+        gui.torrent.sheet = None;
+        gui.torrent.matches = None;
+        gui.torrent.picker = None;
+    }
+    if form_up(gui) && gui.torrent.gate == Gate::NotAsked {
+        request_gate(gui);
+        // A connected server is asked nothing: no frame for it, every pass.
+        folded |= gui.torrent.gate == Gate::Pending;
     }
     folded
 }
@@ -1499,22 +1517,19 @@ fn keep_receipt(gui: &mut Gui, receipt: Receipt) {
     save_receipts(gui);
 }
 
-/// A row's folder, opened in Files: a jump, as Add from YouTube's Show in
-/// folder is — the columns walked to before are no way back from there.
+/// A row's folder, opened in Files, as Add from YouTube's Show in folder is.
 fn open_receipt(gui: &mut Gui, i: usize) {
     let Some(folder) = gui.torrent.receipts.get(i).map(Receipt::folder).filter(|f| !f.is_empty()) else { return };
     gui.act(Act::Nav(super::FILES_NAV));
-    gui.app.tab = Tab::Files;
-    gui.app.path = folder.clone();
-    gui.app.files.trail.clear();
-    gui.app.files.set(Vec::new());
-    gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::Browse(folder))]);
+    let effects = gui.app.jump_to_folder(folder);
+    gui.pend(effects);
 }
 
 // ── Paste ───────────────────────────────────────────────────────────────────
 
 /// The room takes a paste whole: it is up, and nothing stands over it (a
-/// sheet's box takes its own, typed).
+/// sheet's box takes its own, typed). With no session it does too, though
+/// [`paste`] lets it go then: typed, its letters would be the player's keys.
 pub(crate) fn wants_paste(gui: &Gui) -> bool {
     in_room(gui) && !gui.modal_open() && !gui.servers.drop_open
 }
@@ -1523,7 +1538,7 @@ pub(crate) fn wants_paste(gui: &Gui) -> bool {
 /// and lets a loaded file go; anything else is read as a path — a file
 /// dropped on a terminal arrives as one — and loaded.
 pub(crate) fn paste(gui: &mut Gui, text: &str) {
-    if !wants_paste(gui) || matches!(gui.torrent.busy, Some(Busy::Checking | Busy::Adding)) {
+    if !wants_paste(gui) || !form_up(gui) || matches!(gui.torrent.busy, Some(Busy::Checking | Busy::Adding)) {
         return;
     }
     let line = super::ytdl::clean_paste(text);
@@ -1612,6 +1627,11 @@ fn wide_frame(frame: &mut Frame, at: Rect, label: &str, ring: Color, words: Styl
     put(frame, x, at.y + 1, &label, words);
 }
 
+/// A warning's rows in `w` cells, GOLD: its words whole, behind one `! `.
+fn warning(words: &str, w: usize) -> Vec<(String, Style)> {
+    crate::kit::warned_rows(words, w).into_iter().map(|row| (row, gold())).collect()
+}
+
 /// The gate's standing, for the title row's right end: the client and
 /// `ready`, once the server has said it takes torrents.
 fn standing(gui: &Gui) -> Option<String> {
@@ -1624,18 +1644,18 @@ fn standing(gui: &Gui) -> Option<String> {
     }
 }
 
-/// The gate's words under the title: that it is being asked, why the
-/// server can't take one — its own reason, whole — or that there is no
-/// server to ask; on four rows at most.
+/// The gate's words under the title: that it is being asked, or why the
+/// server can't take one — its own reason, whole, a warning; on four rows at
+/// most.
 fn banner(gui: &Gui, w: usize) -> Vec<(String, Style)> {
-    let (words, style) = match &gui.torrent.gate {
-        Gate::Pending => (t!("gui.tor.checking").to_string(), accent()),
-        Gate::NotAsked if !gui.app.connected => (t!("gui.no_server").to_string(), dim()),
-        Gate::Answered(p) if !p.ok() => (p.reason.clone().unwrap_or_else(|| t!("gui.tor.unavailable").to_string()), gold()),
-        Gate::Failed(e) => (t!("gui.tor.preflight_failed", err = e).to_string(), gold()),
-        _ => return Vec::new(),
+    let mut rows = match &gui.torrent.gate {
+        Gate::Pending => crate::kit::wrap_whole(&t!("gui.tor.checking"), w.max(1)).into_iter().map(|line| (line, accent())).collect(),
+        Gate::Answered(p) if !p.ok() => warning(&p.reason.clone().unwrap_or_else(|| t!("gui.tor.unavailable").to_string()), w),
+        Gate::Failed(e) => warning(&t!("gui.tor.preflight_failed", err = e), w),
+        _ => Vec::new(),
     };
-    crate::kit::wrap_whole(&words, w.max(1)).into_iter().take(4).map(|line| (line, style)).collect()
+    rows.truncate(4);
+    rows
 }
 
 /// The primary's label, whether it can be pressed, and whether a press
@@ -1701,7 +1721,7 @@ fn way_label(way: Row) -> String {
 fn detect_lines(gui: &Gui, w: usize) -> Vec<(String, Style)> {
     match &gui.torrent.detect {
         Some((words, Tone::Ok)) => crate::kit::wrap_whole(words, w.max(1)).into_iter().map(|l| (l, ok())).collect(),
-        Some((words, Tone::Gold)) => super::ytdl::gold_rows(words, w).into_iter().map(|l| (l, gold())).collect(),
+        Some((words, Tone::Gold)) => warning(words, w),
         None => Vec::new(),
     }
 }
@@ -1804,7 +1824,7 @@ fn pieces(gui: &Gui, w: usize) -> Vec<Piece> {
         pieces.push(Piece::Blank(0));
     }
     pieces.extend(banner.into_iter().map(|(line, style)| Piece::Line(line, style)));
-    let refusal = || tor.refusal.iter().flat_map(|words| crate::kit::wrap_whole(words, w.max(1))).map(|l| Piece::Line(l, gold()));
+    let refusal = || tor.refusal.iter().flat_map(|words| warning(words, w)).map(|(line, style)| Piece::Line(line, style));
     if tor.file.is_some() {
         pieces.push(Piece::Card);
         pieces.extend(way_rows(gui, w).into_iter().map(Piece::Ways));
@@ -1817,7 +1837,7 @@ fn pieces(gui: &Gui, w: usize) -> Vec<Piece> {
     } else {
         pieces.extend([Piece::FileBox, Piece::TypePath, Piece::Or, Piece::LinkBand]);
         if !tor.magnet.value().trim().is_empty() {
-            pieces.push(Piece::Line(clip(&t!("gui.tor.magnet_invalid"), w), gold()));
+            pieces.push(Piece::Line(clip(&crate::kit::warned(&t!("gui.tor.magnet_invalid")), w), gold()));
         }
         // No primary to stand under: a source that could not be read says
         // so under the two boxes.
@@ -1843,11 +1863,18 @@ fn pieces(gui: &Gui, w: usize) -> Vec<Piece> {
 /// it; a refusal under it; then what was sent, down to the room's last
 /// row. Short of rows the blanks give way — the one under the title, then
 /// the form's from the bottom up, then the one over the list — until the
-/// list has its three.
+/// list has its three. With no session, the title and what every room says
+/// then: the last server's form is not the next one's.
 pub(crate) fn draw_room(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     gui.torrent.drawn.clear();
     load_receipts(gui);
     let block = super::ytdl::room_block(content);
+    if !gui.app.connected {
+        let title = clip(&t!("gui.tor.title"), usize::from(block.width));
+        put(frame, block.x, block.y, &title, Style::default().add_modifier(Modifier::BOLD));
+        super::servers::draw_disconnected(frame, gui, block, 2);
+        return;
+    }
     let (x, w) = (block.x, usize::from(block.width));
     let bottom = content.bottom();
     gui.torrent.quiet = matches!(gui.torrent.busy, Some(Busy::Checking | Busy::Adding));
@@ -2134,7 +2161,7 @@ fn draw_meta_row(frame: &mut Frame, gui: &mut Gui, block: Rect, y: u16) {
     let m = gui.torrent.meta();
     if m.artist.is_empty() && m.album.is_empty() {
         let key = t!("gui.ytdl.key.type");
-        let words = clip(&format!("! {}", super::ytdl::page_words(&key).1), room);
+        let words = clip(&crate::kit::warned(super::ytdl::page_words(&key).1), room);
         put(frame, end.saturating_sub(width(&words) as u16), y, &words, gold());
         return;
     }
@@ -2610,6 +2637,7 @@ fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             frame.render_widget(ratatui::widgets::Block::default().style(sel()), rect);
         }
         put(frame, rect.x, rect.y, &clip(&text, usize::from(row_width)), style);
+        ui.note_narrowed(rect);
         ui.click(rect, tor(TorAct::PickerSuggest(i)));
     }
     scroll_list(
@@ -2624,7 +2652,7 @@ fn draw_picker(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         |first| tor(TorAct::PickerScrollTo(first)),
     );
     if let Some(err) = &picker.error {
-        put(frame, x, top, &clip(err, usize::from(total)), gold());
+        put(frame, x, top, &clip(&crate::kit::warned(err), usize::from(total)), gold());
     } else if suggestions.is_empty() && !picker.listed_for.is_empty() {
         put(frame, x, top, &clip(&t!("gui.tor.picker_empty"), usize::from(total)), dim());
     }
@@ -2792,7 +2820,7 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
 pub(crate) fn wheel(gui: &mut Gui, delta: i32) {
     if gui.torrent.picker.is_some() {
         gui.act(tor(TorAct::PickerScrollBy(delta)));
-    } else if !gui.torrent.modal_open() {
+    } else if form_up(gui) && !gui.torrent.modal_open() {
         gui.act(tor(TorAct::ScrollBy(delta)));
     }
 }
@@ -2945,8 +2973,9 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
         }
         None => {}
     }
-    // The queue panel holding the keys, the room yields them.
-    if !in_room(gui) || queue_has_keys(gui) {
+    // The queue panel holding the keys, the room yields them; so it does
+    // with no session up.
+    if !form_up(gui) || queue_has_keys(gui) {
         return None;
     }
     // A check or an add is out: the form's keys wait for the server — a
@@ -2955,6 +2984,9 @@ pub(crate) fn handle_key(gui: &mut Gui, key: KeyEvent) -> Option<bool> {
     let ctrl = key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
     let held = gui.torrent.cursor;
     match (held, key.code) {
+        // An armed pick's first, by the shell, but for the link box, which is
+        // being typed in (sonic-path clause 12).
+        (Some(row), KeyCode::Esc) if row != Row::Magnet && gui.app.capture.is_some() => return None,
         (Some(_), KeyCode::Esc) => {
             gui.torrent.cursor = None;
             gui.torrent.list.stow();
@@ -3316,7 +3348,7 @@ mod tests {
         gui.torrent.gate = Gate::Answered(TorrentPreflight { reason: Some(reason.into()), ..Default::default() });
         let rows = draw(&mut gui);
         let said: String = rows[3..6].iter().map(|r| r.chars().skip(17).take(47).collect::<String>().trim().to_string()).collect::<Vec<_>>().join(" ");
-        assert_eq!(said, reason);
+        assert_eq!(said, format!("! {reason}"));
         assert_eq!(rows[6].chars().nth(17), Some('╭'), "the card under its three rows:\n{}", rows[6]);
     }
 
@@ -3437,7 +3469,8 @@ mod tests {
         assert_eq!(gui.note, None, "never the one-row note");
         assert!(gui.torrent.file.is_some(), "the form stands");
 
-        // The longest of them, whole, on as many rows as it needs.
+        // The longest of them, whole, on as many rows as it needs: here Add
+        // is the slab on the title row, and the refusal under the form.
         gui.torrent.busy = Some(Busy::Checking);
         apply_reply(
             &mut gui,
@@ -3450,9 +3483,9 @@ mod tests {
             })),
         );
         let said: String =
-            draw(&mut gui)[17..].iter().map(|row| row.chars().skip(17).take(47).collect::<String>().trim().to_string()).collect::<Vec<_>>().join(" ");
+            draw(&mut gui).iter().map(|row| row.chars().skip(17).take(47).collect::<String>().trim().to_string()).collect::<Vec<_>>().join(" ");
         let whole = t!("gui.tor.pad_files_missing", vpath = "Music", client = "Transmission").to_string();
-        assert!(said.starts_with(&whole), "every word of it:\n{said}");
+        assert!(said.contains(&format!(" ! {whole} ")), "every word of it behind its mark:\n{said}");
 
         // It goes when the form changes, or the next press goes out.
         key(&mut gui, KeyCode::Char('l'));
@@ -3473,7 +3506,7 @@ mod tests {
         gui.act(tor(TorAct::Unload));
         apply_reply(&mut gui, Reply::Loaded { path: "/tmp/song.mp3".into(), result: Ok(Loaded::File(b"ID3".to_vec())) });
         let rows = draw(&mut gui);
-        assert!(rows[12].chars().skip(17).collect::<String>().starts_with("“song.mp3” is not a .torrent file"), "under the two boxes:\n{}", rows[12]);
+        assert!(rows[12].chars().skip(17).collect::<String>().starts_with("! “song.mp3” is not a .torrent file"), "under the two boxes:\n{}", rows[12]);
     }
 
     #[test]
@@ -3673,6 +3706,14 @@ mod tests {
         assert!(rows[13].contains(&format!("  {NAME}.torrent")), "one row of it:\n{}", rows.join("\n"));
         assert_eq!(rows[15].chars().nth(17), Some('╰'), "and the sheet ends under it:\n{}", rows.join("\n"));
 
+        // A folder that would not list says so where its list would stand.
+        let picker = gui.torrent.picker.as_mut().unwrap();
+        picker.entries.clear();
+        picker.error = Some("could not list ~/Downloads: no access".into());
+        let rows = draw(&mut gui);
+        assert!(rows[13].contains("│ ! could not list ~/Downloads: no access "), "{}", rows[13]);
+        gui.torrent.picker.as_mut().unwrap().error = None;
+
         // The wheel is the sheet's while it is up: the hub hands it over.
         let picker = gui.torrent.picker.as_mut().unwrap();
         picker.text = Input::new("~/Downloads/".into());
@@ -3690,6 +3731,8 @@ mod tests {
     fn the_nav_row_opens_the_room_and_esc_has_nothing_to_leave() {
         let _en = english();
         let mut gui = gui();
+        // A session with a server of no address: nobody is asked.
+        gui.app.connected = true;
         // Settings keeps TORRENTS to the ask-me switch alone: the room is
         // the nav's, the row under TOOLS after Discover — here, with no
         // sonic path and no Discover, packed under Auto DJ on r16.
@@ -3743,16 +3786,86 @@ mod tests {
         let rows = draw(&mut gui);
         assert_eq!(rows[2].chars().skip(17).take(47).collect::<String>().trim(), "Add torrent");
         assert!(rows[3].contains("asking whether this server takes torrents…"), "{}", rows[3]);
+        // Not answered: a warning, so its words are led by a "! ".
         gui.torrent.gate = Gate::Failed("timed out".into());
         let rows = draw(&mut gui);
-        assert!(rows[3].contains("couldn't ask the server about torrents: timed"), "{}", rows[3]);
+        assert!(rows[3].contains("! couldn't ask the server about torrents: timed"), "{}", rows[3]);
         assert!(rows[4].contains("out"), "{}", rows[4]);
-        // No server at all: what to do about it, whole, on its two rows.
-        gui.torrent.gate = Gate::NotAsked;
+    }
+
+    /// With no session the room is its title and what every room says then.
+    /// While another server was on its way, or did not answer, the last one's
+    /// form stood there under the next one's name: its "ready", what was sent
+    /// to it, and an Add that lit and then said that no server was saved.
+    #[test]
+    fn with_no_session_the_room_is_its_title_and_what_every_room_says_then() {
+        let _en = english();
+        let mut gui = canvas();
+        field_notes(&mut gui);
+        let said = |gui: &mut Gui| -> Vec<String> {
+            let room = |row: &String| row.chars().skip(17).take(47).collect::<String>().trim().to_string();
+            draw(gui)[2..25].iter().map(room).filter(|row| !row.is_empty()).collect()
+        };
+        assert!(said(&mut gui).iter().any(|row| row.starts_with("FROM TORRENTS")), "with one, the form and the list");
+
+        let next = "http://127.0.0.1:9";
+        let session = crate::tui::app::Session { server: next.into(), server_id: next.into(), ..Default::default() };
+        let _ = gui.app.adopt_server(session, None);
+        assert_eq!(said(&mut gui), ["Add torrent", "reaching the server…"], "another server, on its way");
+        gui.app.connecting = false;
+        let rows = said(&mut gui);
+        assert_eq!(rows[0], "Add torrent");
+        assert!(rows[1].starts_with("! http://127.0.0.1:9 is offline"), "it did not answer: {rows:?}");
+        assert_eq!(rows[2], "Try again, or pick another server.");
+        assert!(rows.len() == 6 && rows[4].contains("Try again"), "its button, three rows, and nothing else: {rows:?}");
+    }
+
+    /// With no session nothing works the form unseen, not a key, a paste or
+    /// the wheel, and what stood over it goes, a sheet as well as a window
+    /// that a late answer opens; the hints name none of its keys. The file in
+    /// hand, what was typed and the hand itself are there again as a session
+    /// is up.
+    #[test]
+    fn with_no_session_nothing_works_the_form_and_what_is_in_hand_waits() {
+        let _en = english();
+        let mut gui = canvas();
+        gui.config.gui.key_hints = true;
+        field_notes(&mut gui);
+        gui.torrent.album = Input::new("Live".into());
+        gui.torrent.cursor = Some(Row::Metadata);
+        gui.torrent.sheet = Some(Sheet::Metadata(MetaStop::Album));
+        gui.torrent.picker = Some(Picker::default());
+        // The files are being looked for as the session ends.
+        gui.torrent.busy = Some(Busy::Checking);
+        let (outcome, matches) = ("partial_match".to_string(), two_matches());
+        gui.torrent.tx.send(Reply::Checked(Ok(SeedCheck { ok: true, outcome, matches, ..Default::default() }))).unwrap();
         gui.app.connected = false;
-        let rows = draw(&mut gui);
-        let said: String = rows[3..5].iter().map(|r| r.chars().skip(17).take(47).collect::<String>().trim().to_string()).collect::<Vec<_>>().join(" ");
-        assert_eq!(said, t!("gui.no_server").to_string());
+        assert!(poll(&mut gui), "the answer came");
+        assert!(!gui.torrent.modal_open(), "nothing stands over the room");
+        assert_eq!(draw(&mut gui)[29].trim(), t!("gui.tips.base"), "the hints");
+
+        let held = |gui: &Gui| {
+            let tor = &gui.torrent;
+            let (link, album) = (tor.magnet.value().to_string(), tor.album.value().to_string());
+            (tor.cursor, tor.file.is_some(), link, album, tor.list.scroll)
+        };
+        let before = held(&gui);
+        for code in [KeyCode::Down, KeyCode::Up, KeyCode::Enter, KeyCode::Esc, KeyCode::Char('e'), KeyCode::Char('x')] {
+            key(&mut gui, code);
+            assert_eq!(held(&gui), before, "{code:?}");
+            assert!(!gui.torrent.modal_open(), "{code:?} opens nothing");
+        }
+        gui.wheel(Position { x: 30, y: 10 }, 1);
+        assert_eq!(held(&gui), before, "the wheel");
+        assert!(wants_paste(&gui), "a paste still comes whole: typed, its letters would be the player's keys");
+        paste(&mut gui, MAGNET);
+        assert_eq!(held(&gui), before, "and goes nowhere");
+
+        gui.app.connected = true;
+        let text = draw(&mut gui).join("\n");
+        assert!(text.contains("Northlight · Live · 2019"), "as it was left:\n{text}");
+        key(&mut gui, KeyCode::Down);
+        assert_eq!(gui.torrent.cursor, Some(Row::Destination), "and its keys work it again");
     }
 
     #[test]
@@ -4179,19 +4292,38 @@ mod tests {
         assert_eq!(gui.torrent.receipts.len(), RECEIPTS_KEPT);
         assert_eq!(gui.torrent.receipts.last().map(|r| r.name.as_str()), Some("A48"));
 
-        // Another server's session: its own list, not this one's.
-        gui.app.session.server = "http://other:3000".into();
+        // Another server's session: its own list, not this one's. It is heard
+        // with the last server's still up, and that one is not asked for it:
+        // its answer would be let go by, and the gate wait for good.
+        let (last, next) = ("http://127.0.0.1:1", "http://127.0.0.1:9");
+        gui.app.session.server = last.into();
         observe(
             &mut gui,
             &Event::Connected {
-                server: "http://other:3000".into(),
-                id: "http://other:3000".into(),
+                server: next.into(),
+                id: next.into(),
                 username: None,
                 token: None,
                 ping: Box::default(),
             },
         );
-        assert!(gui.torrent.receipts.is_empty() && gui.torrent.gate == Gate::Pending, "asked afresh, its own list");
+        assert!(gui.torrent.receipts.is_empty(), "its own list");
+        assert_eq!(gui.torrent.gate, Gate::NotAsked, "nobody is asked yet");
+        gui.app.session.server = next.into();
+        assert!(poll(&mut gui), "a frame, for it says that it asks");
+        assert_eq!((&gui.torrent.gate, gui.torrent.gate_for.as_str()), (&Gate::Pending, next), "asked afresh");
+    }
+
+    /// A connected server takes no torrents and is asked nothing, and its room
+    /// wants no frame for that: it would be drawn at every pass.
+    #[test]
+    fn a_connected_servers_room_asks_nobody_and_rests() {
+        let _en = english();
+        let mut gui = ready_gui(&["Music"]);
+        gui.app.session.peer = Some(("http://host:3000".into(), 3));
+        gui.torrent.gate = Gate::NotAsked;
+        assert!(!poll(&mut gui), "nothing came and nothing was asked");
+        assert_eq!(gui.torrent.gate, Gate::NotAsked);
     }
 
     // ── Carried over ───────────────────────────────────────────────────────
@@ -4370,6 +4502,10 @@ mod tests {
         assert!(text.contains("Choose a .torrent file"), "got:\n{text}");
         assert!(text.contains("vela.torrent") && text.contains("Velvet.TORRENT"), "got:\n{text}");
         assert!(!text.contains("Albums/"), "the partial narrows the suggestions:\n{text}");
+        let rows = gui.ui.clicks.iter().filter(|(_, act)| matches!(act, Act::Tor(TorAct::PickerSuggest(_)))).map(|(rect, _)| *rect);
+        let rows = rows.reduce(|all, row| all.union(row));
+        assert!(rows.is_some_and(|rows| rows.height == 2), "{rows:?}");
+        assert_eq!(gui.ui.narrowed(), rows.map(crate::kit::Patch::from), "noted, for letters still being composed there");
 
         key(&mut gui, KeyCode::Tab);
         assert_eq!(gui.torrent.picker.as_ref().unwrap().text.value(), format!("{base}vel"), "Tab extends to the common prefix");
@@ -4772,7 +4908,7 @@ mod tests {
         ];
         pub(super) const REFUSED: &str = r#"
             |Add torrent
-            |Torrents are unavailable on this server.
+            |! Torrents are unavailable on this server.
             |╭─────────────────────────────────────────────╮
             |│ Northlight - Field Notes (2019) [FLAC]… [X] │
             |│ 12 files · 356 MB                           │
@@ -4796,7 +4932,7 @@ mod tests {
             |
         "#;
         pub(super) const REFUSED_RUNS: &[&str] = &[
-            "0:0-10:Text:B", "1:0-39:Gold", "2:0-46:Dim", "3:0-0:Dim", "3:2-40:Text:B", "3:42-46:Dim", "4:0-46:Dim",
+            "0:0-10:Text:B", "1:0-41:Gold", "2:0-46:Dim", "3:0-0:Dim", "3:2-40:Text:B", "3:42-46:Dim", "4:0-46:Dim",
             "5:0-46:Dim", "6:0-18:Text", "8:0-23:Text", "8:25-25:Dim", "8:27-37:Text", "8:39-39:Dim", "8:41-44:Text",
             "8:46-46:Dim", "9:0-17:Text", "9:19-19:Dim", "9:21-30:Text", "9:32-32:Dim", "9:34-44:Text",
             "9:46-46:Dim", "10:0-2:Dim", "10:4-23:Text", "12:0-46:Dim", "13:0-46:Dim", "14:0-46:Dim", "16:0-12:Dim",
@@ -4814,7 +4950,7 @@ mod tests {
             |╭───────────────────────────────────╮ ╭───────╮
             |│ magnet:?xt=urn:btih:abc▏      [X] │ │ Paste │
             |╰───────────────────────────────────╯ ╰───────╯
-            |Not a valid magnet link
+            |! Not a valid magnet link
             |
             |FROM TORRENTS
             |✓ Perihelion             Vela           1 h ago
@@ -4831,7 +4967,7 @@ mod tests {
         pub(super) const BADLINK_RUNS: &[&str] = &[
             "0:0-10:Text:B", "0:27-46:Dim", "2:0-46:Dim", "3:0-0:Dim", "3:12-34:Text", "3:46-46:Dim", "4:0-46:Dim",
             "5:34-46:Dim", "6:0-46:Dim", "7:0-36:Accent", "7:38-46:Dim", "8:0-0:Accent", "8:2-25:Text",
-            "8:32-34:Dim", "8:36-36:Accent", "8:38-46:Dim", "9:0-36:Accent", "9:38-46:Dim", "10:0-22:Gold",
+            "8:32-34:Dim", "8:36-36:Accent", "8:38-46:Dim", "9:0-36:Accent", "9:38-46:Dim", "10:0-24:Gold",
             "12:0-12:Dim", "13:0-0:Ok", "13:2-11:Text", "13:25-46:Dim", "14:0-0:Ok", "14:2-8:Text", "14:25-46:Dim",
             "15:0-0:Ok", "15:2-7:Text", "15:25-46:Dim",
         ];
@@ -4950,23 +5086,23 @@ mod tests {
             |╭─────────────────────────────────────────────╮
             |│                Add torrent ▸                │
             |╰─────────────────────────────────────────────╯
-            |All files are already in your “Music” library,
-            |but the torrent client's path mapping for it
-            |isn't set up. Ask your admin to run auto-detect
-            |on the Torrent admin page, then retry.
+            |! All files are already in your “Music”
+            |  library, but the torrent client's path
+            |  mapping for it isn't set up. Ask your admin
+            |  to run auto-detect on the Torrent admin page,
+            |  then retry.
             |
             |FROM TORRENTS
             |✓ Perihelion             Vela           1 h ago
-            |✓ Cassini                Vela            Oct 31
         "#;
         pub(super) const FAILED_RUNS: &[&str] = &[
             "0:0-10:Text:B", "0:27-46:Dim", "2:0-46:Dim", "3:0-0:Dim", "3:2-40:Text:B", "3:42-46:Dim", "4:0-46:Dim",
             "5:0-46:Dim", "6:0-19:Text", "6:21-21:Dim", "6:23-41:Text", "8:0-23:Text", "8:25-25:Dim", "8:27-37:Text",
             "8:39-39:Dim", "8:41-44:Text", "8:46-46:Dim", "9:0-17:Text", "9:19-19:Dim", "9:21-30:Text",
             "9:32-32:Dim", "9:34-44:Text", "9:46-46:Dim", "10:0-2:Dim", "10:4-23:Text", "12:0-46:Accent",
-            "13:0-0:Accent", "13:17-29:Accent:B", "13:46-46:Accent", "14:0-46:Accent", "15:0-45:Gold",
-            "16:0-43:Gold", "17:0-46:Gold", "18:0-37:Gold", "20:0-12:Dim", "21:0-0:Ok", "21:2-11:Text",
-            "21:25-46:Dim", "22:0-0:Ok", "22:2-8:Text", "22:25-46:Dim",
+            "13:0-0:Accent", "13:17-29:Accent:B", "13:46-46:Accent", "14:0-46:Accent", "15:0-38:Gold",
+            "16:0-39:Gold", "17:0-44:Gold", "18:0-46:Gold", "19:0-12:Gold", "21:0-12:Dim", "22:0-0:Ok",
+            "22:2-11:Text", "22:25-46:Dim",
         ];
         pub(super) const METADATA: &str = r#"
             |╭─ Metadata ─────────────────────────────────────────────────────╮

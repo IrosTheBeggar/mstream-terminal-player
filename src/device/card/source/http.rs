@@ -316,7 +316,9 @@ fn make_once(
             // answer (the time gone, not the waits it asked for), then the
             // run stops: a queue that never empties is no file's fault.
             match &fetched {
-                Some(Err(f)) if job.bulk && !stopped() => match f.error {
+                Some(Err(f)) if job.bulk => match f.error {
+                    // Said as the listener stopped it: the stop's, not the queue's.
+                    FetchError::Busy(_) if stopped() => return Err(skip("stopped")),
                     FetchError::Busy(wait) => {
                         let since = *busy_since.get_or_insert_with(Instant::now);
                         if since.elapsed() >= pace.busy_max {
@@ -1413,13 +1415,13 @@ mod tests {
     }
 
     /// A server whose bulk queue is full for good: each `/transcode` is a
-    /// 503 in the queue's words, to ask again in a second. Each request's
-    /// target is handed back as it comes.
-    fn full_for_good() -> (String, mpsc::Receiver<String>) {
-        let (tx, seen) = mpsc::channel::<String>();
+    /// 503 in the queue's words, to ask again in a second. When each request
+    /// came is handed back as it comes.
+    fn full_for_good() -> (String, mpsc::Receiver<Instant>) {
+        let (tx, seen) = mpsc::channel::<Instant>();
         let tx = Mutex::new(tx);
-        let base = routed(move |asked| {
-            let _ = tx.lock().unwrap().send(asked.target.clone());
+        let base = routed(move |_| {
+            let _ = tx.lock().unwrap().send(Instant::now());
             let words: &[u8] = br#"{"error":"too many bulk transcodes queued - retry later"}"#;
             reply("503 Service Unavailable", &[("Retry-After", "1")], words)
         });
@@ -1442,16 +1444,12 @@ mod tests {
         http.bulk(Some(1));
         http.busy_max = Duration::from_secs(2);
         let file = wanted("lib/A/01.wav", Bytes::Converted(CONTAINER_OPUS), 1);
-        // The clock from the first request, which is when the queue first
-        // said it was full.
-        let first = std::thread::spawn(move || {
-            let asked = seen.recv_timeout(Duration::from_secs(60)).is_ok();
-            (asked, Instant::now(), seen)
-        });
         let failed = http.fetch(&file, &mut Vec::new()).unwrap_err();
         let ended = Instant::now();
-        let (asked, started, seen) = first.join().unwrap();
-        assert!(asked && failed.stop && failed.why.contains("queue stayed full for 1 minutes"), "{failed:?}");
+        // The clock from the first request, as the server read it: the queue
+        // first said it was full after that.
+        let started = seen.try_recv().expect("the queue was asked");
+        assert!(failed.stop && failed.why.contains("queue stayed full for 1 minutes"), "{failed:?}");
         // Asked again after each second's wait, and stopped at the first
         // answer 2 s past the first: three asks, or two on a machine slow
         // enough that the second answer came 2 s after the first (each
@@ -1532,6 +1530,24 @@ mod tests {
         let held = turns.take(&|| false, 1).expect("a turn");
         assert!(turns.take(&|| true, 1).is_none(), "a second, stopped, isn't waited for");
         drop(held);
+    }
+
+    /// A full queue's answer that comes with the listener's stop is the
+    /// stop's: the file is the next sync's, not one the server had no room for.
+    #[test]
+    fn a_full_queues_answer_that_comes_with_the_stop_is_the_stops() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let set = stop.clone();
+        let base = routed(move |_| {
+            set.store(true, Ordering::SeqCst);
+            let words: &[u8] = br#"{"error":"too many bulk transcodes queued - retry later"}"#;
+            reply("503 Service Unavailable", &[("Retry-After", "1")], words)
+        });
+        let mut http = Http::new(Arc::new(Client::new(&base).unwrap()), 0, 2).unwrap();
+        http.bulk(Some(1));
+        http.listen(Some(stop));
+        let file = wanted("lib/A/01.wav", Bytes::Converted(CONTAINER_OPUS), 1);
+        assert_eq!(http.fetch(&file, &mut Vec::new()).unwrap_err(), skip("stopped"));
     }
 
     /// A server of conversions whose first request, whichever it is, gets
@@ -1672,12 +1688,11 @@ mod tests {
     /// The first three files' requests, as [`first`] sorts them.
     const THREE: [&str; 3] = ["/media/lib/A/00.flac", "/media/lib/A/01.flac", "/media/lib/A/02.flac"];
 
-    /// `/media` of `files`: each answered after `wait`, or its own wait in
-    /// `slow`, a path in `refused` with that status instead.
+    /// `/media` of `files`: each answered once `wait`, given its path, comes
+    /// back, a path in `refused` with that status instead.
     fn media_of(
         files: &[(String, Vec<u8>)],
-        wait: Duration,
-        slow: HashMap<String, Duration>,
+        wait: impl Fn(&str) + Send + Sync + 'static,
         refused: HashMap<String, &'static str>,
     ) -> Media {
         let (tx, seen) = mpsc::channel::<String>();
@@ -1691,7 +1706,7 @@ mod tests {
             let rel = path.trim_start_matches("/media/").to_string();
             let at_once = now.fetch_add(1, Ordering::SeqCst) + 1;
             most.fetch_max(at_once, Ordering::SeqCst);
-            std::thread::sleep(slow.get(&rel).copied().unwrap_or(wait));
+            wait(&rel);
             now.fetch_sub(1, Ordering::SeqCst);
             if let Some(status) = refused.get(&rel) {
                 return reply(status, &[], br#"{"error":"no"}"#);
@@ -1706,7 +1721,16 @@ mod tests {
 
     /// [`media_of`], every file answered after `wait`.
     fn media_at(files: &[(String, Vec<u8>)], wait: Duration) -> Media {
-        media_of(files, wait, HashMap::new(), HashMap::new())
+        media_of(files, move |_| std::thread::sleep(wait), HashMap::new())
+    }
+
+    /// Keeps an answer of the server's back until `done`: thirty seconds at
+    /// most, past [`eventually`]'s ten, so that what never comes fails there.
+    fn held_until(done: impl Fn() -> bool) {
+        let t0 = Instant::now();
+        while !done() && t0.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// The first `n` requests, sorted.
@@ -1743,7 +1767,14 @@ mod tests {
     #[test]
     fn the_servers_files_download_ahead_three_at_a_time_in_the_runs_order() {
         let files = named(8, 1000);
-        let (base, seen, most) = media_at(&files, Duration::from_millis(150));
+        // None is answered before three were asked for.
+        let asked = AtomicU64::new(0);
+        let wait = move |_: &str| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            held_until(|| asked.load(Ordering::SeqCst) >= 3);
+            std::thread::sleep(Duration::from_millis(150));
+        };
+        let (base, seen, most) = media_of(&files, wait, HashMap::new());
         let mut http = Http::new(Arc::new(Client::new(&base).unwrap()), 0, 2).unwrap();
         let wanted = originals(&files);
         http.prefetch(&wanted.iter().collect::<Vec<_>>(), None);
@@ -1813,7 +1844,7 @@ mod tests {
         // A file gone skips that file only, once the engine finds it gone.
         let files = named(4, 500);
         let gone = HashMap::from([("lib/A/01.flac".to_string(), "404 Not Found")]);
-        let (base, seen, _) = media_of(&files, Duration::ZERO, HashMap::new(), gone);
+        let (base, seen, _) = media_of(&files, |_| (), gone);
         let mut http = Http::new(Arc::new(Client::new(&base).unwrap()), 0, 2).unwrap();
         let wanted = originals(&files);
         http.prefetch(&wanted.iter().collect::<Vec<_>>(), None);
@@ -1833,14 +1864,22 @@ mod tests {
         // before it still come, and the engine asks again before it stops.
         let files = named(5, 500);
         let refused = HashMap::from([("lib/A/02.flac".to_string(), "401 Unauthorized")]);
-        let slow: HashMap<String, Duration> =
-            (0..2).map(|k| (format!("lib/A/{k:02}.flac"), Duration::from_millis(400))).collect();
-        let (base, seen, _) = media_of(&files, Duration::ZERO, slow, refused);
+        let open = Arc::new(AtomicBool::new(false));
+        let gate = open.clone();
+        let wait = move |rel: &str| {
+            if rel != "lib/A/02.flac" {
+                held_until(|| gate.load(Ordering::SeqCst));
+            }
+        };
+        let (base, seen, _) = media_of(&files, wait, refused);
         let mut http = Http::new(Arc::new(Client::new(&base).unwrap()), 0, 2).unwrap();
         let wanted = originals(&files);
         http.prefetch(&wanted.iter().collect::<Vec<_>>(), None);
         assert_eq!(first(&seen, 3), THREE);
-        assert!(seen.recv_timeout(Duration::from_millis(800)).is_err(), "nothing past the refusal");
+        // The refusal is in before either file ahead of it is answered.
+        eventually("the refusal ahead", || in_ahead(&http, 2));
+        open.store(true, Ordering::SeqCst);
+        assert!(seen.recv_timeout(Duration::from_millis(500)).is_err(), "nothing past the refusal");
         assert!(http.fetch(&wanted[0], &mut Vec::new()).is_ok());
         assert!(http.fetch(&wanted[1], &mut Vec::new()).is_ok());
         let stopped = http.fetch(&wanted[2], &mut Vec::new()).unwrap_err();
@@ -2026,25 +2065,23 @@ mod tests {
     #[test]
     fn the_listeners_stop_gives_up_the_downloads_past_the_engines_file() {
         let files = named(5, 800);
-        let (base, seen, _) = media_at(&files, Duration::from_millis(500));
+        let open = Arc::new(AtomicBool::new(false));
+        let gate = open.clone();
+        let wait = move |_: &str| held_until(|| gate.load(Ordering::SeqCst));
+        let (base, seen, _) = media_of(&files, wait, HashMap::new());
         let mut http = Http::new(Arc::new(Client::new(&base).unwrap()), 0, 2).unwrap();
         let wanted = originals(&files);
         let stop = Arc::new(AtomicBool::new(false));
         http.prefetch(&wanted.iter().collect::<Vec<_>>(), Some(stop.clone()));
         assert_eq!(first(&seen, 3), THREE);
-        let setter = {
-            let stop = stop.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(150));
-                stop.store(true, Ordering::SeqCst);
-            })
-        };
-        // The engine's file comes whole; the two past it are given up, and
-        // nothing more starts.
+        stop.store(true, Ordering::SeqCst);
+        // The two past the engine's file are given up, unanswered. Its own
+        // comes whole once the server sends it, and nothing more starts.
+        eventually("the two past it given up", || in_ahead(&http, 1) && in_ahead(&http, 2));
+        open.store(true, Ordering::SeqCst);
         let mut into = Vec::new();
         http.fetch(&wanted[0], &mut into).unwrap();
         assert!(into == files[0].1);
-        setter.join().unwrap();
         assert!(seen.recv_timeout(Duration::from_millis(600)).is_err(), "nothing started after");
         // One the engine asks for all the same is its own.
         let mut into = Vec::new();

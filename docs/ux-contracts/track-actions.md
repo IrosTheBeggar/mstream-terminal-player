@@ -83,14 +83,14 @@ drags it; `clear` empties the queue and ends playback.
    verb. Logged below.
 
    *This surface, in the desktop window:* the rows of Files, of the list
-   rooms, of an album's page and of Search on the session's own server —
-   Recent, Rated, Last played, Most played, a genre's songs, an album's
-   opened from a wall (library-shell.md clauses 15, 33 and 41), and a
-   search's titles, files and lyrics hits and the songs of an album opened
-   from one (search-room.md clauses 24 and 35) — show a track's
-   four verbs of entry point 1 as 20-point icons in the length's place,
-   under the pointer, each with its tooltip in words, and a right press
-   anywhere on a track's row, its verbs included, opens the sheet. A
+   rooms, of an album's page and of Search, whoever's server is browsed
+   *(2026-12-22)* — Recent, Rated, Last played, Most played, a genre's
+   songs, an album's opened from a wall (library-shell.md clauses 15, 33
+   and 41), and a search's titles, files and lyrics hits and the songs of
+   an album opened from one (search-room.md clauses 24 and 35) — show a
+   track's four verbs of entry point 1 as 20-point icons in the length's
+   place, under the pointer, each with its tooltip in words, and a right
+   press anywhere on a track's row, its verbs included, opens the sheet. A
    verb's press acts on the track that was on screen as it came down, or
    on nothing where the listing has changed since. An artist's row, a
    genre's, an album's card, and a class's and an album's row in Search
@@ -141,7 +141,8 @@ drags it; `clear` empties the queue and ends playback.
 11. **Optimistic, with a revert**: the row, the queue's copy of the track,
     the search's hits of it *(2026-12-17: a class opened again showed the
     old rating)* and the sheet change at once; the write goes to the track's own
-    server (multi-server clause 31); a refusal puts the previous value
+    server (multi-server clause 31); a refusal, or no session yet to write
+    it through *(2026-12-22)*, puts the previous value
     back and says "Could not save rating" — unless a newer change has
     since gone out, in which case the newer one stands (the record's
     latest-tap-wins).
@@ -157,7 +158,9 @@ drags it; `clear` empties the queue and ends playback.
 
 12. **The picker** is a kit modal listing the track's server's playlists
     (`getall`), **New playlist** leading it; empty reads "No playlists yet
-    — New playlist creates one". Choosing one adds the track, says
+    — New playlist creates one". They are those of the song it is open on:
+    a list that was asked for on another song, and comes late, is not shown
+    *(2026-12-22)*. Choosing one adds the track, says
     "Added to {name}" and closes the sheet. **New playlist** turns the
     picker into a name field with Create beside it, and a hint under them
     of what Enter adds; Enter or Create adds the track to the name typed —
@@ -167,7 +170,10 @@ drags it; `clear` empties the queue and ends playback.
     the picker. Where the names outgrow the picker the wheel and a scroll
     bar move them, and ↑ ↓ keep the cursor in sight (2026-12-09). The
     wheel moves nothing while they are listing or could not be listed,
-    so they open at their top when they land (2026-12-10).
+    so they open at their top when they land (2026-12-10). Where the
+    song's server cannot be asked at all, its tunnel being down, the
+    picker says "Could not load playlists" at once, and the line at the
+    bottom why (2026-12-22).
 13. **A failure is one sentence**: "Couldn't add to the playlist." — the
     playlists contract's habit is followed where the server said
     something: `Couldn't add to the playlist — <the server's words>`.
@@ -239,11 +245,13 @@ drags it; `clear` empties the queue and ends playback.
     playing track's sheet). `C` clears either way. A click in a browse
     room, or Esc, hands the keys back and stows the cursor. The footer
     names how to pick the cursor up while the panel has the keys and the
-    cursor is stowed, and these keys once it is up. While a room's filter
+    cursor is stowed, and these keys once it is up; with a window up, the
+    window's *(2026-12-22)*. While a room's filter
     or Search's box is being typed in, every key is that field's first: `C`
     is a letter, and Esc ends the typing. Enter on words in Search's box
     hands the keys to its list *(2026-12-17; search-room.md clauses 2 and
-    3)*.
+    3)*. Over a room they are the panel's before the room's, in Manage
+    servers and in the Auto DJ room too *(2026-12-22)*.
 20. **Clear**: the header's `clear` empties the queue and ends playback —
     the DJ, armed, stays armed and opens the next queue (auto-dj clause
     12) — no confirmation (the record has none; the verb is a small dim
@@ -581,3 +589,42 @@ while the queue has focus and stop when a browse click takes it back;
   both faces a right press on one, or a press on a verb of it, ends what is
   being typed in the box; and a rating set anywhere stands on the song in
   every class of the search it was found in.
+- **2026-12-22 — The picker waits for no answer where nobody was asked**
+  (clause 12). Opened on a song whose server could not be asked, its tunnel
+  being down, it said "listing…" until it was closed, over the line at the
+  bottom that said why. It says at once now that the playlists could not be
+  loaded.
+- **2026-12-22 — The queue's keys are the queue's over every room** (clause
+  19). In Manage servers and in the Auto DJ room the room had them first: `d`
+  on a song in hand made a server the default and switched to it, and Enter
+  started or stopped the DJ. And the footer named the panel's keys, or the
+  Auto DJ room's, under almost any window that was up over them: it names
+  the window's now.
+- **2026-12-22 — The rows of a connected server's Files drawn by egui in
+  the window** (entry point 1, clauses 5–6; library-shell.md clause 15):
+  the verbs and their tooltips are those of your own server's Files. A
+  right press opens the sheet of a connected server's song: no rating, no
+  lyrics badge and no playlist, and Keep a copy… where it is offered
+  (clauses 3 and 7; discovery-page.md clause 159). The mark of a song's
+  copy in its row's lead is no verb: a press on it, left or right, is the
+  row's.
+- **2026-12-22, later — The song rows of a connected server's other rooms
+  drawn by egui in the window** (entry point 1, clauses 5–6;
+  library-shell.md clauses 33 and 41, search-room.md clause 35): Recent's,
+  a genre's, an album's and Search's, with the verbs, the sheet and the
+  mark the entry above gives Files'.
+- **2026-12-22 — The picker lists the names it asked for** (clause 12). The
+  answer named no song. Opened on one, and on another server's before the
+  names had come, the picker showed the first one's over its own, and a song
+  could be added to a playlist of a name that its server has not. Where they
+  did not come, it said that its own could not be listed.
+- **2026-12-22 — A write with no session to go through fails as itself**
+  (clauses 11–13). Before a session was up, stars given to a song of its
+  server stood on the row though nothing had taken them, and the bar said
+  "not connected to a server". They go back now, and "Could not save rating"
+  is said. An add to a playlist says that it could not be made, the picker
+  that the names could not be listed, and Song info shows what the row
+  knew and no line in the bar. Where the tunnel of its server is down nothing
+  is asked: the stars stay as they were, and the line at the bottom says that
+  the server is offline, as it does when the song's sheet opens
+  (multi-server.md clause 31).

@@ -21,7 +21,8 @@ use super::egui_view::{self, View};
 use super::{Done, Job, Outcome, Wizard, session_title};
 use crate::api::Client;
 use crate::gui::window::face::Face;
-use crate::gui::window::panel::{self, Panel, caret_cell};
+use crate::gui::window::panel::{self, Panel, caret_cell, cells_over};
+use crate::gui::window::studio;
 use crate::gui::window::{GRID, WindowTerminal};
 use crate::gui::{Flow, Host};
 use crate::tui::graphics::{Graphics, PictureHost};
@@ -125,8 +126,8 @@ impl WizardFace {
 /// once the pass has run, the cells' frame begun and its registries
 /// emptied (nothing of a frame drawn in cells is hit, tipped or noted under
 /// the view), then the caret of the field with the keyboard lifted to the
-/// cell under its foot and noted on the wizard's surface, where
-/// `Face::caret_at` reads it, as the GUI lifts an admin room's
+/// cell under its foot, the rows it narrows with it, and noted on the wizard's
+/// surface, where `Face::caret_at` reads it, as the GUI lifts an admin room's
 /// (gui/admin.rs). With no pass the surface is left to the cells' own
 /// draw, which begins the frame itself: begun twice, it would forget the
 /// footprints of last frame's modal that the wordmark is drawn by. The
@@ -136,8 +137,10 @@ fn egui_frame(runs: &dyn Runs, grid: Rect, wizard: &mut Wizard, view: &View, end
     let composition = wizard.ui.composition().to_string();
     let key_hints = wizard.ui.key_hints;
     let mut seen: Option<egui_view::Shown> = None;
+    let mut narrowed = None;
     let hand = runs.run(grid, grid, &mut |ui| {
         let next = egui_view::show(ui, wizard, view, &composition, key_hints);
+        narrowed = studio::take_narrowed(ui.ctx());
         seen = Some(match seen.take() {
             Some(last) => last.and(next),
             None => next,
@@ -147,6 +150,9 @@ fn egui_frame(runs: &dyn Runs, grid: Rect, wizard: &mut Wizard, view: &View, end
     if let Some(seen) = seen {
         if let Some(foot) = seen.caret {
             wizard.ui.note_caret(caret_cell(foot, seen.points, grid));
+        }
+        if let Some(rows) = narrowed {
+            wizard.ui.note_narrowed(cells_over(rows, seen.points, grid));
         }
         if seen.outcome.is_some() {
             *ended = seen.outcome;
@@ -203,6 +209,10 @@ impl Face for WizardFace {
 
     fn caret_at(&self) -> Option<Position> {
         self.wizard.ui.caret_at()
+    }
+
+    fn lets_go(&self, at: (f32, f32)) -> bool {
+        self.wizard.ui.narrowed().is_some_and(|rows| rows.holds(at))
     }
 
     fn set_composition(&mut self, text: &str) {
@@ -313,6 +323,7 @@ impl WizardFace {
             directories: vec![crate::api::types::DirEntry { name: "Albums".to_string() }],
             files: Vec::new(),
         };
+        self.wizard.browsing = true;
         self.wizard.apply(Done::Browsed(Ok(listing)));
         assert!(matches!(self.wizard.modal, super::Modal::Browser(_)));
     }
@@ -341,8 +352,9 @@ mod tests {
 
     use super::super::cells::{LOGO, done_buttons};
     use super::super::tests::{IoTest, LOCALE_LOCK, click_rect, row_text};
-    use super::super::{Act, LoginField, Modal, Op, POLL, Screen};
+    use super::super::{Act, LoginField, Modal, Op, POLL, PathDraft, Screen};
     use super::*;
+    use crate::kit::middle_of;
     use crate::tui::art::Art;
 
     /// What the window's host is told as a frame draws, in order.
@@ -714,7 +726,7 @@ mod tests {
         frame_of(&mut face, &mut asked);
         frame_of(&mut face, &mut asked);
         assert_eq!(asked, [true], "the hand over the card");
-        face.wizard.apply(Done::Ping(Ok(Vec::new())));
+        face.wizard.apply(Done::Ping(Ok(Ok(Vec::new()))));
         // A press and its release: the card's act, its op on the wire.
         for pressed in [true, false] {
             let button = egui::Event::PointerButton { pos: add, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
@@ -724,6 +736,57 @@ mod tests {
         let (_, job) = jobs.try_recv().expect("the picker's op, sent after the draw");
         assert!(matches!(job, Job::Plain(Op::PickNative)), "the card is the cells' Browse");
         assert!(!face.ended(), "no click here ends the wizard");
+    }
+
+    /// A press on Continue ends the name being typed, and is a click only as
+    /// the button comes up. The folder browser, which waits for the name,
+    /// opened between the two and took the click; so it did where its listing
+    /// came while the button was down. It waits for the button as well: the
+    /// click is Continue's, which goes on without the browser, and after a
+    /// click on nothing the browser opens.
+    #[test]
+    fn the_folder_browser_does_not_come_between_a_press_and_its_click() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let listing = || {
+            let path = "/home/anna".to_string();
+            Done::Browsed(Ok(crate::api::types::DirListing { path, directories: Vec::new(), files: Vec::new() }))
+        };
+        for (named, on_continue) in [(true, true), (true, false), (false, true), (false, false)] {
+            let said = format!("a name being typed: {named}, on Continue: {on_continue}");
+            let runs = Headless::new();
+            let (mut face, _jobs, answers) = on_egui(runs.clone());
+            let mut asked = Vec::new();
+            face.wizard.add_folder("/srv/music".to_string());
+            face.wizard.browsing = true;
+            if named {
+                face.wizard.act(Act::RenameFolder(0));
+                answers.send(listing()).expect("the frame half listens");
+            }
+            frame_of(&mut face, &mut asked);
+            // Beside the column there is nothing to press.
+            let at = if on_continue { runs.at(egui::Id::new("setup-forward")) } else { egui::pos2(100.0, 300.0) };
+            runs.events.borrow_mut().push(egui::Event::PointerMoved(at));
+            frame_of(&mut face, &mut asked);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            runs.events.borrow_mut().push(button(true));
+            frame_of(&mut face, &mut asked);
+            assert!(face.wizard.editing.is_none(), "{said}: the press ends the name");
+            if !named {
+                answers.send(listing()).expect("the frame half listens");
+            }
+            runs.events.borrow_mut().push(button(false));
+            frame_of(&mut face, &mut asked);
+            assert_eq!(face.wizard.modal, Modal::None, "{said}: nothing under the click");
+            assert_eq!(face.wizard.queued, on_continue.then_some(Op::CommitFolders), "{said}: what the click was for");
+            frame_of(&mut face, &mut asked);
+            let up = matches!(&face.wizard.modal, Modal::Browser(b) if b.path == "/home/anna");
+            assert_eq!(up, !on_continue, "{said}: the browser, once the button is up");
+        }
     }
 
     /// The field with the keyboard in the egui view notes its caret on the
@@ -756,6 +819,51 @@ mod tests {
         assert_eq!(face.input(esc), Flow::Continue);
         frame_of(&mut face, &mut asked);
         assert_eq!(face.caret_at(), None, "the field gone, its caret with it");
+    }
+
+    /// A folder pressed in the typed path's list puts its name in the field:
+    /// typed first, letters still being composed there would narrow the list
+    /// and leave another folder under the pointer. They are let go of there and
+    /// nowhere else, in both faces: not on the field over it, down to its foot.
+    #[test]
+    fn a_folder_pressed_under_the_typed_path_lets_go_of_what_is_composed() {
+        let _guard = LOCALE_LOCK.read().unwrap_or_else(|e| e.into_inner());
+        let typed = || {
+            Modal::PathEntry(PathDraft {
+                text: "/srv/m".into(),
+                listed_for: "/srv/".to_string(),
+                listed_path: "/srv".to_string(),
+                entries: ["media", "music", "www"].map(String::from).to_vec(),
+                ..PathDraft::default()
+            })
+        };
+        let (mut cells, _jobs, _answers) = WizardFace::opened(false);
+        cells.wizard.modal = typed();
+        draw(&mut cells);
+        let row = click_rect(&cells.wizard, Act::PathSuggest(1));
+
+        let runs = Headless::new();
+        let (mut egui, _jobs, _answers) = on_egui(runs.clone());
+        egui.wizard.modal = typed();
+        for _ in 0..3 {
+            frame_of(&mut egui, &mut Vec::new());
+        }
+        let list = egui::Id::new("setup-path-entry").with("list").with("row");
+        let row_at = runs.at(list.with(1));
+
+        for (face, (x, y)) in [(&cells, middle_of(row.as_position())), (&egui, (row_at.x / 8.0, row_at.y / 16.0))] {
+            let field = middle_of(face.caret_at().expect("the path's field"));
+            assert!(face.lets_go((x, y)), "a folder: {x} {y}");
+            for (what, at) in [("the field", field), ("the page beside the window", (1.5, y)), ("under the list", (x, y + 4.0))] {
+                assert!(!face.lets_go(at), "{what}: {at:?}");
+            }
+        }
+        // The first folder's top is 12 points under the field's foot, and a press
+        // between them is the window's ground's.
+        let first = runs.ctx.read_response(list.with(0)).expect("the first folder").rect;
+        for (up, held) in [(-1.0, true), (1.0, false), (4.0, false), (13.0, false)] {
+            assert_eq!(egui.lets_go((first.center().x / 8.0, (first.min.y - up) / 16.0)), held, "{up} points over the list");
+        }
     }
 
     /// Before there is a window the panel runs no pass, and the cells draw

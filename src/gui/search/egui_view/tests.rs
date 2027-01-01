@@ -9,11 +9,12 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::Position;
 
 use super::super::tests::{
-    GROWING, LOCALES, Place, album_row, albums_of, found, grown, hits, key, land, land_drill, landed, letters, lyrics, open, places, song_row,
-    songs_of, stage, type_search,
+    GROWING, LOCALES, Place, album_row, albums_of, fail_drill, found, grown, hits, key, land, land_drill, landed, letters, lyrics, open, places,
+    song_row, songs_of, stage, type_search,
 };
 use super::*;
 use crate::gui::browse::egui_view::tests::*;
+use crate::gui::keep_doors::tests::{job, land_lookups, own_gui, peer_gui};
 use crate::gui::middle::egui_view::RoomView;
 use crate::gui::middle::tests::{FRAME, draw_at};
 use crate::gui::middle::{self, Room, RoomSlot};
@@ -685,6 +686,83 @@ fn far_down_a_class_each_row_is_its_own_hits() {
     assert!(rig.rest(&view, at).out.spots.iter().all(|(rect, _)| !near(rect.width(), 20.0) || rect.y_range() == SAYS), "a pick armed: no verbs");
 }
 
+/// On a peer a song that has a copy wears the copy's mark in its lead, in the
+/// titles, the files and an album opened here: its own row and no other, in
+/// the mark's ink, with its words alone for the tooltip. A class of the menu
+/// wears none. The line that says the place says nothing of copies, neither
+/// read-only nor the word nor how the album's own copy stands. On your own
+/// server nothing is asked of the copies and no row wears one. Guards marks a
+/// row off under the `..`, and Search's album page taken for the Albums
+/// room's.
+#[test]
+fn a_peers_hits_wear_their_copys_mark_and_the_place_line_says_nothing_of_copies() {
+    use serde_json::{Value, json};
+    let _en = in_locale("en");
+    let pal = Pal::now();
+    let jobs = [
+        job(57, "text:song 01", None, "done", 1, json!({ "copied": { "filepath": "copies/x.mp3" } })),
+        job(58, "text:file 00", None, "running", 1, Value::Null),
+        job(59, "album:vela|album 00", Some("album"), "running", 1, Value::Null),
+    ];
+    let lead = |k: usize| row_box(k).with_max_x(LEFT + 20.0);
+    // What it is, the step there, and the one row that wears a mark: its ink
+    // and its words.
+    type Step = (&'static str, fn(&mut Gui), Option<(usize, egui::Color32, &'static str)>);
+    let walk: [Step; 4] = [
+        ("the menu", |_| {}, None),
+        ("the titles", |gui| open(gui, 2), Some((2, pal.ok, "kept"))),
+        (
+            "the files",
+            |gui| {
+                key(gui, KeyCode::Char('h'));
+                open(gui, 3);
+            },
+            Some((1, pal.accent, "copying\u{2026}")),
+        ),
+        (
+            "an album",
+            |gui| {
+                key(gui, KeyCode::Char('h'));
+                open(gui, 1);
+                open(gui, 1);
+                land_drill(gui, songs_of(json!([song_row("Drift", "Vela", None, Some(1)), song_row("Song 01", "Vela", None, Some(2))])));
+            },
+            Some((2, pal.ok, "kept")),
+        ),
+    ];
+    let servers: [(fn() -> Gui, bool); 2] = [(peer_gui, true), (own_gui, false)];
+    for (whose, peers) in servers {
+        let mut rig = Rig::new();
+        let mut gui = whose();
+        gui.queue_open = true;
+        type_search(&mut gui, "moon");
+        key(&mut gui, KeyCode::Enter);
+        land(&mut gui, "moon", hits([1, 1, 3, 2, 0]));
+        for (what, step, wears) in walk {
+            let what = format!("{what}, a peer's {peers}");
+            step(&mut gui);
+            let _ = room(&mut gui);
+            let asked = !land_lookups(&mut gui, &jobs).is_empty();
+            assert_eq!(asked, peers && wears.is_some(), "{what}: its songs asked for");
+            let view = room(&mut gui);
+            let shot = rig.rest(&view, AWAY);
+            assert!(!listed(&shot).is_empty(), "{what}: it has rows");
+            let marked: Vec<(usize, egui::Color32)> =
+                (0..14).filter_map(|k| shot.inked_in(lead(k)).first().map(|(.., ink)| (k, *ink))).collect();
+            let wears = wears.filter(|_| peers);
+            assert_eq!(marked, wears.iter().map(|(k, ink, _)| (*k, *ink)).collect::<Vec<_>>(), "{what}: the rows that wear a mark");
+            assert!(shot.spot(&Act::KeepWord).is_none(), "{what}: no word");
+            let line = shot.line(SAYS);
+            assert!(!line.is_empty() && line.iter().all(|text| !["read-only", "keep", "copying"].iter().any(|word| text.words.contains(word))), "{what}: {line:?}");
+            if let Some((k, _, says)) = wears {
+                let _ = rig.rest(&view, lead(k).center());
+                rig.dwell();
+                assert_eq!(rig.pass(&view, Vec::new()).tip().as_deref(), Some(says), "{what}: its tooltip");
+            }
+        }
+    }
+}
+
 /// A press goes to the row the last pass drew under it, and to nothing where
 /// another list came to stand there as it was made: a class opened, an
 /// artist's albums landed in the place of the hits, a class switched back on
@@ -794,8 +872,8 @@ fn a_room_with_no_row_says_which_empty_it_is_where_the_first_would_stand() {
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
     says(&mut gui, "out", &[(0, "searching\u{2026}", pal.accent)]);
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
     says(&mut gui, "failed", &[(0, "! Could not finish the search", pal.gold)]);
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
@@ -810,7 +888,7 @@ fn a_room_with_no_row_says_which_empty_it_is_where_the_first_would_stand() {
     open(&mut gui, 0);
     open(&mut gui, 1);
     says(&mut gui, "an artist on his way", &[(0, "listing\u{2026}", pal.accent)]);
-    gui.app.apply_event(Event::Error("server error 500".into()));
+    fail_drill(&mut gui);
     says(&mut gui, "who did not come", &[(0, "(nothing here)", pal.dim)]);
     key(&mut gui, KeyCode::Char('h'));
     open(&mut gui, 1);
@@ -1078,8 +1156,8 @@ fn out() -> Gui {
 /// The same, failed.
 fn failed() -> Gui {
     let mut gui = out();
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "light".into(), seq, generation, why: "could not reach server".into() });
     gui
 }
 

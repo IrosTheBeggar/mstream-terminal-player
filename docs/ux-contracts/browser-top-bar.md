@@ -68,22 +68,31 @@ appear only when they would do something*.
    room's, an artist's wall's and an album's page's *(2026-12-15)*
    (library-shell.md clauses 38–40): line two is Files' again, a wall's
    with no verbs, and line one has the wall's pager, its arrows chevrons,
-   or the album with its credit and its year. Playlists and a peer's rooms
-   keep the cells' bar until their own faces are drawn.
+   or the album with its credit and its year. A connected server's Files
+   has egui's bar too *(2026-12-22)*: line two is your own server's, and
+   line one ends the crumb in read-only and has Keep a copy's word where
+   the door would stand (library-shell.md clause 13). So have its other
+   rooms' *(the same day)*: Artists, Genres and Recent say read-only after
+   their name, and an artist's wall and an album's page have Keep a copy's
+   word (library-shell.md clauses 30, 38 and 40). Playlists keep the cells'
+   bar until their own face is drawn.
 3. The count reads `n items` (the wall keeps its `n albums`), in the
    locale's plural form — `1 item`, `1 album`, and ru's and pl's few and
    many; under an active filter it reads **`n of m`** — the narrowed view
    never impersonates the whole. Under a mood filter the count is the
    filtered list's own total: `n of m` belongs to the text filter alone.
    The count is never dropped for another control, but for Add from
-   YouTube's door (the 2026-11-09 entry). On an album's page and an
-   artist's wall it goes before any part of the title does, an album's
-   year among them (discovery-page clause 155). In Files it is not there
-   while a folder lists, nor `n of m`: the list is empty until the server
-   answers, and `0 items` would call the folder empty *(2026-12-08)*. Nor
-   is it in Artists, Genres, a genre's songs, Recent, Rated and the play
-   lists while their list loads with nothing on screen; asked again under
-   a mood they keep the old rows, and their count, until the answer lands
+   YouTube's door (the 2026-11-09 entry) and, on a connected server, for
+   Keep a copy's word or how the copy stands (discovery-page clause 155).
+   On an album's page and an artist's wall it goes before any part of the
+   title does, an album's year among them (the same clause), and in cells
+   it goes before any part of a connected server's path does, whether that
+   word is on the line or not. In Files it is not there while a folder
+   lists, nor `n of m`: the list is empty until the server answers, and
+   `0 items` would call the folder empty *(2026-12-08)*. Nor is it in
+   Artists, Genres, a genre's songs, Recent, Rated and the play lists
+   while their list loads with nothing on screen; asked again under a mood
+   they keep the old rows, and their count, until the answer lands
    *(2026-12-15)*. Nor is it on an album's page while its songs load *(the
    same day)*. Playlists still say `0 items` then.
 4. On the **albums wall**, and an artist's, the filter narrows the grid
@@ -322,3 +331,28 @@ drawing, the keys, and the three verbs composed from public App pieces
   - **No caret under quick config or the empty queue's Recently played
     list** (auto-dj.md clauses 58 and 68): the open filter kept its caret,
     and the window its input method, under a popover that has every key.
+- **2026-12-22 — A connected server's Files bar drawn by egui** (clauses 2
+  and 3; docs/ux-contracts/library-shell.md, clauses 13 and 14 and its log
+  of the same day). Line two is your own server's. Line one ends its crumb
+  in read-only, and has Keep a copy's word, or how the folder's copy
+  stands, where the door would be (docs/ux-contracts/discovery-page.md,
+  clauses 153–155). What gives way there short of room, what the line does
+  while a folder lists, and where the cells' line does otherwise are
+  library-shell.md's. Clause 3 left out what a count already gave way to on
+  a connected server, and names it now: Keep a copy's word or the copy's
+  state, and in cells the path.
+- **2026-12-22, later — A connected server's other bars drawn by egui**
+  (clause 2; docs/ux-contracts/library-shell.md, clauses 30, 38 and 40 and
+  its entry of that day on these rooms): those of Artists, Genres and
+  Recent, of the walls and of an album's page. Line two is your own
+  server's on each, and line one is too but for read-only, Keep a copy's
+  word and how a copy stands.
+- **2026-12-22, later — The bar stays its room's while Auto DJ's first song
+  is picked** (clauses 1–3, 22 and 23; docs/ux-contracts/auto-dj.md, clause
+  4). "Let me choose" leaves the room that is up where it is, and the bar
+  went by Files' list all the same. A kept filter was gone from line two and
+  "1 of 3" read "3 items", over rows still narrowed; the verbs stood only
+  where Files held songs; and Esc ended the pick before the filter. On an
+  album's page `h`, and Esc once the pick was gone, climbed a folder of
+  Files' out of sight and left the page up. All of it is the room's again, in
+  both faces.

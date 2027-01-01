@@ -39,7 +39,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub type Keep = toml::Table;
 
 /// What a file with no `version` line is read as. The number exists to keep a
-/// *newer* player's file from being misread; someone hand-writing a `[theme]`
+/// *newer* player's file from being misread; someone hand-writing a `[cache]`
 /// section shouldn't have to know it, and refusing the whole file over the
 /// missing line is the opposite of "fixable in an editor". Saving adds it.
 fn current_version() -> u32 {
@@ -47,7 +47,7 @@ fn current_version() -> u32 {
 }
 
 const CONFIG_FILE: &str = "config.toml";
-const CREDENTIALS_FILE: &str = "credentials.toml";
+pub(crate) const CREDENTIALS_FILE: &str = "credentials.toml";
 /// What Phase 3 wrote. Read once, then folded into the two files above.
 const LEGACY_SESSION_FILE: &str = "session.json";
 
@@ -72,19 +72,6 @@ pub struct Config {
     /// Absent means off; MSTREAM_LOG and RUST_LOG outrank it.
     #[serde(default, skip_serializing_if = "LogPrefs::is_unset")]
     pub log: LogPrefs,
-    /// `[theme]` — the three colours the drawing code actually varies. Unset
-    /// means palette names, so the terminal's own scheme picks the hues.
-    #[serde(default, skip_serializing_if = "ThemePrefs::is_unset")]
-    pub theme: ThemePrefs,
-
-    /// `[display]` — how much of Unicode the terminal's font can be trusted
-    /// with.
-    #[serde(default, skip_serializing_if = "DisplayPrefs::is_default")]
-    pub display: DisplayPrefs,
-
-    /// `[mouse]` — the wheel and clicking the progress bar.
-    #[serde(default, skip_serializing_if = "MousePrefs::is_default")]
-    pub mouse: MousePrefs,
     /// `[gui]` — the GUI player surface's own choices (`mstream-player gui`).
     #[serde(default, skip_serializing_if = "GuiPrefs::is_default")]
     pub gui: GuiPrefs,
@@ -97,18 +84,16 @@ pub struct Config {
     /// panel left them.
     #[serde(default, skip_serializing_if = "VisualizerPrefs::is_default")]
     pub visualizer: VisualizerPrefs,
-    /// `[keys]` — action name to the keys that should fire it. Empty means
-    /// the built-in bindings, and only the actions named here are changed.
-    /// See `mstream-player keys` for the full list in this format.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub keys: std::collections::BTreeMap<String, Vec<String>>,
     /// Most recently used first, so the player knows where to reconnect
     /// without needing a timestamp or a "current" pointer.
     #[serde(default, rename = "server")]
     pub servers: Vec<ServerEntry>,
-    /// Sections and keys from a newer player. Last so that what it holds is
-    /// written after the fields above, which is also what TOML requires of
-    /// anything that turns out to be a table.
+    /// Sections and keys this player does not read: a newer player's, and
+    /// the `[keys]`, `[theme]`, `[display]` and `[mouse]` the terminal
+    /// player before the GUI read, which an older release sharing the
+    /// directory still does. Last so that what it holds is written after
+    /// the fields above, which is also what TOML requires of anything that
+    /// turns out to be a table.
     #[serde(flatten)]
     pub extra: Keep,
 }
@@ -121,13 +106,9 @@ impl Default for Config {
             player: PlayerPrefs::default(),
             cache: CachePrefs::default(),
             log: LogPrefs::default(),
-            theme: ThemePrefs::default(),
-            display: DisplayPrefs::default(),
-            mouse: MousePrefs::default(),
             gui: GuiPrefs::default(),
             torrent: TorrentPrefs::default(),
             visualizer: VisualizerPrefs::default(),
-            keys: std::collections::BTreeMap::new(),
             servers: Vec::new(),
             extra: Keep::new(),
         }
@@ -492,148 +473,16 @@ impl CachePrefs {
     }
 }
 
-/// `[theme]` — the colours the player varies.
-///
-/// Each takes either a palette name (`cyan`, `bright-blue`), which lets the
-/// terminal's own scheme decide the hue, or an exact `#rrggbb`, or a 0–255
-/// index into the 256-colour cube. Names are the default because a terminal
-/// app that hard-codes hues looks wrong in everyone else's colour scheme.
-///
-/// Red is not here on purpose: an error that isn't red is a trap.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ThemePrefs {
-    /// What is playing, what is selected, the progress bar.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub accent: Option<String>,
-    /// Labels, durations, rules, hints — everything secondary.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dim: Option<String>,
-    /// Directories and library nodes in the browser.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub folder: Option<String>,
-    #[serde(flatten)]
-    pub extra: Keep,
-}
-
-impl ThemePrefs {
-    fn is_unset(&self) -> bool {
-        self.accent.is_none()
-            && self.dim.is_none()
-            && self.folder.is_none()
-            && self.extra.is_empty()
-    }
-}
-
-/// `[display]`. Which glyphs the terminal's font can actually draw.
-///
-/// Not a taste setting — a font either has a character or it prints a box.
-/// The Windows 10 default console is conhost with Consolas, which covers the
-/// old CP437 shapes (`█ ░ ▓ ▄ ─ │`) and nothing later: no eighth-height
-/// blocks, no braille, no `▶`, no `★`. Windows Terminal ships Cascadia Mono,
-/// which has all of them, and every ordinary Linux and macOS terminal font
-/// does too.
-///
-/// `auto` reads `WT_SESSION` — Windows Terminal sets it, conhost does not —
-/// and assumes anything not Windows is fine. `full` and `legacy` pin it,
-/// for a Windows console someone has pointed at a better font, or a Linux
-/// one stuck on a bitmap font.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct DisplayPrefs {
-    /// `auto`, `full` or `legacy`.
-    pub glyphs: String,
-    /// Rows the terminal needs before the browser screen's progress bar
-    /// spends a second one mirroring the waveform.
-    ///
-    /// The compact transport is two rows — what is playing, then the bar —
-    /// and on an 80x24 terminal that is already an eighth of the list. A
-    /// third row is worth it when there are rows to spare and not when there
-    /// aren't, which is a question only the terminal can answer. `0` always;
-    /// to turn it off, any height taller than a terminal — `9999` does it,
-    /// where a number over 65535 does not parse as a `u16` and costs you the
-    /// whole file. The full-screen view mirrors regardless: its body is a
-    /// facts column and a panel rather than a list to scroll.
-    pub mirror_min_height: u16,
-    /// How many listing columns the browser will show at once, the one you
-    /// are in included — the Miller columns.
-    ///
-    /// A ceiling, not a promise: the columns you came through are only drawn
-    /// where there is width for them, innermost first, so a narrow terminal
-    /// quietly shows fewer. The queue column is not one of these; it is the
-    /// end of the chain rather than a step along it.
-    pub miller_columns: usize,
-    #[serde(flatten)]
-    pub extra: Keep,
-}
-
-/// Rows below which the browser screen keeps its single-row bar.
-///
-/// Twenty-four rows leaves nineteen for the list; thirty leaves twenty-five,
-/// and giving one of those up costs nothing anyone notices.
-pub const DEFAULT_MIRROR_MIN_HEIGHT: u16 = 30;
-
-/// Listing columns the browser will show at once, the current one included.
-///
-/// Four fits an 88-column terminal and is about as far back as the context
-/// is still worth reading: artist, album, and the two you came through.
-pub const DEFAULT_MILLER_COLUMNS: usize = 4;
-
-impl Default for DisplayPrefs {
-    fn default() -> Self {
-        DisplayPrefs {
-            glyphs: "auto".to_string(),
-            mirror_min_height: DEFAULT_MIRROR_MIN_HEIGHT,
-            miller_columns: DEFAULT_MILLER_COLUMNS,
-            extra: Keep::new(),
-        }
-    }
-}
-
-impl DisplayPrefs {
-    fn is_default(&self) -> bool {
-        *self == DisplayPrefs::default()
-    }
-}
-
-/// `[mouse]`. On by default: a wheel that scrolls and a bar you can click at
-/// are what anyone expects of a pointer.
-///
-/// Worth being able to turn off, though. A terminal asked to report the mouse
-/// stops doing its own click-drag selection, so copying a path off the screen
-/// becomes shift-drag instead of drag. Anyone who copies more often than they
-/// scroll should be able to have that back.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct MousePrefs {
-    pub enabled: bool,
-    #[serde(flatten)]
-    pub extra: Keep,
-}
-
-impl Default for MousePrefs {
-    fn default() -> Self {
-        MousePrefs { enabled: true, extra: Keep::new() }
-    }
-}
-
-impl MousePrefs {
-    fn is_default(&self) -> bool {
-        *self == MousePrefs::default()
-    }
-}
-
 /// `[gui]`. The GUI player surface (`mstream-player gui`) keeps its own
-/// choices here, apart from the classic TUI's — the two are different
-/// rooms. (The bottom-bar choice lived here until 2026-08-29, when the
-/// waveform bar was retired and the gold line became THE bar; a leftover
-/// `bar` key rides `extra` harmlessly.)
+/// choices here. (The bottom-bar choice lived here until 2026-08-29, when
+/// the waveform bar was retired and the gold line became THE bar; a
+/// leftover `bar` key rides `extra` harmlessly.)
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GuiPrefs {
     /// Show the keyboard's names: the footer line of keys, and the
     /// ` — key` tail on a tooltip. Off by default — this surface is the
-    /// pointer's, and the classic TUI is the keyboard's room.
+    /// pointer's.
     pub key_hints: bool,
     /// The Discover room's tab in front — `library` or `servers`
     /// (discovery-page contract, clause 40). The tab's old name `peers`
@@ -814,6 +663,12 @@ pub fn peer_identity_parts(identity: &str) -> Option<(i64, &str)> {
     Some((id.parse().ok()?, parent))
 }
 
+/// Whose account, token and trust serve `identity`: a peer's parent's, for a
+/// peer has none of its own (contract clause 26), and any other's its own.
+pub fn account_of(identity: &str) -> &str {
+    peer_identity_parts(identity).map_or(identity, |(_, parent)| parent)
+}
+
 /// What `identity` becomes when the saved server `old` is re-addressed as
 /// `new` (contract clause 1: the URL is the identity, so everything that
 /// named it follows): the server itself, or a peer minted under it.
@@ -826,15 +681,29 @@ pub fn renamed_identity(identity: &str, old: &str, new: &str) -> Option<String> 
     same_server(parent, old).then(|| peer_identity(new, id))
 }
 
+/// [`renamed_identity`] for what names its server the way a queued row does:
+/// the server, or a peer's parent and the peer's number there.
+pub fn renamed_row(server: &str, peer: Option<i64>, old: &str, new: &str) -> Option<(String, Option<i64>)> {
+    let Some(id) = peer else {
+        return renamed_identity(server, old, new).map(|server| (server, None));
+    };
+    let renamed = renamed_identity(&peer_identity(server, id), old, new)?;
+    let (id, parent) = peer_identity_parts(&renamed)?;
+    Some((parent.to_string(), Some(id)))
+}
+
 /// The saved server `old` was re-addressed as `new` — its entry already
 /// carries the new spelling — and what named it follows (contract clause
 /// 1): the default, the peers reached through it (their parent link and
 /// the identity minted from it), Auto DJ's server. Both of the servers
 /// room's edit paths call this; without it the peers said they had no
-/// parent at the next switch.
+/// parent at the next switch. So does the parent's list, for a peer that
+/// comes back under another number (clause 22).
 pub fn follow_rename(config: &mut Config, old: &str, new: &str) {
-    if config.default_server.as_deref().is_some_and(|d| same_server(d, old)) {
-        config.default_server = Some(new.to_string());
+    if let Some(server) = config.default_server.as_mut()
+        && let Some(renamed) = renamed_identity(server, old, new)
+    {
+        *server = renamed;
     }
     for entry in config.servers.iter_mut() {
         if let Some(peer) = entry.peer.as_mut()
@@ -857,8 +726,8 @@ pub fn follow_rename(config: &mut Config, old: &str, new: &str) {
     // Auto DJ's seed rows (auto-dj clause 66): a peer's row names its parent.
     let dj = &mut config.player.dj;
     for row in dj.more_like_pins.iter_mut().chain(dj.less_like_pins.iter_mut()) {
-        if let Some(renamed) = renamed_identity(&row.server, old, new) {
-            row.server = renamed;
+        if let Some((server, peer)) = renamed_row(&row.server, row.peer, old, new) {
+            (row.server, row.peer) = (server, peer);
         }
     }
 }
@@ -904,12 +773,14 @@ pub fn grouped_order(servers: &[ServerEntry]) -> Vec<usize> {
 
 /// Fold a parent's peer list into the config (contract clauses 20–23):
 /// a listed peer is matched by id, then by name — the admin removing and
-/// re-adding a peer hands out a fresh id, and the old record's queued
-/// tracks must keep resolving — else appended; a rename updates the
-/// label only; a peer no longer listed is flagged missing, never deleted;
-/// one listed again is unflagged. Returns whether anything changed.
+/// re-adding a peer hands out a fresh id, and what named the old one
+/// follows it there ([`follow_rename`]; what a running player keeps, by
+/// [`renumbered`]) — else appended; a rename updates the label only; a peer
+/// no longer listed is flagged missing, never deleted; one listed again is
+/// unflagged. Returns whether anything changed.
 pub fn reconcile_peers(config: &mut Config, parent: &str, listed: &[(i64, String)]) -> bool {
     let mut changed = false;
+    let mut adopted: Vec<(String, String)> = Vec::new();
     let mut seen: Vec<usize> = Vec::new();
     for (id, name) in listed {
         let name = name.trim();
@@ -936,10 +807,14 @@ pub fn reconcile_peers(config: &mut Config, parent: &str, listed: &[(i64, String
                 let entry = &mut config.servers[index];
                 let peer = entry.peer.as_mut().expect("matched on a peer");
                 if peer.id != *id || peer.name != name || peer.missing {
+                    let another = peer.id != *id;
                     peer.id = *id;
                     peer.name = name.to_string();
                     peer.missing = false;
-                    entry.url = peer_identity(parent, *id);
+                    let was = std::mem::replace(&mut entry.url, peer_identity(parent, *id));
+                    if another {
+                        adopted.push((was, entry.url.clone()));
+                    }
                     changed = true;
                 }
                 seen.push(index);
@@ -971,7 +846,29 @@ pub fn reconcile_peers(config: &mut Config, parent: &str, listed: &[(i64, String
             changed = true;
         }
     }
+    for (old, new) in &adopted {
+        follow_rename(config, old, new);
+    }
     changed
+}
+
+/// The peers whose parent lists them under another number in `after` than in
+/// `before` (contract clause 22), each by the identity it had and the one it
+/// has: of the same name, where the old one is gone and the new one was not
+/// there. A server's numbers are never given out twice.
+pub fn renumbered(before: &[ServerEntry], after: &[ServerEntry]) -> Vec<(String, String)> {
+    let holds = |servers: &[ServerEntry], url: &str| servers.iter().any(|e| same_server(&e.url, url));
+    let mut out: Vec<(String, String)> = Vec::new();
+    for gone in before.iter().filter(|e| !holds(after, &e.url)) {
+        let Some(was) = &gone.peer else { continue };
+        let now = after.iter().find(|e| {
+            e.peer.as_ref().is_some_and(|p| same_server(&p.parent, &was.parent) && p.name == was.name)
+                && !holds(before, &e.url)
+                && !out.iter().any(|(_, taken)| *taken == e.url)
+        });
+        out.extend(now.map(|now| (gone.url.clone(), now.url.clone())));
+    }
+    out
 }
 
 /// Park a peer, or offer it again (contract clause 24). Returns whether the
@@ -1056,6 +953,12 @@ pub struct PairingEntry {
 /// Per-user config directory, honoring `MSTREAM_PLAYER_CONFIG_DIR` first —
 /// which is also how a portable install keeps everything beside the binary.
 pub fn config_dir() -> Result<PathBuf, String> {
+    // In the tests the variable names the folder of whichever holds the
+    // `testing::Scratch` just then. One without it has a folder to itself.
+    #[cfg(test)]
+    if let Some(dir) = testing::own_folder() {
+        return Ok(dir);
+    }
     if let Some(dir) = std::env::var_os("MSTREAM_PLAYER_CONFIG_DIR") {
         return Ok(PathBuf::from(dir));
     }
@@ -1382,8 +1285,9 @@ fn cache_root() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MSTREAM_PLAYER_CACHE_DIR") {
         return Some(expand_home(PathBuf::from(dir)));
     }
-    // A broken config file must not decide where scratch files go — the TUI
-    // will surface the parse error on its own; here it just means "default".
+    // A broken config file must not decide where scratch files go — the
+    // player's start-up reports the parse error on its own; here it just
+    // means "default".
     if let Ok(config) = load() {
         if let Some(dir) = config.cache.dir {
             return Some(expand_home(dir));
@@ -1454,8 +1358,7 @@ fn write_atomic_as(path: &Path, contents: &str, owner_only: bool, durable: bool)
     fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
 
     let temp = temp_path(path);
-    let write = |temp: &Path| -> std::io::Result<()> {
-        let mut file = fs::File::create(temp)?;
+    write_scratch(&temp, owner_only, |file| {
         file.write_all(contents.as_bytes())?;
         // The rename orders itself against the file's *metadata*, not its
         // contents: without this, a power loss just after the rename can
@@ -1463,19 +1366,50 @@ fn write_atomic_as(path: &Path, contents: &str, owner_only: bool, durable: bool)
         // an empty config where the crash-safety was supposed to leave the
         // old one.
         if durable { file.sync_all() } else { Ok(()) }
-    };
-    write(&temp).map_err(|e| format!("could not write {}: {e}", temp.display()))?;
-    if owner_only {
-        // Tighten before the rename so the file is never briefly readable by
-        // others under its real name.
-        restrict_permissions(&temp);
-    }
+    })?;
     fs::rename(&temp, path).map_err(|e| {
         let _ = fs::remove_file(&temp);
         format!("could not replace {}: {e}", path.display())
     })?;
     sweep_abandoned_temps(dir);
     Ok(())
+}
+
+/// The scratch file at `temp`, made and filled by `fill`. One that could not
+/// be filled is taken away: half a file is of no use, and in half of the
+/// credentials there are tokens and pairing codes all the same.
+fn write_scratch(
+    temp: &Path,
+    owner_only: bool,
+    fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let filled = open_scratch(temp, owner_only).and_then(|mut file| {
+        if owner_only {
+            // One left behind under this name has the mode it was made with.
+            restrict_permissions(temp);
+        }
+        fill(&mut file)
+    });
+    // The file is closed here: Windows takes away none that is open.
+    filled.map_err(|e| {
+        let _ = fs::remove_file(temp);
+        format!("could not write {}: {e}", temp.display())
+    })
+}
+
+/// A scratch file, opened empty. One that its owner alone may read is made so,
+/// where the system has modes: made by the umask it would be everybody's to
+/// read until it was tightened, and theirs to go on reading after.
+#[cfg_attr(not(unix), allow(unused_variables))]
+fn open_scratch(temp: &Path, owner_only: bool) -> std::io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if owner_only {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(temp)
 }
 
 /// A scratch name beside `path` that no other writer will choose.
@@ -1526,9 +1460,13 @@ fn sweep_abandoned_temps(dir: &Path) {
     }
 }
 
+/// `secret`: what stands in the file is nobody's to read in a terminal, or
+/// in the report it is pasted into, so a fault is told by its line's number
+/// and never by the line, as the parser would.
 fn read_versioned<T: for<'de> Deserialize<'de>>(
     path: &Path,
     what: &str,
+    secret: bool,
 ) -> Result<Option<T>, String> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -1553,13 +1491,22 @@ fn read_versioned<T: for<'de> Deserialize<'de>>(
         }
     }
 
-    toml::from_str(&raw)
-        .map(Some)
-        .map_err(|e| format!("{what} at {} is not valid: {e}", path.display()))
+    toml::from_str(&raw).map(Some).map_err(|e: toml::de::Error| {
+        let fault = match e.span() {
+            Some(span) if secret => {
+                let before = &raw.as_bytes()[..span.start.min(raw.len())];
+                let line = before.iter().filter(|&&byte| byte == b'\n').count() + 1;
+                format!("line {line} cannot be read")
+            }
+            None if secret => "it cannot be read".to_string(),
+            _ => e.to_string(),
+        };
+        format!("{what} at {} is not valid: {fault}", path.display())
+    })
 }
 
 pub fn load() -> Result<Config, String> {
-    let config: Option<Config> = read_versioned(&config_path()?, "config")?;
+    let config: Option<Config> = read_versioned(&config_path()?, "config", false)?;
     match config {
         Some(config) => Ok(config),
         // Nothing yet: fold in whatever the old session file had, so an
@@ -1622,7 +1569,7 @@ pub fn save(config: &Config) -> Result<(), String> {
 }
 
 pub fn load_credentials() -> Result<Credentials, String> {
-    Ok(read_versioned(&credentials_path()?, "credentials")?.unwrap_or_default())
+    Ok(read_versioned(&credentials_path()?, "credentials", true)?.unwrap_or_default())
 }
 
 pub fn save_credentials(credentials: &Credentials) -> Result<(), String> {
@@ -1640,15 +1587,20 @@ pub fn same_server(a: &str, b: &str) -> bool {
 }
 
 /// The server to reconnect to, if any: the chosen default when one is set
-/// and still saved, otherwise the most recently used.
+/// and still saved, otherwise the most recently used. Never a connected server
+/// that is hidden or no longer shared ([`selectable`]) while another is saved:
+/// the picker does not offer it either.
 ///
 /// A `default_server` naming no saved entry falls through to the MRU order
-/// rather than failing — the pointer may outlive the entry it named.
+/// rather than failing — the pointer may outlive the entry it named. One that
+/// may not be opened just now does too, and stays the default for when it may.
 pub fn preferred_server(config: &Config) -> Option<&ServerEntry> {
     config
         .default_server
         .as_deref()
         .and_then(|wanted| config.servers.iter().find(|s| same_server(&s.url, wanted)))
+        .filter(|entry| selectable(entry))
+        .or_else(|| config.servers.iter().find(|entry| selectable(entry)))
         .or_else(|| config.servers.first())
 }
 
@@ -1713,6 +1665,24 @@ pub fn set_last_path(config: &mut Config, url: &str, path: &str) {
     }
 }
 
+/// Say whose account a saved server is used with. The folder it was left in is
+/// that account's: where the name is another than before it goes, and so does
+/// that of each connected server read through it, with the same account.
+pub fn set_username(config: &mut Config, url: &str, username: Option<String>) {
+    let another = |s: &ServerEntry| same_server(&s.url, url) && s.username != username;
+    if !config.servers.iter().any(another) {
+        return;
+    }
+    for entry in &mut config.servers {
+        if same_server(&entry.url, url) {
+            entry.username = username.clone();
+            entry.last_path = None;
+        } else if entry.peer.as_ref().is_some_and(|peer| same_server(&peer.parent, url)) {
+            entry.last_path = None;
+        }
+    }
+}
+
 pub fn store_token(credentials: &mut Credentials, server: &str, token: Option<String>) {
     credentials.tokens.retain(|entry| !same_server(&entry.server, server));
     if let Some(token) = token {
@@ -1724,11 +1694,17 @@ pub fn store_token(credentials: &mut Credentials, server: &str, token: Option<St
     }
 }
 
+/// The code saved for `server`, but for one that names another: until the end
+/// of 2026 a server's own could be written over with the last one's, and its
+/// sign-in then went where that code leads.
 pub fn pairing_for(credentials: &Credentials, server: &str) -> Option<String> {
     credentials
         .pairings
         .iter()
         .find(|entry| same_server(&entry.server, server))
+        .filter(|entry| {
+            crate::quickconnect::parse_code(&entry.code).map_or(true, |code| same_server(&code.server_id(), server))
+        })
         .map(|entry| entry.code.clone())
 }
 
@@ -1766,6 +1742,9 @@ pub fn forget_all_tokens() -> Result<bool, String> {
 /// module the test lives in.
 #[cfg(test)]
 pub(crate) mod testing {
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     use super::*;
 
     /// Point the config directory at a scratch path for the duration of a
@@ -1777,6 +1756,40 @@ pub(crate) mod testing {
 
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// The folder of a test that saves outside a [`Scratch`], gone with its
+    /// thread.
+    struct Own(PathBuf);
+
+    thread_local! {
+        /// Whether this thread's test holds the [`Scratch`].
+        static HOLDS_IT: Cell<bool> = const { Cell::new(false) };
+        static OWN: Own = Own::new();
+    }
+
+    /// Where this thread's settings are if it is that of a test without a
+    /// [`Scratch`]. What such a test saved, mostly by the way, went into the
+    /// folder of the one that held it just then: settings broken on purpose
+    /// were whole again. libtest names a test's thread after the test. One that
+    /// a test starts has another name or none, and goes by the variable.
+    pub(super) fn own_folder() -> Option<PathBuf> {
+        let a_tests = std::thread::current().name().is_some_and(|name| name.contains("::"));
+        (a_tests && !HOLDS_IT.get()).then(|| OWN.with(|own| own.0.clone()))
+    }
+
+    impl Own {
+        fn new() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let (run, number) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+            Own(std::env::temp_dir().join(format!("mstream-player-tests-{run}-{number}")))
+        }
+    }
+
+    impl Drop for Own {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
     impl Scratch {
         pub(crate) fn new(name: &str) -> Self {
             let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -1785,12 +1798,14 @@ pub(crate) mod testing {
             fs::create_dir_all(&dir).unwrap();
             // SAFETY: the lock serialises tests that touch this variable.
             unsafe { std::env::set_var("MSTREAM_PLAYER_CONFIG_DIR", &dir) };
+            HOLDS_IT.set(true);
             Scratch { dir, _guard: guard }
         }
     }
 
     impl Drop for Scratch {
         fn drop(&mut self) {
+            HOLDS_IT.set(false);
             unsafe { std::env::remove_var("MSTREAM_PLAYER_CONFIG_DIR") };
             let _ = fs::remove_dir_all(&self.dir);
         }
@@ -1882,11 +1897,31 @@ mod tests {
         assert_eq!(config.servers[1].url, "mstream+peer://3@http://attic:3000", "the identity stays");
 
         // Removed and re-added on the parent under a fresh id: the old
-        // record is adopted by name, so its queued tracks keep resolving.
+        // record is adopted by name, and all that named it by the old one
+        // follows. The player opened on another server than the default, and
+        // Auto DJ asked for a number that nothing listed.
+        let row = |peer: i64, path: &str| SeedPrefs {
+            server: "http://attic:3000".into(),
+            peer: Some(peer),
+            path: path.into(),
+            ..Default::default()
+        };
+        let (was, now) = ("mstream+peer://3@http://attic:3000", "mstream+peer://9@http://attic:3000");
+        set_default_server(&mut config, Some(was));
+        (config.player.autodj_server, config.player.autodj_home) = (Some(was.into()), Some(was.into()));
+        config.player.dj.more_like_pins = vec![row(3, "a"), row(4, "b")];
+        config.player.dj.less_like_pins = vec![row(3, "c")];
+        let before = config.servers.clone();
         assert!(reconcile_peers(&mut config, "http://attic:3000", &[(9, "The NAS".into()), (4, "Loft".into())]));
         assert_eq!(config.servers.len(), 3, "adopted, not appended");
         assert_eq!(config.servers[1].peer.as_ref().unwrap().id, 9);
-        assert_eq!(config.servers[1].url, "mstream+peer://9@http://attic:3000");
+        assert_eq!(config.servers[1].url, now);
+        assert_eq!(config.default_server.as_deref(), Some(now));
+        assert_eq!((config.player.autodj_server.as_deref(), config.player.autodj_home.as_deref()), (Some(now), Some(now)));
+        assert_eq!(config.player.dj.more_like_pins, [row(9, "a"), row(4, "b")], "Loft's stays Loft's");
+        assert_eq!(config.player.dj.less_like_pins, [row(9, "c")]);
+        assert_eq!(renumbered(&before, &config.servers), [(was.to_string(), now.to_string())]);
+        assert!(renumbered(&config.servers, &config.servers).is_empty());
 
         // Unlisted: flagged missing, never deleted; listed again: unflagged.
         assert!(reconcile_peers(&mut config, "http://attic:3000", &[(9, "The NAS".into())]));
@@ -1902,6 +1937,30 @@ mod tests {
         config.servers.push(peer_of("http://office:3000", 1, "Desk"));
         assert!(!reconcile_peers(&mut config, "http://attic:3000", &[]));
         assert!(!config.servers[3].peer.as_ref().unwrap().missing);
+    }
+
+    /// Two of one name, both added again: each old number has a new one of its
+    /// own. One that is no longer listed keeps its number and has none, though
+    /// another of its name is there; and a server of another parent's is none
+    /// of either.
+    #[test]
+    fn each_old_number_has_the_new_one_that_took_its_place() {
+        let attic = "http://attic:3000";
+        let mut config = Config::default();
+        let list = |config: &mut Config, peers: &[(i64, &str)]| {
+            let before = config.servers.clone();
+            let peers: Vec<(i64, String)> = peers.iter().map(|(id, name)| (*id, name.to_string())).collect();
+            reconcile_peers(config, attic, &peers);
+            renumbered(&before, &config.servers)
+        };
+        let pair = |was: i64, now: i64| (peer_identity(attic, was), peer_identity(attic, now));
+        config.servers.push(peer_of("http://office:3000", 8, "Nas"));
+        assert!(list(&mut config, &[(3, "Nas"), (5, "Nas")]).is_empty(), "new ones");
+        assert_eq!(list(&mut config, &[(9, "Nas"), (11, "Nas")]), [pair(3, 9), pair(5, 11)]);
+        assert!(list(&mut config, &[(11, "Nas")]).is_empty(), "9 is not shared any more");
+        assert_eq!(list(&mut config, &[(11, "Nas"), (12, "Nas")]), [pair(9, 12)], "and comes back");
+        assert!(list(&mut config, &[(12, "Nas")]).is_empty(), "nor 11");
+        assert_eq!(list(&mut config, &[(12, "Nas"), (14, "Nas")]), [pair(11, 14)], "12 was there before, and is no new one");
     }
 
     #[test]
@@ -2043,6 +2102,22 @@ mod tests {
         assert!(!raw.contains("like_pins"), "{raw}");
     }
 
+    /// A sign-in's line that lost its closing quote was printed whole, token
+    /// or pairing code and all, by every command that reads the file.
+    #[test]
+    fn a_broken_line_of_the_credentials_is_told_by_its_number() {
+        let scratch = Scratch::new("credentials-broken-line");
+        let _ = &scratch;
+        // Two that are no lines of such a file, and one that is, of the wrong kind.
+        for (line, numbered) in [("token = \"s3cret-token", true), ("token = 5 s3cret-token", true), ("token = [\"s3cret-token\"]", false)] {
+            let body = format!("[[token]]\nserver = \"http://attic.local:3000\"\n{line}\n");
+            fs::write(credentials_path().unwrap(), body).unwrap();
+            let said = load_credentials().map(|_| ()).expect_err(line);
+            assert!(said.contains("cannot be read") && !said.contains("s3cret"), "{said}");
+            assert!(!numbered || said.contains("line 3 "), "{said}");
+        }
+    }
+
     /// What Stay close keeps (auto-dj clause 66, decision 36): a row the
     /// user did not pin says so, an unpinned skip carries its Drift time,
     /// and a row from before the flag is a pin, written as it always was.
@@ -2140,6 +2215,53 @@ mod tests {
         let left: Vec<&str> = config.player.dj.more_like_pins.iter().map(|r| r.path.as_str()).collect();
         assert_eq!(left, ["c"]);
         assert!(config.player.dj.less_like_pins.is_empty());
+    }
+
+    #[test]
+    fn the_sections_the_terminal_player_before_the_gui_read_survive_a_save() {
+        let scratch = Scratch::new("retired-sections");
+        // A file from a release that still had the terminal player's own
+        // settings. This player reads none of them, and an older release
+        // sharing the directory still does: a save must leave them as they
+        // were written.
+        fs::write(
+            scratch.dir.join(CONFIG_FILE),
+            "version = 1\n\
+             \n\
+             [player]\n\
+             volume = 0.5\n\
+             \n\
+             [theme]\n\
+             accent = \"#ff8800\"\n\
+             \n\
+             [display]\n\
+             glyphs = \"legacy\"\n\
+             miller_columns = 3\n\
+             \n\
+             [mouse]\n\
+             enabled = false\n\
+             \n\
+             [keys]\n\
+             next-track = [\"b\"]\n\
+             clear-queue = []\n",
+        )
+        .unwrap();
+
+        let mut config = load().unwrap();
+        config.player.adopt(PlayerPrefs { volume: 0.8, ..PlayerPrefs::default() });
+        save(&config).unwrap();
+
+        let again = load().unwrap();
+        assert_eq!(again.player.volume, 0.8, "this player's own setting is the one it chose");
+        let section = |name: &str| again.extra.get(name).and_then(toml::Value::as_table).cloned().unwrap_or_default();
+        assert_eq!(section("theme").get("accent").and_then(toml::Value::as_str), Some("#ff8800"));
+        assert_eq!(section("display").get("glyphs").and_then(toml::Value::as_str), Some("legacy"));
+        assert_eq!(section("display").get("miller_columns").and_then(toml::Value::as_integer), Some(3));
+        assert_eq!(section("mouse").get("enabled").and_then(toml::Value::as_bool), Some(false));
+        let keys = section("keys");
+        let bound = |action: &str| keys.get(action).and_then(toml::Value::as_array).map(Vec::len);
+        assert_eq!(bound("next-track"), Some(1));
+        assert_eq!(bound("clear-queue"), Some(0), "an action with its keys taken away stays that way");
     }
 
     #[test]
@@ -2405,12 +2527,12 @@ mod tests {
         // later start fail over a line the docs never told them to add.
         fs::write(
             scratch.dir.join(CONFIG_FILE),
-            "[theme]\naccent = \"cyan\"\n\n[[server]]\nurl = \"http://host:3000\"\n",
+            "[player]\nvolume = 0.5\n\n[[server]]\nurl = \"http://host:3000\"\n",
         )
         .unwrap();
         let config = load().unwrap();
         assert_eq!(config.version, SCHEMA_VERSION, "read as the current schema");
-        assert_eq!(config.theme.accent.as_deref(), Some("cyan"));
+        assert_eq!(config.player.volume, 0.5);
         assert_eq!(config.servers.len(), 1, "the rest of the file survived");
 
         fs::write(
@@ -2439,6 +2561,42 @@ mod tests {
         assert!(leftovers.is_empty(), "found {leftovers:?}");
     }
 
+    /// A write that failed (a full disk) left what it had got down under the
+    /// scratch name, tokens and pairing codes among it, until a write a day
+    /// later swept it up.
+    #[test]
+    fn a_write_that_fails_leaves_no_scratch_file() {
+        use std::io::Write;
+        let scratch = Scratch::new("failed-write");
+        let temp = temp_path(&scratch.dir.join(CREDENTIALS_FILE));
+        let failed = write_scratch(&temp, true, |file| {
+            file.write_all(b"[[token]]\n")?;
+            Err(std::io::Error::other("the disk is full"))
+        });
+        assert_eq!(failed, Err(format!("could not write {}: the disk is full", temp.display())));
+        assert!(!temp.exists(), "{} is left", temp.display());
+    }
+
+    /// The copy the credentials are written through was made by the umask, as
+    /// a rule for every user the folder lets in to read, and became its
+    /// owner's alone once the tokens stood in it.
+    #[cfg(unix)]
+    #[test]
+    fn the_credentials_scratch_file_is_its_owners_alone_before_a_byte_is_in_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::new("scratch-mode");
+        let temp = temp_path(&scratch.dir.join(CREDENTIALS_FILE));
+        let mode = |file: &fs::File| file.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&open_scratch(&temp, true).unwrap()), 0o600, "as it is made");
+        // One left behind under the same name is tightened, not trusted.
+        fs::set_permissions(&temp, fs::Permissions::from_mode(0o644)).unwrap();
+        let written = write_scratch(&temp, true, |file| {
+            assert_eq!(mode(file), 0o600, "one left behind, as it is written to");
+            Ok(())
+        });
+        assert_eq!(written, Ok(()));
+    }
+
     #[test]
     fn the_most_recent_server_comes_first() {
         let mut config = Config::default();
@@ -2464,6 +2622,37 @@ mod tests {
         // A default pointing at nothing saved falls back rather than failing.
         set_default_server(&mut config, Some("http://gone:3000"));
         assert_eq!(preferred_server(&config).unwrap().url, "http://two:3000");
+    }
+
+    /// The player opened on a connected server that its parent shares no more,
+    /// or that the user had hidden, where that was the default or the last one
+    /// browsed: every press was an error, and the picker did not list it. It
+    /// stays the default, and is opened again once it may be.
+    #[test]
+    fn the_player_opens_on_no_server_that_may_not_be_picked() {
+        let attic = "http://attic:3000";
+        let nas = peer_identity(attic, 3);
+        let mut config = Config::default();
+        touch_server(&mut config, "http://office:3000", None);
+        touch_server(&mut config, attic, None);
+        config.servers.insert(0, peer_of(attic, 3, "Nas"));
+        let opens = |config: &Config| preferred_server(config).unwrap().url.clone();
+        assert_eq!(opens(&config), nas, "the last one browsed");
+        for default in [None, Some(&*nas)] {
+            set_default_server(&mut config, default);
+            let away: [fn(&mut PeerEntry, bool); 2] = [|peer, yes| peer.missing = yes, |peer, yes| peer.hidden = yes];
+            for flag in away {
+                flag(config.servers[0].peer.as_mut().unwrap(), true);
+                assert_eq!(opens(&config), attic);
+                assert_eq!(config.default_server.as_deref(), default, "nothing is unset");
+                flag(config.servers[0].peer.as_mut().unwrap(), false);
+                assert_eq!(opens(&config), nas);
+            }
+        }
+        // Nothing else is saved: it says itself why it does not answer.
+        config.servers.truncate(1);
+        config.servers[0].peer.as_mut().unwrap().missing = true;
+        assert_eq!(opens(&config), nas);
     }
 
     #[test]
@@ -2639,6 +2828,34 @@ mod tests {
         assert_eq!(config.servers[0].last_path.as_deref(), Some("music"));
     }
 
+    /// The folder a server was left in is its account's, and so are those of
+    /// the servers read through it: they go where the name is another, and stay
+    /// where it is the same. Another server's stays either way.
+    #[test]
+    fn another_account_lets_go_of_the_folders_the_last_one_was_in() {
+        let left_in = |config: &Config| config.servers.iter().map(|s| s.last_path.clone()).collect::<Vec<_>>();
+        let folder = || Some("music/Moon".to_string());
+        let mut config = Config::default();
+        config.servers.push(peer_of("http://office:3000", 3, "Desk"));
+        config.servers.push(peer_of("http://attic:3000", 3, "Nas"));
+        touch_server(&mut config, "http://attic:3000", Some("alice".into()));
+        for server in &mut config.servers {
+            server.last_path = folder();
+        }
+        // With a slash at its end it is the same address.
+        set_username(&mut config, "http://attic:3000/", Some("alice".into()));
+        assert_eq!(left_in(&config), [folder(), folder(), folder()], "the same account");
+        set_username(&mut config, "http://attic:3000/", Some("bob".into()));
+        assert_eq!(config.servers[0].username.as_deref(), Some("bob"));
+        assert_eq!(left_in(&config), [None, folder(), None], "another one");
+        // No account is another one too, and a server that is not saved none.
+        config.servers[0].last_path = folder();
+        set_username(&mut config, "http://attic:3000", None);
+        set_username(&mut config, "http://shed:3000", Some("bob".into()));
+        assert_eq!((config.servers[0].username.as_ref(), config.servers[0].last_path.as_ref()), (None, None));
+        assert_eq!(config.servers.len(), 3);
+    }
+
     #[test]
     fn tokens_are_replaced_not_stacked() {
         let mut credentials = Credentials::default();
@@ -2697,6 +2914,18 @@ mod tests {
 
         store_pairing(&mut credentials, id, None);
         assert!(credentials.pairings.is_empty());
+    }
+
+    /// Written over with another server's by a player of before, a code took
+    /// its server's name, and its sign-in, to that one at every launch.
+    #[test]
+    fn a_code_filed_under_another_servers_name_is_not_read_as_its_own() {
+        let [(barn_code, barn), (_, shed)] = [1, 2].map(crate::quickconnect::testing::code_for);
+        let mut credentials = Credentials::default();
+        store_pairing(&mut credentials, &barn, Some(barn_code.clone()));
+        store_pairing(&mut credentials, &shed, Some(barn_code.clone()));
+        assert_eq!(pairing_for(&credentials, &barn), Some(barn_code));
+        assert_eq!(pairing_for(&credentials, &shed), None);
     }
 
     #[test]
@@ -2782,6 +3011,25 @@ mod tests {
         let dir = config_dir().expect("a test build always has one");
         let this_run = format!("mstream-player-tests-{}", std::process::id());
         assert!(dir.starts_with(std::env::temp_dir().join(this_run)), "{}", dir.display());
+    }
+
+    /// What a test saved outside a Scratch went into the folder of whichever
+    /// held one just then.
+    #[test]
+    fn a_test_outside_a_scratch_leaves_the_folder_of_another_alone() {
+        let scratch = Scratch::new("anothers");
+        let saved_by = |thread: std::thread::Builder| {
+            let saves = || save(&Config::default()).and_then(|()| config_path());
+            thread.spawn(saves).unwrap().join().unwrap().expect("it saves")
+        };
+        let a_test = |name: &str| std::thread::Builder::new().name(format!("gui::tests::{name}"));
+        let (one, other) = (saved_by(a_test("one")), saved_by(a_test("other")));
+        let mine = scratch.dir.join(CONFIG_FILE);
+        assert!(!mine.exists(), "nothing of theirs is here");
+        assert_ne!(one, other, "each has a folder to itself");
+        assert!(!one.parent().unwrap().exists(), "and it is gone with the test");
+        assert_eq!(saved_by(std::thread::Builder::new()), mine, "a thread that this one starts saves here");
+        assert!(mine.exists());
     }
 
     #[test]

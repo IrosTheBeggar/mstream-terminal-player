@@ -9,6 +9,7 @@ use egui::{Event, FullOutput, RawInput, Stroke, ViewportId};
 use rust_i18n::t;
 
 use super::*;
+use crate::api::types::JobMark;
 use crate::gui::actions::{RowView, SheetAction};
 use crate::gui::keep::{LineTone, LinkLine};
 use crate::kit::ListView;

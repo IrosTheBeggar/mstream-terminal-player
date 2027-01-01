@@ -421,8 +421,8 @@ fn tab_id(subject: &str) -> Id {
 }
 
 /// How a tab's mark is drawn, as the boards draw each: the cells' ✓ as the
-/// kit's check and their ✗ as its cross (the panel's faces hold neither
-/// glyph), a write's or a sync's percentage as a figure in the monospace at
+/// kit's check and their ✗ as its cross (the same whatever face is in
+/// use), a write's or a sync's percentage as a figure in the monospace at
 /// its one weight, any other mark (! ? … in use) its words in the semibold.
 enum Look {
     Check,

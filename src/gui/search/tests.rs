@@ -14,6 +14,7 @@ use rust_i18n::t;
 use serde_json::{Value, json};
 
 use super::class_label;
+use crate::api::types::{Genre, GenreList, PlaylistSummary};
 use crate::gui::discover::taste_bar::BarRoom;
 use crate::gui::{
     ALBUMS_NAV, ARTISTS_NAV, Act, DISCOVER_NAV, DJ_NAV, FILES_NAV, GENRES_NAV, Gui, LAST_PLAYED_NAV, List, MOST_PLAYED_NAV,
@@ -222,7 +223,7 @@ fn doors() -> Vec<Door> {
         ("quick config's Add song".into(), Box::new(arm_seeds)),
         ("Let me choose, from Now Playing".into(), Box::new(|gui| {
             gui.act(Act::Screen(Screen::NowPlaying));
-            gui.act(Act::DjPick);
+            gui.act(Act::DjChoose(1));
             assert_eq!((gui.screen, gui.active), (Screen::Library, FILES_NAV), "the App brought the browser up");
         })),
     ];
@@ -366,7 +367,6 @@ fn went_home(gui: &Gui, pick: &Pick, room: usize, what: &str) {
 
 fn no_prompt(gui: &Gui, what: &str) {
     assert!(!gui.app.editing_query && !gui.app.filtering, "{what}: no prompt left under it");
-    assert!(!gui.app.show_help, "{what}: no Cancel too many, which is the App's help screen");
 }
 
 /// The banner's `[X]` lets each of the five picks go in one press, whatever
@@ -397,15 +397,14 @@ fn the_banners_x_lets_every_pick_go_over_every_prompt() {
         gui.app.dj_keyword = Some("li".into());
         gui.act(Act::CaptureCancel);
         assert_eq!((gui.app.capture, gui.app.dj_keyword.clone()), (None, None), "{what}");
-        assert!(!gui.app.show_help, "{what}");
         if let Some(home) = pick.home {
             assert_eq!((gui.screen, gui.active), (Screen::Library, home), "{what}: home");
         }
     }
-    // With no pick there is nothing to let go, and no Cancel is sent.
+    // With no pick there is nothing to let go.
     let mut gui = stage();
     gui.act(Act::CaptureCancel);
-    assert!(!gui.app.show_help);
+    assert_eq!(gui.app.capture, None);
 }
 
 /// Esc takes one layer at a time: the prompt first, the pick standing and no
@@ -483,11 +482,12 @@ fn the_mp3_tab_lets_every_pick_go_over_every_prompt() {
     }
 }
 
-/// "Let me choose" pressed over a filter being typed puts the App on Files
-/// and leaves the room where it is, its prompt open. What ends that prompt
-/// with the pick empties that room's filter, as Esc in it always does: the
-/// `[X]`, the first Esc, and the MP3 tab as it opens. Files' was emptied in
-/// its stead, and the room stayed narrowed with no prompt to say so.
+/// "Let me choose" pressed over a filter being typed leaves the room where it
+/// is, the App on its pane and its prompt open. What ends that prompt with
+/// the pick empties that room's filter, as Esc in it always does: the `[X]`,
+/// the first Esc, and the MP3 tab as it opens. The App was put on Files, whose
+/// filter was emptied in its stead, and the room stayed narrowed with no
+/// prompt to say so.
 #[test]
 fn a_pick_armed_over_a_rooms_filter_goes_with_that_filter() {
     let _en = in_locale("en");
@@ -509,12 +509,83 @@ fn a_pick_armed_over_a_rooms_filter_goes_with_that_filter() {
             type_text(&mut gui, "au");
             let tab = gui.browse_tab();
             gui.act(Act::DjPick);
-            assert_eq!((gui.active, gui.app.tab, gui.app.filtering), (room, Tab::Files, true), "{what}: the prompt still the room's");
+            assert_eq!((gui.active, gui.app.tab, gui.app.filtering), (room, tab, true), "{what}: the prompt still the room's");
             assert_eq!(gui.app.pane_for(tab).filter, "au", "{what}");
             go(&mut gui);
             assert_eq!(gui.app.pane_for(tab).filter, "", "{what}: its filter is gone with the prompt");
             no_prompt(&gui, &what);
             assert_eq!((gui.screen, gui.active, gui.app.capture.is_some()), (screen, room, stands), "{what}");
+        }
+    }
+}
+
+/// Three rows land in the room that is up, each of its kind, "au" in the name
+/// of the first alone.
+fn three_rows(gui: &mut Gui) {
+    let names = ["Aurora", "Cassini", "Kodama"];
+    if gui.active == FILES_NAV {
+        gui.app.files.set(names.map(|name| Entry::Dir { label: name.into(), path: format!("music/{name}") }).into());
+        return;
+    }
+    let node = gui.app.library_node().clone();
+    let data = match &node {
+        LibraryNode::Artists(_) => LibraryData::Artists(names.map(String::from).into()),
+        LibraryNode::Albums(_) => albums_of(json!(names.map(|name| album_row(name, &["Vela"], None)))),
+        LibraryNode::Genres(_) => {
+            let genres = names.map(|name| Genre { name: name.into(), track_count: None }).into();
+            LibraryData::Genres(GenreList { genres, ..Default::default() })
+        }
+        LibraryNode::Playlists => LibraryData::Playlists(names.map(|name| PlaylistSummary { name: name.into() }).into()),
+        _ => songs_of(json!(names.map(|name| song_row(name, "Vela", None, None)))),
+    };
+    let generation = gui.app.session_gen();
+    gui.app.apply_event(Event::Library { generation, dest: Tab::Library, node, data });
+}
+
+/// Auto DJ's first song is picked in the room that is up: by the empty queue's
+/// button, at the question over the room, or at the question on Admin, with
+/// the room under that tab. A filter kept there is said under the banner as
+/// before, with its count, and Esc lets it go before the pick. The room read
+/// Files' list for both: it said "3 items" and no filter over the one row
+/// left, and the first Esc took the pick and left the filter.
+#[test]
+fn a_filter_kept_in_a_room_is_said_under_the_djs_pick_and_goes_before_it() {
+    let _en = in_locale("en");
+    let ways: [(&str, Step); 3] = [
+        ("the queue's button", |gui| {
+            gui.act(Act::DjPick);
+        }),
+        ("the question over the room", |gui| {
+            gui.act(Act::DjChoose(1));
+        }),
+        ("the question on Admin", |gui| {
+            gui.screen = Screen::Admin;
+            gui.act(Act::DjChoose(1));
+            gui.act(Act::Screen(Screen::Library));
+        }),
+    ];
+    for room in FILTERED {
+        for (way, arm) in ways {
+            let what = format!("{way}, {}", NAV[room].label());
+            let mut gui = stage();
+            gui.act(Act::Nav(room));
+            three_rows(&mut gui);
+            key(&mut gui, KeyCode::Char('f'));
+            type_text(&mut gui, "au");
+            key(&mut gui, KeyCode::Enter);
+            let kept = [row(&mut gui, 0), row(&mut gui, 1)];
+            assert!(kept[0].contains("1 of 3") && kept[1].starts_with("/ au [X]"), "{what}: {kept:?}");
+            arm(&mut gui);
+            assert_eq!([row(&mut gui, 0), row(&mut gui, 1)], kept, "{what}: under the banner");
+            let tab = gui.browse_tab();
+            key(&mut gui, KeyCode::Esc);
+            assert_eq!(
+                (gui.app.pane_for(tab).filter.as_str(), gui.app.capture),
+                ("", Some(Capture::DjSeed)),
+                "{what}: the filter first"
+            );
+            key(&mut gui, KeyCode::Esc);
+            assert_eq!((gui.active, gui.app.capture), (room, None), "{what}: then the pick");
         }
     }
 }
@@ -589,8 +660,8 @@ fn the_box_opens_by_itself_where_a_search_is_next_and_nowhere_else() {
         (SearchPhase::Failed, |gui| {
             type_search(gui, "moon");
             key(gui, KeyCode::Enter);
-            let generation = gui.app.session_gen();
-            gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+            let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+            gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
         }, true),
         (SearchPhase::Landed, |gui| {
             type_search(gui, "moon");
@@ -685,8 +756,8 @@ fn search_is_arrived_at_from_another_screen_as_from_its_nav_row() {
         gui.reopen_room();
     };
     let failed: Step = |gui| {
-        let generation = gui.app.session_gen();
-        gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+        let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+        gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
     };
     let asked = || {
         let mut gui = stage();
@@ -1417,6 +1488,13 @@ pub(crate) fn open(gui: &mut Gui, index: usize) {
     gui.act(Act::PaneRow(List::Search, index, RowVerb::Open));
 }
 
+/// The artist or the album being opened does not come.
+pub(crate) fn fail_drill(gui: &mut Gui) {
+    let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("nothing was opened") };
+    let ask = Box::new(ApiCmd::Library { node, dest: Tab::Search, generation: gui.app.session_gen() });
+    gui.app.apply_event(Event::Failed { ask, why: "server error 500".into() });
+}
+
 /// The artist or the album being opened answers with `data`.
 pub(crate) fn land_drill(gui: &mut Gui, data: LibraryData) {
     let SearchNode::Library(node) = gui.app.search_node().clone() else { panic!("nothing was opened") };
@@ -1568,8 +1646,9 @@ fn the_place_line_is_blank_where_there_is_no_place() {
     assert_eq!(row(&mut gui, PLACE), want, "the rows under the next words are still the last search's");
     key(&mut gui, KeyCode::Enter);
     assert_eq!(row(&mut gui, PLACE), "", "out");
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "light".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "light".into(), seq, generation, why: "could not reach server".into() });
+    assert_eq!(gui.app.search_phase(), SearchPhase::Failed);
     assert_eq!(row(&mut gui, PLACE), "", "failed");
     land(&mut gui, "light", hits([0; 5]));
     assert_eq!(gui.app.search_phase(), SearchPhase::Landed);
@@ -1597,7 +1676,7 @@ fn the_way_back_is_one_button_that_always_stands() {
     let button = "\u{25c2} Artists".chars().count() as u16;
     for fails in [false, true] {
         if fails {
-            gui.app.apply_event(Event::Error("server error 500".into()));
+            fail_drill(&mut gui);
         }
         gui.ui.pointer = None;
         let there = buffer(&mut gui);
@@ -1820,6 +1899,10 @@ fn the_place_line_gives_way_in_order_at_every_width_in_every_language() {
 fn a_list_with_no_row_says_which_empty_it_is() {
     let _en = in_locale("en");
     let said = |gui: &mut Gui| (row(gui, FIRST), ink(gui, FIRST));
+    let files_fails = |gui: &mut Gui| {
+        let ask = ApiCmd::Browse { path: "music".into(), generation: gui.app.session_gen() };
+        gui.app.apply_event(Event::Failed { ask: Box::new(ask), why: "server error 500".into() });
+    };
     let theme = th();
     let mut gui = stage();
     gui.act(Act::Nav(SEARCH_NAV));
@@ -1827,13 +1910,13 @@ fn a_list_with_no_row_says_which_empty_it_is() {
     type_text(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
     assert_eq!(said(&mut gui), ("searching…".into(), theme.accent));
-    let generation = gui.app.session_gen();
-    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), generation, why: "could not reach server".into() });
+    let (seq, generation) = (gui.app.search_seq, gui.app.session_gen());
+    gui.app.apply_event(Event::SearchFailed { query: "moon".into(), seq, generation, why: "could not reach server".into() });
     assert_eq!(said(&mut gui), ("! Could not finish the search".into(), theme.gold));
     type_search(&mut gui, "moon");
     key(&mut gui, KeyCode::Enter);
     assert_eq!(said(&mut gui), ("searching…".into(), theme.accent), "asked again");
-    gui.app.apply_event(Event::Error("server error 500".into()));
+    files_fails(&mut gui);
     assert_eq!(said(&mut gui), ("searching…".into(), theme.accent), "another room's failure is not its");
     land(&mut gui, "moon", hits([0; 5]));
     assert_eq!(said(&mut gui), ("No matches found.".into(), theme.dim));
@@ -1850,7 +1933,9 @@ fn a_list_with_no_row_says_which_empty_it_is() {
     open(&mut gui, 0);
     open(&mut gui, 1);
     assert_eq!(said(&mut gui), ("listing…".into(), theme.accent));
-    gui.app.apply_event(Event::Error("server error 500".into()));
+    files_fails(&mut gui);
+    assert_eq!(said(&mut gui), ("listing…".into(), theme.accent), "nor is it the artist's");
+    fail_drill(&mut gui);
     assert_eq!(said(&mut gui), ("(nothing here)".into(), theme.dim));
     assert_eq!(row(&mut gui, PLACE), "\u{25c2} Artists \u{25b8} Artist 00", "and no count of what did not come");
 

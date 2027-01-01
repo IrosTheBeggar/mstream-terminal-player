@@ -21,9 +21,9 @@ faces drawn at the main face's size, colour emoji drawn whole in their cells, a 
 chosen by its first character, an emoji grown wide in place, the build split so its second half
 runs off the window's thread, a present owed on purpose, an emoji drawn from a colour face ahead
 of the monochrome symbol faces, an unjoined flag drawn as its two letters, a composed emoji (a
-family) drawn whole, a wide cell that erases every glyph it lands on, and a keycap drawn from
-the colour face. They land here, one change at a time, each recorded below, until an upstream
-release carries them and the patch entry can go.
+family) drawn whole, a wide cell that erases every glyph it lands on, a keycap drawn from the
+colour face, and a variable face drawn at a weight of the caller's. They land here, one change at
+a time, each recorded below, until an upstream release carries them and the patch entry can go.
 
 ## What differs from 0.6.0
 
@@ -537,6 +537,15 @@ release carries them and the patch entry can go.
     colour in them (316 and 313 coloured pixels), and `1#` draws exactly as without the emoji
     face; a colour face with no picture for a keycap skips with a line. For the reason above
     it holds on that machine with or without the change.
+25. **A variable face at a weight of the caller's** (`fonts.rs`, `Font::at_weight`, which is
+    public). `Font::new_at` opens a variable face at its default instance. Noto Sans CJK's is
+    Thin, and Fedora installs it as one variable file (`NotoSansCJK-VF.ttc`) since its release
+    38, so its kana, hanzi and hangul would draw in hairlines beside Hack. The caller sets the
+    weight axis before the face is handed to `Fonts`; rustybuzz shapes, and ttf-parser draws,
+    at the coordinates the face holds, and the advance the cell's width is read from is read
+    again. Checked offscreen on Windows 10 (`render_tests.rs`,
+    `a_variable_face_draws_at_the_weight_it_is_set_to`) with Bahnschrift, the one variable text
+    face Windows has; not on a Fedora.
 
 ### Tests
 

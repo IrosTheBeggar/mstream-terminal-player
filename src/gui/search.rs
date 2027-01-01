@@ -541,7 +541,7 @@ pub(super) fn no_rows(gui: &Gui) -> Option<NoRows> {
     Some(match gui.app.search_phase() {
         SearchPhase::Never => return None,
         SearchPhase::Out => NoRows::Waiting(t!("gui.search.searching")),
-        SearchPhase::Failed => NoRows::Failed(format!("! {}", t!("gui.search.failed"))),
+        SearchPhase::Failed => NoRows::Failed(crate::kit::warned(&t!("gui.search.failed"))),
         SearchPhase::Landed if gui.app.search.loading => NoRows::Waiting(t!("busy.listing")),
         SearchPhase::Landed if found_none => NoRows::Empty(t!("gui.search.none")),
         // Every class it found is switched off, or what was opened did not
@@ -562,7 +562,9 @@ pub(super) fn holds_nothing(gui: &Gui) -> bool {
 /// own draw reads. The rows are those shown, each of its own place in the
 /// pane, and the slot's window, like the cursor, goes by their places among
 /// them. With no session, the room's name alone and what a room says then,
-/// however its drill was left.
+/// however its drill was left. On a peer the songs on view wear their copies'
+/// marks, read off the App's holder; the line under the chips says nothing of
+/// copies, there or on an album opened here.
 #[cfg(feature = "window")]
 pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_view::SearchView<'a> {
     use super::browse::egui_view::{Places, Rows};
@@ -595,9 +597,10 @@ pub(super) fn view<'a>(gui: &'a Gui, slot: &super::middle::RoomSlot) -> egui_vie
                 visible,
                 cursor: cursor.and_then(|at| rows.iter().position(|row| *row == at)),
                 places: Places::At(rows),
-                playing: gui.app.now_playing.as_ref().map(|track| track.filepath.as_str()),
+                playing: gui.app.playing_here(),
                 verbs: gui.app.capture.is_none(),
                 words: Some(row_words(&gui.app, &on_view)),
+                marks: keep_doors::row_marks(&gui.app, &on_view, false),
                 nothing_matched: holds_nothing(gui),
             };
             Body::Rows(rows, place(&gui.app))
@@ -853,7 +856,7 @@ pub(super) fn draw(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let rows: Vec<(usize, &Entry)> =
         visible_rows[first..first + visible].iter().filter_map(|&i| entries.get(i).map(|e| (i, e))).collect();
     let marks = keep_doors::row_marks(&gui.app, &rows, false);
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
+    let playing = gui.app.playing_here();
     let words = row_words(&gui.app, &rows);
     draw_worded_rows(
         frame,
@@ -966,6 +969,16 @@ fn marks(gui: &mut Gui, indices: &[usize]) {
     });
     let page = crate::tui::app::keep::MarksPage::Search(query);
     keep_doors::ask(gui, page, keep_doors::Own::None, rows_sig, |app| keep_doors::list_rows(&rows_of(app, indices), false));
+}
+
+/// What the cells do on a peer besides paint, where egui draws the room: the
+/// marks asked of the block of hits that holds those in the slot's `window` on
+/// the rows shown. With none on view nothing is asked, as in cells.
+#[cfg(feature = "window")]
+pub(super) fn duties(gui: &mut Gui, window: Option<(usize, usize)>) {
+    let Some((first, visible)) = window else { return };
+    let rows = shown(gui);
+    marks(gui, &rows[keep_doors::near(first, visible, rows.len())]);
 }
 
 #[cfg(test)]

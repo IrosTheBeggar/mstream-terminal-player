@@ -694,8 +694,6 @@ fn open_place(frame: &mut Frame, gui: &mut Gui, area: Rect, rows: u16, title: &s
     gui.ui.overlay(rect);
     gui.ui.modal_over();
     keep::modal_box(frame, rect);
-    // No band: the room's nav reaches the box's left border.
-    keep::clear_spill(frame, rect);
     gui.ui.click(rect, Act::Guard);
     keep::draw_borders(frame, gui, rect, title, &t!("gui.discover.keep.esc_close"), place(PlaceAct::Close));
     rect
@@ -739,7 +737,7 @@ fn where_rows(gui: &Gui, w: &WhereUi, st: &WhereState, wide: usize) -> Vec<WRow>
     let mut rows = Vec::new();
     if let Some((text, fix)) = &st.trap {
         let key = fix_key(*fix).map_or(0, |(k, _)| usize::from(ytdl::link_width(&t!(k), true)) + 2);
-        for (i, line) in ytdl::gold_rows(text, wide.saturating_sub(key)).into_iter().enumerate() {
+        for (i, line) in crate::kit::warned_rows(text, wide.saturating_sub(key)).into_iter().enumerate() {
             rows.push(WRow::Trap(line, i == 0));
         }
         rows.push(WRow::Blank);
@@ -752,7 +750,7 @@ fn where_rows(gui: &Gui, w: &WhereUi, st: &WhereState, wide: usize) -> Vec<WRow>
     if w.kind == LayoutKind::Custom {
         rows.push(WRow::Blank);
         rows.extend((0..3).map(WRow::Field));
-        rows.extend(st.problem.iter().flat_map(|p| ytdl::gold_rows(p, wide)).map(WRow::Problem));
+        rows.extend(st.problem.iter().flat_map(|p| crate::kit::warned_rows(p, wide)).map(WRow::Problem));
         rows.push(WRow::Vars);
     }
     rows.push(WRow::Blank);
@@ -913,7 +911,7 @@ fn draw_choose(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     match &c.dirs {
         None => rows.push(CRow::Note(keep::ell(&t!("busy.listing")), accent())),
         Some(_) if c.failed => {
-            rows.push(CRow::Note(format!("! {}", t!("gui.ytdl.choose.failed")), Style::default().fg(th().gold)))
+            rows.push(CRow::Note(crate::kit::warned(&t!("gui.ytdl.choose.failed")), Style::default().fg(th().gold)))
         }
         Some(dirs) if dirs.is_empty() => rows.push(CRow::Note(t!("gui.ytdl.choose.empty").to_string(), dim())),
         Some(_) => rows.extend((first..first + visible).map(|i| CRow::Item(Item::Folder(i)))),
@@ -1563,6 +1561,15 @@ mod tests {
         };
         listed(&mut gui, seq, Err(YtdlCallError::Answered { status: 404, words: Some("Folder not found".into()), reason: None, file_name: None }));
         assert_eq!(answer_listing(&mut gui, &["Daft Punk"]), "/Music/");
+        // One gone into that won't list says so where its folders would
+        // stand: a warning, GOLD behind its "! ", and not the DIM words of a
+        // folder with none in it.
+        gui.act(place(PlaceAct::Into(0)));
+        let seq = gui.ytdl.seq;
+        apply_reply(&mut gui, Reply::Listing { seq, result: Err(YtdlCallError::Unreadable { status: 200 }) });
+        let b = buffer(&mut gui, 100, 30);
+        let said = at(&lines(&b), "! Couldn't open this folder.");
+        assert_eq!(b[(said.x, said.y)].fg, th().gold);
     }
 
     /// A failed row's Choose a folder stands over the room; the row adds

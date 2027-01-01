@@ -8,6 +8,8 @@
 //! room's hover row verbs, the sonic save prompt's modal — which is why
 //! this feature carries no canvas of its own.
 
+use std::time::{Duration, Instant};
+
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -28,6 +30,9 @@ pub(crate) struct PlaylistsUi {
     pub dialog: Option<PlDialog>,
     /// The delete gate, holding the name it asks about (clause 30).
     pub confirm: Option<String>,
+    /// When it was asked for: a press on its Delete within
+    /// [`DOUBLE_CLICK`] of that is no answer.
+    pub asked: Option<Instant>,
     /// The list level's viewport, and the drilled tracks' own.
     pub list: ListView,
     pub tracks: ListView,
@@ -43,11 +48,19 @@ impl PlaylistsUi {
         PlaylistsUi {
             dialog: None,
             confirm: None,
+            asked: None,
             list: ListView::default(),
             tracks: ListView::default(),
         }
     }
 }
+
+/// How far apart the two halves of a double click may be. With the queue open
+/// in a window of some 120 columns a row's [X] lies where the question's
+/// Delete comes up, so that a double click on it asked and deleted. A server's
+/// `remove` lies where its own question's Remove does, at the size the window
+/// opens in with some ten servers in the list (servers.rs).
+pub(super) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 /// The playlist a drilled view is inside of, if any.
 fn drilled(gui: &Gui) -> Option<String> {
@@ -110,7 +123,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let inner = block.inner(card);
     frame.render_widget(block, card);
     let label = format!("+ {}", t!("gui.pl.new"));
-    let x = inner.x + (inner.width.saturating_sub(label.chars().count() as u16)) / 2;
+    let x = inner.x + (inner.width.saturating_sub(crate::kit::width(&label) as u16)) / 2;
     put(frame, x, inner.y, &label, Style::default().fg(color).add_modifier(Modifier::BOLD));
     gui.ui.click(card, Act::PlNew);
 
@@ -156,6 +169,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
     let shown = gui.playlists.list.shown(selected);
 
     let rename_label = t!("gui.pl.rename_verb").to_string();
+    let rename_w = crate::kit::width(&rename_label) as u16;
     for (row, index) in names.iter().skip(first).take(visible).enumerate() {
         let Entry::Node { label: name, .. } = &gui.app.library.entries[*index] else { continue };
         let y = list.y + row as u16;
@@ -170,7 +184,7 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             (false, true) => bright_bold(),
             (false, false) => Style::default(),
         };
-        let verbs_w = rename_label.chars().count() as u16 + 6;
+        let verbs_w = rename_w + 6;
         put(
             frame,
             list.x,
@@ -178,14 +192,14 @@ fn draw_list(frame: &mut Frame, gui: &mut Gui, content: Rect) {
             &super::bar::clip(name, list.width.saturating_sub(verbs_w + 1) as usize),
             style,
         );
+        gui.ui.note_narrowed(rect);
         gui.ui.click(rect, Act::PlRow(*index));
         if hover {
             // The record's ⋮ menu, worn as the row's own verbs: rename
             // dim-to-bright, the [X] wearing the destructive color only
             // under the pointer (clause 3; the kit's per-row remove).
             let rx = rect.right().saturating_sub(verbs_w);
-            let rename_rect =
-                Rect { x: rx, y, width: rename_label.chars().count() as u16, height: 1 };
+            let rename_rect = Rect { x: rx, y, width: rename_w, height: 1 };
             let rhover = gui.ui.hovers(rename_rect);
             put(frame, rx, y, &rename_label, if rhover { bright_bold() } else { dim() });
             gui.ui.click(rename_rect, Act::PlRename(*index));
@@ -257,7 +271,7 @@ fn draw_tracks(frame: &mut Frame, gui: &mut Gui, content: Rect, name: &str) {
     let rows: Vec<(usize, &Entry)> =
         entries.iter().enumerate().skip(first).take(visible).collect();
     let len = entries.len();
-    let playing = gui.app.now_playing.as_ref().map(|t| t.filepath.as_str());
+    let playing = gui.app.playing_here();
     super::draw_pane_rows(
         frame,
         &mut gui.ui,
@@ -296,10 +310,11 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         crate::kit::modal_close(frame, &mut gui.ui, inner, Act::PlCancel);
         super::text_field(frame, &mut gui.ui, inner.x + 1, inner.y + 2, &name, name.chars().count(), inner.width.saturating_sub(2), Style::default());
         put(frame, inner.x + 1, inner.y + 4, &t!("gui.pl.dialog_hint"), dim());
+        let action_w = crate::kit::width(&action) as u16;
         let rect = Rect {
-            x: inner.right().saturating_sub(action.chars().count() as u16 + 1),
+            x: inner.right().saturating_sub(action_w + 1),
             y: inner.bottom().saturating_sub(1),
-            width: action.chars().count() as u16,
+            width: action_w,
             height: 1,
         };
         let hover = gui.ui.hovers(rect);
@@ -334,11 +349,11 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
         );
         let del = t!("gui.pl.delete").to_string();
         let cancel = t!("gui.pl.cancel").to_string();
-        let del_x = inner.right().saturating_sub(del.chars().count() as u16 + 1);
-        let cancel_x = del_x.saturating_sub(cancel.chars().count() as u16 + 3);
+        let (del_w, cancel_w) = (crate::kit::width(&del) as u16, crate::kit::width(&cancel) as u16);
+        let del_x = inner.right().saturating_sub(del_w + 1);
+        let cancel_x = del_x.saturating_sub(cancel_w + 3);
         let y = inner.bottom().saturating_sub(1);
-        let cancel_rect =
-            Rect { x: cancel_x, y, width: cancel.chars().count() as u16, height: 1 };
+        let cancel_rect = Rect { x: cancel_x, y, width: cancel_w, height: 1 };
         let chover = gui.ui.hovers(cancel_rect);
         put(
             frame,
@@ -348,7 +363,7 @@ pub(crate) fn draw_modals(frame: &mut Frame, gui: &mut Gui, area: Rect) {
             if chover { bright_bold() } else { accent().add_modifier(Modifier::BOLD) },
         );
         gui.ui.click(cancel_rect, Act::PlCancel);
-        let del_rect = Rect { x: del_x, y, width: del.chars().count() as u16, height: 1 };
+        let del_rect = Rect { x: del_x, y, width: del_w, height: 1 };
         let dhover = gui.ui.hovers(del_rect);
         let dstyle = if dhover {
             Style::default().fg(th().danger).add_modifier(Modifier::BOLD)
@@ -387,6 +402,7 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
         }
         Act::PlDelete(index) => {
             gui.playlists.confirm = name_at(gui, index);
+            gui.playlists.asked = Some(Instant::now());
         }
         Act::PlOk => {
             let Some(dialog) = gui.playlists.dialog.take() else {
@@ -407,6 +423,9 @@ pub(crate) fn act(gui: &mut Gui, act: &Act) -> bool {
             }
         }
         Act::PlConfirm => {
+            if gui.playlists.asked.is_some_and(|asked| asked.elapsed() < DOUBLE_CLICK) {
+                return true;
+            }
             if let Some(name) = gui.playlists.confirm.take() {
                 gui.pend(vec![crate::tui::app::Effect::Api(ApiCmd::DeletePlaylist { name })]);
             }
@@ -463,9 +482,14 @@ pub(crate) fn handle_key(
     }
     if gui.playlists.confirm.is_some() {
         match key.code {
-            // x confirms — the same key that asked; Enter stays the safe
-            // way out of a warning gate (the kit's primary is Cancel).
-            KeyCode::Char('x') => return Some(gui.act(Act::PlConfirm)),
+            // y confirms, as at every such question: never the key that
+            // asked, which goes on arriving while it is held. Enter stays
+            // the safe way out of a warning gate (the kit's primary is
+            // Cancel). It is nobody's second click, however soon.
+            KeyCode::Char('y') => {
+                gui.playlists.asked = None;
+                return Some(gui.act(Act::PlConfirm));
+            }
             KeyCode::Esc | KeyCode::Enter => return Some(gui.act(Act::PlCancel)),
             _ => {}
         }
@@ -570,7 +594,7 @@ mod tests {
     use super::*;
     use crate::api::types::{PlaylistSummary, Track, TrackMetadata};
     use crate::config::Config;
-    use crate::tui::app::{App, Effect};
+    use crate::tui::app::{App, Effect, Origin, Queued};
     use crate::tui::app::Tab;
     use crate::tui::worker::{Event, LibraryData};
     use ratatui::Terminal;
@@ -638,6 +662,39 @@ mod tests {
         assert!(text.contains("+ New playlist"), "creating the first one is the point:\n{text}");
     }
 
+    /// The room's row asks again for a list that did not come. The room
+    /// counted as holding its list from the moment it had been asked for, so
+    /// the row only brought it back, and "No playlists yet" stood there until
+    /// another room's list had been opened in between.
+    #[test]
+    fn the_rooms_row_asks_again_for_a_list_that_did_not_come() {
+        let mut gui = Gui::new(Config::default(), false, App::new(None, None, None));
+        gui.app.connected = true;
+        let asked = |gui: &mut Gui| {
+            gui.act(Act::Nav(super::super::PLAYLISTS_NAV));
+            let list = |effect: &&Effect| {
+                matches!(effect, Effect::Api(ApiCmd::Library { node: LibraryNode::Playlists, .. }))
+            };
+            std::mem::take(&mut gui.pending).iter().filter(list).count()
+        };
+        assert_eq!(asked(&mut gui), 1, "a first visit");
+        assert_eq!(asked(&mut gui), 0, "the list is on its way");
+        // It failed: nothing waits any longer, and nothing came.
+        gui.app.library.loading = false;
+        assert_eq!(asked(&mut gui), 1, "a list that did not come");
+
+        // A server without a playlist brings a list as well.
+        let effects = gui.app.apply_event(Event::Library {
+            generation: gui.app.session_gen(),
+            node: LibraryNode::Playlists,
+            dest: Tab::Library,
+            data: LibraryData::Playlists(Vec::new()),
+        });
+        gui.pend(effects);
+        gui.pending.clear();
+        assert_eq!(asked(&mut gui), 0, "an empty one stands");
+    }
+
     #[test]
     fn the_dialog_creates_and_respects_the_no_ops() {
         let _en = english();
@@ -693,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn the_delete_gate_asks_and_x_answers() {
+    fn the_delete_gate_asks_and_y_answers() {
         // The pane arrives with its cursor on the first playlist, unlit —
         // x wants it up (the kit's list-cursor law), and ↓ lights it there.
         let _en = english();
@@ -708,14 +765,25 @@ mod tests {
         assert!(text.contains("Confirm Delete Playlist"), "got:\n{text}");
         assert!(text.contains("Morning"), "the gate names what it asks about:\n{text}");
 
-        // Enter is the safe way out of a warning gate.
-        key(&mut gui, KeyCode::Enter);
-        assert!(gui.playlists.confirm.is_none());
-        assert!(gui.pending.is_empty(), "nothing deleted on the safe answer");
+        // Enter and Esc are the safe ways out of a warning gate.
+        for keeps in [KeyCode::Enter, KeyCode::Esc] {
+            gui.playlists.confirm = Some("Morning".into());
+            key(&mut gui, keeps);
+            assert!(gui.playlists.confirm.is_none(), "{keeps:?}");
+            assert!(gui.pending.is_empty(), "nothing deleted on the safe answer, {keeps:?}");
+        }
 
-        // x again is the destructive yes.
-        key(&mut gui, KeyCode::Char('x'));
-        key(&mut gui, KeyCode::Char('x'));
+        // The key that asked never answers: held a moment too long, it
+        // deleted the playlist unasked.
+        for _ in 0..5 {
+            key(&mut gui, KeyCode::Char('x'));
+        }
+        assert_eq!(gui.playlists.confirm.as_deref(), Some("Morning"), "it asks still");
+        assert!(gui.pending.is_empty(), "nothing deleted by a held x: {:?}", gui.pending);
+        assert_eq!(tips(&gui), "y deletes it · Enter or Esc keeps it");
+
+        // y is the destructive yes.
+        key(&mut gui, KeyCode::Char('y'));
         assert!(
             gui.pending.iter().any(|e| matches!(
                 e,
@@ -724,6 +792,59 @@ mod tests {
             "the delete was asked for: {:?}",
             gui.pending
         );
+    }
+
+    /// With the queue open in a window 120 columns wide the question's Delete
+    /// comes up under the pointer that asked. The second half of a double
+    /// click deleted the playlist before the question was read.
+    #[test]
+    fn a_double_click_on_a_rows_x_asks_and_deletes_nothing() {
+        use ratatui::crossterm::event::{Event as TermEvent, MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::layout::Position;
+        let _en = english();
+        let names: Vec<String> = (1..=20).map(|n| format!("Playlist {n}")).collect();
+        let mut gui = pl_gui(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        gui.queue_open = true;
+        let draw = |gui: &mut Gui| {
+            Terminal::new(TestBackend::new(120, 30)).unwrap().draw(|frame| super::super::render(frame, gui)).unwrap();
+        };
+        let press = |gui: &mut Gui, at: Position| {
+            let mut ctx = super::super::tests::quiet_ctx(gui);
+            for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Up(MouseButton::Left)] {
+                let event = MouseEvent { kind, column: at.x, row: at.y, modifiers: KeyModifiers::NONE };
+                super::super::input(gui, &mut ctx, TermEvent::Mouse(event));
+            }
+        };
+        let deletes = |gui: &Gui| gui.pending.iter().filter(|e| matches!(e, Effect::Api(ApiCmd::DeletePlaylist { .. }))).count();
+
+        // The cell that is both: on the question's Delete, and on the [X] of
+        // the row that is under it.
+        gui.act(Act::PlDelete(1));
+        draw(&mut gui);
+        let cells = (0..30).flat_map(|y| (0..120).map(move |x| Position { x, y }));
+        let delete: Vec<Position> = cells.filter(|at| gui.ui.hit(*at) == Some(Act::PlConfirm)).collect();
+        gui.act(Act::PlCancel);
+        gui.ui.motion(delete[0]);
+        draw(&mut gui);
+        let both = delete.iter().find(|at| matches!(gui.ui.hit(**at), Some(Act::PlDelete(_))));
+        let at = *both.expect("the two lie in one place at this size");
+
+        // The question above left its own time behind.
+        gui.playlists.asked = None;
+        press(&mut gui, at);
+        let asked = gui.playlists.confirm.clone().expect("the first press asks");
+        draw(&mut gui);
+        // The second is as soon after it, however long this thread stood
+        // still: a time still to come is no time gone.
+        gui.playlists.asked = gui.playlists.asked.map(|_| Instant::now() + Duration::from_secs(60));
+        press(&mut gui, at);
+        assert_eq!(gui.playlists.confirm, Some(asked), "it asks still");
+        assert_eq!(deletes(&gui), 0, "{:?}", gui.pending);
+        // A press that comes later is meant for the question.
+        gui.playlists.asked = Some(Instant::now() - DOUBLE_CLICK);
+        press(&mut gui, at);
+        assert!(gui.playlists.confirm.is_none());
+        assert_eq!(deletes(&gui), 1, "{:?}", gui.pending);
     }
 
     #[test]
@@ -812,6 +933,40 @@ mod tests {
         assert!(text.contains("▸ play"), "tracks make the verbs real:\n{text}");
         super::super::handle_key(&mut gui, KeyEvent::new(KeyCode::Char('A'), KeyModifiers::NONE));
         assert_eq!(gui.app.queue.items.len(), 2, "A queues the playlist");
+    }
+
+    /// A playlist's song leads with the triangle while it plays from this
+    /// server, and not while another server's song of that path plays, which
+    /// is another recording. Guards a list that marks a song nobody hears.
+    #[test]
+    fn a_playlists_song_is_marked_by_this_servers_own_alone() {
+        let _en = english();
+        let mut gui = pl_gui(&["Morning"]);
+        gui.app.session.server = "http://home:3000".into();
+        gui.act(Act::PlRow(1));
+        let title = Some("First Light".to_string());
+        let song = Track { filepath: "lib/one.mp3".into(), metadata: TrackMetadata { title, ..TrackMetadata::default() } };
+        let effects = gui.app.apply_event(Event::Library {
+            generation: gui.app.session_gen(),
+            node: LibraryNode::Playlist("Morning".into()),
+            dest: Tab::Library,
+            data: LibraryData::Tracks(vec![song.clone()]),
+        });
+        gui.pend(effects);
+        // The bar and the queue name what plays by its file, the list alone
+        // by its title.
+        let track = Track { metadata: TrackMetadata::default(), ..song };
+        for (server, marked) in [("http://home:3000", true), ("http://office:3000", false)] {
+            let origin = Origin { server: server.into(), peer: None };
+            gui.app.queue.replace(vec![Queued { origin, dj: None, track: track.clone() }]);
+            gui.app.queue.current = Some(0);
+            gui.app.now_playing = Some(track.clone());
+            let rows = draw(&mut gui);
+            let row = rows.iter().find(|row| row.contains("First Light")).expect("its row");
+            // The room's columns: the nav's own triangle may be on this line.
+            let row: String = row.chars().skip(17).collect();
+            assert_eq!(row.contains(crate::gui::forward_glyph()), marked, "while {server}'s plays: {row:?}");
+        }
     }
 
     #[test]

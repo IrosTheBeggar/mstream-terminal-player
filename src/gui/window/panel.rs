@@ -8,8 +8,10 @@
 //!   over the whole grid), its pass run mid-draw where the face draws the
 //!   page ([`Panel::show`]). egui is told the region IS its screen, so
 //!   everything it draws, popups included, stays inside the cells the page
-//!   owns; and any cells overlay that touches the region (a modal, the
-//!   cells' server menu, a tooltip) stands the whole layer down.
+//!   owns. It stays painted under any overlay of the cells' that touches the
+//!   region (a modal, the cells' server menu, a tooltip), cut round it by
+//!   the post-processor ([`Paint::holes`]), and hears none of the pointer
+//!   while one is up.
 //! - the CHROME layer: the GUI's own top strip, transport bar and Library
 //!   frame, with the room in it where egui draws that too, and their popups
 //!   (src/gui/chrome.rs),
@@ -53,11 +55,14 @@ use winit::window::Window;
 use super::covers::Board;
 use super::input::{Button, Raw, Wheel};
 use crate::gui::cover::egui_view::{Sharpener, Want};
+use crate::kit::Patch;
+use crate::viz_window::overlay::{WEIGHT, at_regular, cjk_faces};
 
 /// The font family a panel's figures and headings are set in: the
-/// system's semibold UI face where there is one, else the regular, with
-/// each CJK face's bold, where the system keeps one, just ahead of the
-/// regular face behind it ([`definitions`]).
+/// system's semibold UI face where there is one, in a file of its own or in
+/// the UI face's ([`at_semibold`]), else the regular, with each CJK face's
+/// bold, where the system keeps one, just ahead of the regular face behind
+/// it ([`definitions`]).
 pub(crate) const STRONG: &str = "strong";
 
 /// Whether a page with an egui face draws it in the panel: unless
@@ -119,6 +124,16 @@ pub(crate) fn caret_cell(foot: egui::Pos2, points: egui::Rect, cells: Rect) -> P
     cell_under(foot - egui::vec2(0.0, 0.5), points, cells)
 }
 
+/// What `rect` takes of `cells`, which are the screen of its pass, `points`: to
+/// the point, for its edges may fall inside a cell. In whole cells a list had the
+/// foot of the field over it, at every height of the window but a few.
+pub(crate) fn cells_over(rect: egui::Rect, points: egui::Rect, cells: Rect) -> Patch {
+    let all = Patch::from(cells);
+    let x = |v: f32| egui::remap_clamp(v, points.x_range(), all.left..=all.right);
+    let y = |v: f32| egui::remap_clamp(v, points.y_range(), all.top..=all.bottom);
+    Patch { left: x(rect.min.x), top: y(rect.min.y), right: x(rect.max.x), bottom: y(rect.max.y) }
+}
+
 /// What one pass drew, for the face's frame: whether the pointer is over
 /// something egui would act on (the GUI shows the hand for it).
 pub(crate) struct Shown {
@@ -163,8 +178,10 @@ impl Cells {
 
     /// `cells` in points with its edges rounded out to whole pixels: a hole
     /// cut for the cells' own drawing never leaves a sliver of it covered.
+    /// An edge on a whole pixel stays there, though the arithmetic may put it
+    /// a hair beside: a pixel out, the hole showed a line of bare ground.
     pub(crate) fn hole(&self, cells: Rect) -> egui::Rect {
-        self.edges(cells, f32::floor, f32::ceil)
+        self.edges(cells, |px| (px + NOISE).floor(), |px| (px - NOISE).ceil())
     }
 
     fn edges(&self, cells: Rect, low: fn(f32) -> f32, high: fn(f32) -> f32) -> egui::Rect {
@@ -309,6 +326,10 @@ struct Live {
     screen: Option<(Rect, egui::Rect)>,
     /// What the chrome's last pass claims of the pointer.
     claims: Claims,
+    /// The page's egui follows the pointer: at the chrome's last pass
+    /// nothing stood between the two, and the chrome took no press since
+    /// ([`crossed`]).
+    follows: bool,
     /// A press the grid took, of this button: the chrome takes nothing
     /// until its release.
     grid_held: Option<egui::PointerButton>,
@@ -336,6 +357,7 @@ impl Panel {
             region: None,
             screen: None,
             claims: Claims::default(),
+            follows: false,
             grid_held: None,
             cursor: None,
             left: false,
@@ -377,8 +399,8 @@ impl Panel {
         live.window = Some(window);
         let lang = rust_i18n::locale().to_string();
         let _ = std::thread::Builder::new().name("window-faces".into()).spawn(move || {
-            // The chrome's, which hold every face of the page's.
-            let _ = definitions(&lang, true);
+            // Both layers' are the same.
+            let _ = definitions(&lang);
         });
     }
 
@@ -427,10 +449,11 @@ impl Panel {
         ) {
             return;
         }
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
-        let Live { page, chrome, window, cursor, grid_held, .. } = &mut *live;
+        let Live { page, chrome, window, claims, cursor, grid_held, .. } = &mut *live;
+        let page_on = page_on && !(chrome_on && claims.popup);
         let Some(window) = window.as_deref() else {
             page.captured = None;
             chrome.captured = None;
@@ -463,7 +486,7 @@ impl Panel {
     /// took, the wheel over the page, a move while the chrome holds a press.
     /// Any other move goes to the grid too, so the GUI's hovers let go.
     pub(super) fn route(&self, raw: &Raw) -> bool {
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
         // The pointer's place is kept while the layers stand down too (an
@@ -475,7 +498,7 @@ impl Panel {
             Raw::Leave => live.left = true,
             _ => {}
         }
-        let Live { page, chrome, window, region, screen, claims, grid_held, cursor, .. } = &mut *live;
+        let Live { page, chrome, window, region, screen, claims, follows, grid_held, cursor, .. } = &mut *live;
         let Some(window) = window.as_deref() else { return false };
         if page.state.is_none() {
             return false;
@@ -496,6 +519,9 @@ impl Panel {
         let mut holds = Holds { page: page.captured, chrome: chrome.captured, grid: *grid_held };
         let routed = route_both(raw, seat, &mut holds);
         (page.captured, chrome.captured, *grid_held) = (holds.page, holds.chrome, holds.grid);
+        // The page heard the pointer go at the chrome's press, and hears
+        // where it is once that hold is over ([`crossed`]).
+        *follows &= chrome.captured.is_none();
         page.hear(routed.page);
         chrome.hear(routed.chrome);
         routed.ours
@@ -503,7 +529,7 @@ impl Panel {
 
     /// The face's frame must run its passes though the player has nothing
     /// new: a layer on screen was given input, or asked to run again by
-    /// now.
+    /// now. A page under a dialog is on screen, and asks as ever.
     pub(super) fn wants_pass(&self) -> bool {
         let page_on = self.board.panel_on_screen();
         let chrome_on = self.board.chrome_on_screen();
@@ -539,8 +565,9 @@ impl Panel {
     /// paint waits on the board for the post-processor. None before there
     /// is a window, when the face draws the cells itself.
     pub(crate) fn show(&self, area: Rect, grid: Rect, run: &mut dyn FnMut(&mut egui::Ui)) -> Option<Shown> {
+        let on_screen = self.board.panel_on_screen();
         let mut live = self.lock();
-        let Live { page, window, region, .. } = &mut *live;
+        let Live { page, window, region, follows, .. } = &mut *live;
         if !page.fonts_set {
             fonts(&page.ctx);
             page.fonts_set = true;
@@ -559,8 +586,17 @@ impl Panel {
         );
         *region = Some(px);
         let ppp = window.scale_factor() as f32 * ctx.zoom_factor();
+        let cells = window_cells(size, ppp, grid)?;
         let mut input = state.take_egui_input(&window);
         input.screen_rect = Some(egui::Rect::from_min_max(px.min / ppp, px.max / ppp));
+        // Off the screen (another screen, the mini player) egui heard none
+        // of the pointer's moves, and would light what stands where it was
+        // last: it is gone, until the chrome's pass finds nothing over the
+        // page and says where it is.
+        if !on_screen {
+            input.events.push(egui::Event::PointerGone);
+            *follows = false;
+        }
         let mut output = ctx.run_ui(input, |ui| run(ui));
         *pending = false;
         *repaint_at = output
@@ -571,7 +607,7 @@ impl Panel {
             .map(|delay| Instant::now() + delay);
         let hand = output.platform_output.cursor_icon == egui::CursorIcon::PointingHand;
         let jobs = ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
-        self.board.panel_drawn(area, Paint::pass(jobs, output.pixels_per_point, output.textures_delta));
+        self.board.panel_drawn(area, cells, Paint::pass(jobs, output.pixels_per_point, output.textures_delta));
         Some(Shown { hand })
     }
 
@@ -593,12 +629,12 @@ impl Panel {
         every: &[Rect],
         run: &mut dyn FnMut(&mut egui::Ui, Cells) -> (Vec<Part>, Option<Duration>),
     ) -> Option<ChromeShown> {
-        let page_on = self.board.panel_on_screen();
+        let page_on = self.board.panel_hears();
         let chrome_on = self.board.chrome_on_screen();
         let mut live = self.lock();
-        let Live { page, chrome, window, screen, claims: kept, grid_held, cursor, left, areas, .. } = &mut *live;
+        let Live { page, chrome, window, screen, claims: kept, follows, grid_held, cursor, left, areas, .. } = &mut *live;
         if !chrome.fonts_set {
-            fonts_for_titles(&chrome.ctx);
+            fonts(&chrome.ctx);
             chrome.fonts_set = true;
         }
         let (Some(state), Some(window)) = (chrome.state.as_mut(), window.clone()) else { return None };
@@ -631,10 +667,18 @@ impl Panel {
         let jobs = chrome.ctx.tessellate(std::mem::take(&mut output.shapes), output.pixels_per_point);
         let every: Vec<egui::Rect> = every.iter().map(|rect| cells.hole(*rect)).collect();
         let jobs = holed(jobs, &parts, &every);
-        // A popup that comes up takes the pointer off the page: egui's last
-        // hover there lets go.
-        if claims.popup && !kept.popup && page_on {
-            page.hear(vec![egui::Event::PointerGone]);
+        // A popup, or a dialog of the cells', that comes up takes the pointer
+        // off the page, whose last hover lets go; and the page hears where
+        // the pointer is as it goes. A popup takes it from under a button the
+        // page holds too, so what it was pressed on is not clicked as the
+        // hand lets go. The page drew before this was known, so its next
+        // pass is owed at once.
+        let hears = page_on && !claims.popup && chrome.captured.is_none();
+        let held = page.captured.is_some() && !claims.popup;
+        let at = cursor.filter(|_| !*left).map(|(x, y)| pos2(x, y) / ppp);
+        if let Some(event) = crossed(follows, hears, held, at) {
+            page.hear(vec![event]);
+            page.repaint_at = Some(Instant::now());
         }
         *kept = claims;
         *screen = Some((grid, px));
@@ -652,6 +696,25 @@ impl Panel {
 /// a release came with, and would light what stands where the pointer was.
 fn back_on_screen(events: &mut Vec<egui::Event>, rest: Option<(f32, f32)>, ppp: f32) {
     events.push(rest.map_or(egui::Event::PointerGone, |(x, y)| egui::Event::PointerMoved(pos2(x, y) / ppp)));
+}
+
+/// What the page's egui is told as something comes between it and the
+/// pointer (a dialog, a menu or a tooltip of the cells', a popup of the
+/// chrome's, a press the chrome holds) or as the last of that goes: that the
+/// pointer is gone, or where it is, `at` (None out of the window, where egui
+/// has heard it go). It `follows` the pointer from here on where it `hears`
+/// it. Nothing is said of what comes over a button the page holds (`held`):
+/// the hand still has the drag, which goes on if this goes first, and ends
+/// with the release ([`let_go`]), after which the pointer is gone. Told
+/// nothing, egui took the pointer to rest where the page last heard of it:
+/// a control there stayed lit under the dialog, and stayed so once the
+/// dialog had gone, until the pointer moved.
+fn crossed(follows: &mut bool, hears: bool, held: bool, at: Option<egui::Pos2>) -> Option<egui::Event> {
+    match (std::mem::replace(follows, hears), hears) {
+        (true, false) if !held => Some(egui::Event::PointerGone),
+        (false, true) => at.map(egui::Event::PointerMoved),
+        _ => None,
+    }
 }
 
 /// When the chrome's next pass is owed, after one whose egui asked for one
@@ -752,7 +815,8 @@ fn remapped(mut paint: Paint) -> Paint {
 /// Where the pointer is, as the router reads it for one event.
 #[derive(Clone, Copy, Debug)]
 struct Seat {
-    /// The page layer is on screen and painted (`Board::panel_on_screen`).
+    /// The page layer is on screen and nothing of the cells' stands over
+    /// it (`Board::panel_hears`).
     page_on: bool,
     /// The chrome layer is on screen (`Board::chrome_on_screen`).
     chrome_on: bool,
@@ -901,7 +965,8 @@ fn route_both(raw: &Raw, seat: Seat, holds: &mut Holds) -> Routed {
 /// first finds the drag going on. Only where the release may never be
 /// reported — the pointer gone from the window — is it let go at once.
 /// Egui was shown none of the moves under the overlay, so it hears where
-/// the pointer went before the release ([`let_go`]).
+/// the pointer went before the release, and after it that the pointer is
+/// gone ([`let_go`]).
 fn routed(
     raw: &Raw,
     on_screen: bool,
@@ -947,12 +1012,15 @@ fn routed(
 /// panel lets go of it. `unseen` while the panel stood down, when egui was
 /// shown none of the pointer's moves: it hears where the pointer went
 /// first, so a press dragged off its control under an overlay is no click
-/// on it, as it would not be with the moves seen.
+/// on it, as it would not be with the moves seen; and that the pointer is
+/// gone after, or it would take it to rest where that move put it and light
+/// what is there, under what stands over it.
 fn let_go(captured: &mut Option<egui::PointerButton>, at: Option<egui::Pos2>, unseen: bool) -> Vec<egui::Event> {
     let (Some(button), Some(pos)) = (captured.take(), at) else { return Vec::new() };
     let moved = unseen.then_some(egui::Event::PointerMoved(pos));
     let release = egui::Event::PointerButton { pos, button, pressed: false, modifiers: egui::Modifiers::default() };
-    moved.into_iter().chain([release]).collect()
+    let gone = unseen.then_some(egui::Event::PointerGone);
+    moved.into_iter().chain([release]).chain(gone).collect()
 }
 
 /// The move that the grid is told beside `raw`, which is egui's alone (`ours`)
@@ -987,6 +1055,10 @@ fn pointer_button(button: &Button) -> egui::PointerButton {
 pub(crate) struct Paint {
     /// The panel's cells this frame; None while no panel is on screen.
     pub area: Option<Rect>,
+    /// Where the grid's cells stand in the page's points, which are the
+    /// whole window's, as its last pass had them. The page's alone: the
+    /// chrome cuts its own holes as it draws.
+    pub cells: Option<Cells>,
     /// A new pass since the post-processor last took one: the shapes to
     /// paint from now on (empty to paint none).
     pub jobs: Option<Vec<ClippedPrimitive>>,
@@ -1002,15 +1074,18 @@ pub(crate) struct Paint {
     pub set: Vec<(TextureId, ImageDelta)>,
     pub free: Vec<TextureId>,
     /// Something drawn over the base layer this frame touches the region:
-    /// the panel is not painted while it is up.
+    /// the page hears no pointer while it is up, and is painted round it
+    /// ([`Paint::holes`]).
     pub under: bool,
     /// The face's draw showed the panel this frame.
     pub shown: bool,
-    /// The overlays drawn so far this frame, for a panel shown after them.
+    /// The overlays drawn so far this frame: what a panel shown after them
+    /// stands under, and what is cut out of its paint.
     pub overlays: Vec<Rect>,
-    /// `under` as the last drawn frame left it, put back when the face
-    /// skips its draw.
+    /// `under` and `overlays` as the last drawn frame left them, put back
+    /// when the face skips its draw.
     pub was_under: bool,
+    pub were_overlays: Vec<Rect>,
 }
 
 impl Paint {
@@ -1057,6 +1132,15 @@ impl Paint {
         self.painted = Some(Vec::new());
     }
 
+    /// What to cut out of the page's paint: each overlay of this frame's that
+    /// touches its region, in egui's points, out to whole pixels
+    /// ([`Cells::hole`]). The cells under it are the overlay's own, and the
+    /// page is painted after them.
+    pub(super) fn holes(&self) -> Vec<egui::Rect> {
+        let (Some(area), Some(cells)) = (self.area, self.cells) else { return Vec::new() };
+        self.overlays.iter().filter(|overlay| overlay.intersects(area)).map(|overlay| cells.hole(*overlay)).collect()
+    }
+
     /// The post-processor must present though no cell changed.
     pub fn is_news(&self) -> bool {
         self.jobs.is_some() || !self.set.is_empty()
@@ -1086,24 +1170,19 @@ pub(crate) struct Painter {
     page: Vec<ClippedPrimitive>,
     chrome: Vec<ClippedPrimitive>,
     pixels_per_point: f32,
-    /// What one pass paints: the page's shapes while it is not stood down,
-    /// then the chrome's; made again when either changes.
+    /// What one pass paints: the page's shapes, cut round what the cells drew
+    /// over it (`holes`), then the chrome's; made again when any of the three
+    /// changes.
     jobs: Vec<ClippedPrimitive>,
-    page_shown: bool,
+    holes: Vec<egui::Rect>,
     stale: bool,
 }
 
 impl Painter {
-    pub(super) fn process(
-        &mut self,
-        board: &Board,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        surface_config: &wgpu::SurfaceConfiguration,
-        surface_view: &wgpu::TextureView,
-    ) {
-        let (mut set, mut free, page_shown) = {
+    /// What the board holds for both layers is taken, and `jobs` made again
+    /// where it changed. Gives back the textures to set and to free.
+    fn take(&mut self, board: &Board) -> (Vec<(TextureId, ImageDelta)>, Vec<TextureId>) {
+        let (mut set, mut free, holes) = {
             let mut paint = board.panel();
             if let Some(jobs) = paint.jobs.take() {
                 self.page = jobs;
@@ -1114,7 +1193,7 @@ impl Painter {
                 self.page.clear();
                 self.stale = true;
             }
-            (std::mem::take(&mut paint.set), std::mem::take(&mut paint.free), !paint.under)
+            (std::mem::take(&mut paint.set), std::mem::take(&mut paint.free), paint.holes())
         };
         {
             let mut paint = board.chrome();
@@ -1130,14 +1209,27 @@ impl Painter {
             set.append(&mut paint.set);
             free.append(&mut paint.free);
         }
-        if page_shown != self.page_shown {
-            self.page_shown = page_shown;
+        if holes != self.holes {
+            self.holes = holes;
             self.stale = true;
         }
         if std::mem::take(&mut self.stale) {
-            let page = self.page.iter().filter(|_| page_shown);
-            self.jobs = page.chain(&self.chrome).cloned().collect();
+            self.jobs = holed(self.page.clone(), &[], &self.holes);
+            self.jobs.extend_from_slice(&self.chrome);
         }
+        (set, free)
+    }
+
+    pub(super) fn process(
+        &mut self,
+        board: &Board,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        surface_config: &wgpu::SurfaceConfiguration,
+        surface_view: &wgpu::TextureView,
+    ) {
+        let (set, free) = self.take(board);
         if set.is_empty() && free.is_empty() && self.jobs.is_empty() {
             return;
         }
@@ -1176,75 +1268,96 @@ impl Painter {
     }
 }
 
-/// The panel's faces: the system's UI face where it has one — Segoe UI on
-/// Windows, San Francisco on a Mac, DejaVu or Noto elsewhere — so a page
-/// reads as the platform's, with egui's own Ubuntu Light and Hack behind
-/// it, and the system's CJK face for Japanese and Chinese (as the
-/// visualizer's controls borrow it), behind the monospace too, where the
-/// server's log sets file names in any script. [`STRONG`] is the semibold
-/// face, or the regular where there is none, and the CJK face's bold where
-/// the system keeps one ([`heavier`]). Each borrowed face is checked
-/// the way egui will read it, since egui panics on one it cannot parse. A
-/// page's tests lay it out with the same.
+/// The faces of both layers, the page's and the chrome's: the system's UI
+/// face where it has one — Segoe UI on Windows, San Francisco on a Mac,
+/// DejaVu or Noto elsewhere — so they read as the platform's, with egui's
+/// own Ubuntu Light and Hack behind it, and the system's CJK face for
+/// Japanese and Chinese (as the visualizer's controls borrow it). Behind
+/// those, in every language, symbols, kana, hanzi and hangul: the cells'
+/// two symbol faces, then one face for each other script in the cells'
+/// order (`script_fallbacks`), found by family in the cells' own lists and
+/// mapped, not read. A title, an artist's name or a file's is in whatever
+/// script it was written in, not the one the player speaks, and has the
+/// symbols it was written with (☯, ★). They stand behind the monospace too,
+/// where the server's log sets file names in any script. [`STRONG`] is the
+/// semibold face, or the regular where there is none, and each CJK face's
+/// bold where the system keeps one ([`heavier`]). Each borrowed face is
+/// checked the way egui will read it, since egui panics on one it cannot
+/// parse. The tests of both layers lay them out with the same.
 pub(crate) fn fonts(ctx: &egui::Context) {
-    install_fonts(ctx, &rust_i18n::locale(), false);
+    install_fonts(ctx, &rust_i18n::locale());
 }
 
-/// The chrome's faces: [`fonts`]' and, behind them, symbols, kana, hanzi and
-/// hangul in every language: the language's own script as [`fonts`] sets it
-/// (Japanese's and Chinese's), the cells' two symbol faces, then one face
-/// for each other script in the cells' order (`script_fallbacks`), found by
-/// family in the cells' own lists and mapped, not read. The bar's card and
-/// the Library's frame set titles in whatever script they were tagged in,
-/// not the one the player speaks, and with the symbols they were tagged
-/// with (☯, ★). The chrome's tests lay it out with the same.
+/// [`fonts`], by the name the chrome's tests know them by: the titles were
+/// the chrome's alone once, and so were the other scripts' faces.
+#[cfg(test)]
 pub(crate) fn fonts_for_titles(ctx: &egui::Context) {
-    install_fonts(ctx, &rust_i18n::locale(), true);
+    fonts(ctx);
 }
 
-/// [`fonts`] with a CJK face behind the others whatever the language: for
-/// a page that names languages in their own scripts and may switch to one
-/// of them while it is up (the setup wizard's chip and list name 日本語 and
-/// 中文 in every language, as the window's cells do with their own
+/// [`fonts`] with a CJK face for the language's own whatever the language:
+/// for a page that names languages in their own scripts and may switch to
+/// one of them while it is up (the setup wizard's chip and list name 日本語
+/// and 中文 in every language, as the window's cells do with their own
 /// fallbacks). The Chinese face in Chinese, else the Japanese one, whose
-/// Han draws Chinese's name too.
+/// Han draws Chinese's name too. The other scripts' stand behind it as
+/// everywhere, since a folder is named in any.
 pub(crate) fn fonts_every_script(ctx: &egui::Context) {
     let lang = if &*rust_i18n::locale() == "zh" { "zh" } else { "ja" };
-    install_fonts(ctx, lang, false);
+    install_fonts(ctx, lang);
 }
 
-/// The faces [`fonts`] describes, with the CJK one for `lang` where it has
-/// one; with the symbols' and the other scripts' behind it for the `titles`
-/// ([`fonts_for_titles`]).
-fn install_fonts(ctx: &egui::Context, lang: &str, titles: bool) {
-    ctx.set_fonts(definitions(lang, titles));
+/// The faces [`fonts`] describes, with the CJK one for `lang` as the
+/// language's own where it has one. Faces that stand already are not set
+/// again: egui tells whether a set is new by reading both to their last
+/// byte, which brought every mapped face in from the disk, a hundred
+/// megabytes of them on Windows, at the setup wizard's first frame in
+/// Japanese or Chinese and at a switch between two other languages.
+fn install_fonts(ctx: &egui::Context, lang: &str) {
+    let id = egui::Id::new("faces-of-the-panel");
+    // Every other language has the same faces.
+    let own = if matches!(lang, "ja" | "zh") { lang } else { "" };
+    if ctx.data(|d| d.get_temp::<String>(id)).as_deref() == Some(own) {
+        return;
+    }
+    ctx.data_mut(|d| d.insert_temp(id, own.to_string()));
+    ctx.set_fonts(definitions(lang));
 }
 
 /// [`install_fonts`]'s faces as egui is given them: the system's borrowed
 /// from the shared copy read once for the process ([`readable`]), the
-/// titles' other scripts' from the one map of each ([`mapped`]), their
-/// symbols' from the binary and from the map the cells hold
-/// (`symbol_face`), so the page's context and the chrome's, and a page's
-/// faces set again, hold one copy of each between them. The semibold asks
+/// other scripts' from the one map of each ([`mapped`]), the symbols' from
+/// the binary and from the map the cells hold (`symbol_face`), so the
+/// page's context and the chrome's, and a page's faces set again, hold one
+/// copy of each between them. The semibold asks
 /// the faces the UI face does, each CJK face's bold (mapped, [`heavier`])
-/// just ahead of it where the system keeps one and its semibold is heavier
-/// than its UI face (not on a Mac, whose is SF at its default): a semibold
-/// run's kana, hanzi and hangul come from the bold, where egui drew them
-/// in the regular beside semibold Latin, and what a bold lacks from its
-/// own script's regular before any other script's face, so Han keeps the
-/// script's forms whichever of the bolds the system has.
-fn definitions(lang: &str, titles: bool) -> FontDefinitions {
+/// just ahead of it where the system keeps one and its semibold is a file
+/// heavier than its UI face's (not on a Mac, whose one file is set at 600
+/// for it, [`at_semibold`]): a semibold run's kana, hanzi and hangul come
+/// from the bold, where egui drew them in the regular beside semibold Latin,
+/// and what a bold lacks from its own script's regular before any other
+/// script's face, so Han keeps the script's forms whichever of the bolds
+/// the system has. A bold stands on the semibold's capitals as its regular
+/// does on the UI face's, so where those two are of one family no name moves
+/// as its row lights.
+fn definitions(lang: &str) -> FontDefinitions {
+    definitions_with(lang, system_ui_faces())
+}
+
+/// [`definitions`] with the UI face and its semibold looked for at these
+/// paths, best first, as [`system_ui_faces`] names the platform's.
+fn definitions_with(lang: &str, (regular, strong): (Vec<PathBuf>, Vec<PathBuf>)) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
     fonts.font_data.insert("Ubuntu-Light".into(), Arc::new(FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT)));
     fonts.font_data.insert("Hack".into(), Arc::new(FontData::from_static(epaint_default_fonts::HACK_REGULAR)));
-    let (regular, strong) = system_ui_faces();
     let mut proportional: Vec<String> = Vec::new();
     let mut bold: Vec<String> = Vec::new();
     if let Some(face) = regular.into_iter().find_map(|path| readable(&path, 0)) {
-        fonts.font_data.insert("system-ui".into(), Arc::new(face));
+        fonts.font_data.insert("system-ui".into(), Arc::new(at_regular(face)));
         proportional.push("system-ui".into());
     }
     if let Some(face) = strong.into_iter().find_map(|path| readable(&path, 0)) {
+        let face = at_semibold(face, fonts.font_data.get("system-ui").map(|face| &**face));
         fonts.font_data.insert("system-ui-strong".into(), Arc::new(face));
         bold.push("system-ui-strong".into());
     }
@@ -1257,19 +1370,26 @@ fn definitions(lang: &str, titles: bool) -> FontDefinitions {
     let set_down = |words: Option<&Arc<FontData>>, face: &FontData, sample: &str| {
         words.and_then(|words| script_drop(words, face, sample)).unwrap_or(0.0)
     };
-    // The bolds only beside a semibold heavier than the UI face: a Mac's
-    // is SF read at its default, the regular weight, beside which a bold's
-    // kana and hanzi stood heavier than the Latin, and their ink a pixel
-    // under the row's foot at a pixel a point.
+    // The bolds only beside a semibold that is a heavier file than the UI
+    // face. Where a system has one face of one weight for both, a bold's
+    // kana and hanzi would stand heavier than the Latin. Nor beside one set
+    // further along the UI face's own file, a Mac's San Francisco: of a
+    // Mac's bolds, Hiragino Sans GB's is about a pixel taller than its
+    // regular at a pixel a point. A title that played ended a pixel under
+    // its row, even raised until its feet were as high as the regular's, and
+    // a lit word raised so stood a pixel and a half higher than at rest.
     let bolder = {
         let heft = |name: &String| fonts.font_data.get(name).and_then(|face| weight_of(face));
-        heft(&bold[0]) > heft(&proportional[0])
+        let set_further = fonts.font_data.get("system-ui-strong").is_some_and(|face| face.tweak != egui::FontTweak::default());
+        heft(&bold[0]) > heft(&proportional[0]) && !set_further
     };
-    for Behind { name, mut face, sample, heavier } in faces_behind(lang, titles) {
-        // The bold in the semibold alone, set down on the semibold's own
-        // capitals, as the regular is on the UI face's.
+    for Behind { name, mut face, sample, heavier } in faces_behind(lang) {
+        // The bold in the semibold alone, set down behind the semibold's own
+        // capitals as the regular is behind the UI face's: by the regular's
+        // letters, not its own, so that a name lit stands where it stood at
+        // rest.
         if let Some(mut heavier) = heavier.filter(|_| bolder) {
-            heavier.tweak.y_offset_factor = set_down(fonts.font_data.get(&bold[0]), &heavier, sample);
+            heavier.tweak.y_offset_factor = set_down(fonts.font_data.get(&bold[0]), &face, sample);
             let strong = format!("{name}-strong");
             fonts.font_data.insert(strong.clone(), Arc::new(heavier));
             bold.push(strong);
@@ -1289,35 +1409,33 @@ fn definitions(lang: &str, titles: bool) -> FontDefinitions {
 /// The faces behind the UI face and egui's own, in the order egui asks
 /// them, each by its name and the letters its ink is measured on
 /// ([`script_drop`]): the language's own CJK face where it has one, read
-/// ([`readable`]), and for the `titles` what the cells ask behind Hack, in
-/// the cells' order: the bundled symbol face, the system's
-/// (`symbol_face`), and one for each of their other scripts
-/// (`script_faces`, [`mapped_faces`]). The language's own is looked up by
-/// family among these only where its face is missing: a family finds another
-/// face of the same file, on Windows Yu Gothic UI's Semilight and YaHei UI,
-/// where the panel sets Japanese in Yu Gothic and Chinese in YaHei. Each
-/// CJK face with its bold where the system keeps one ([`heavier`]).
-fn faces_behind(lang: &str, titles: bool) -> Vec<Behind> {
+/// ([`readable`]), then what the cells ask behind Hack, in the cells'
+/// order: the bundled symbol face, the system's (`symbol_face`), and one
+/// for each of their other scripts (`script_faces`, [`mapped_faces`]). The
+/// language's own is looked up by family among these only where its face is
+/// missing: a family finds another face of the same file, on Windows Yu
+/// Gothic UI's Semilight and YaHei UI, where the panel sets Japanese in Yu
+/// Gothic and Chinese in YaHei. Each CJK face with its bold where the
+/// system keeps one ([`heavier`]).
+fn faces_behind(lang: &str) -> Vec<Behind> {
     let mut behind = Vec::new();
     let mut opened = Vec::new();
-    let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| Some((readable(&path, index)?, path)));
+    let own = cjk_faces(lang).into_iter().find_map(|(path, index)| Some((at_regular(readable(&path, index)?), path)));
     if let Some((face, path)) = own {
         let heavier = heavier(&path, &face);
         opened.push((path, face.index));
         behind.push(Behind { name: "system-cjk".to_string(), face, sample: IDEOGRAPHS, heavier });
     }
-    if titles {
-        let own = !behind.is_empty();
-        behind.push(Behind::symbols("symbols", FontData::from_static(super::SYMBOLS)));
-        if let Some((path, bytes)) = super::symbol_face() {
-            opened.push((path, 0));
-            behind.push(Behind::symbols("system-symbols", FontData::from_static(bytes)));
-        }
-        let mut scripts = Vec::from(super::script_faces());
-        scripts.sort_by_key(|(script, _)| *script != lang);
-        scripts.retain(|(script, _)| !own || *script != lang);
-        behind.extend(mapped_faces(scripts, opened));
+    let own = !behind.is_empty();
+    behind.push(Behind::symbols("symbols", FontData::from_static(super::SYMBOLS)));
+    if let Some((path, bytes)) = super::symbol_face() {
+        opened.push((path, 0));
+        behind.push(Behind::symbols("system-symbols", FontData::from_static(bytes)));
     }
+    let mut scripts = Vec::from(super::script_faces());
+    scripts.sort_by_key(|(script, _)| *script != lang);
+    scripts.retain(|(script, _)| !own || *script != lang);
+    behind.extend(mapped_faces(scripts, opened));
     behind
 }
 
@@ -1364,6 +1482,7 @@ fn mapped_faces(
         }
         let mut face = FontData::from_static(bytes);
         face.index = index;
+        let face = at_regular(face);
         let heavier = heavier(&path, &face);
         opened.push((path, index));
         let sample = if script == "ko" { HANGUL } else { IDEOGRAPHS };
@@ -1380,10 +1499,14 @@ fn mapped_faces(
 /// is) over its Bold; Yu Gothic, YaHei and Malgun Gothic, whose only
 /// heavier weight is Bold, take that. Mapped ([`mapped`]), not read: a
 /// bold is a second collection of 13 to 17 megabytes, of which a map
-/// makes resident only the glyphs drawn. None where the system keeps no
+/// makes resident only the glyphs drawn. A variable face is its own bold
+/// ([`further`]). None where the system keeps no
 /// heavier face of the family, or none egui can read.
 fn heavier(path: &Path, face: &FontData) -> Option<FontData> {
     use skrifa::MetadataProvider;
+    if let Some(bold) = further(face) {
+        return Some(bold);
+    }
     let weight = |face: &skrifa::FontRef| face.attributes().weight.value();
     let regular = skrifa::FontRef::from_index(&face.font, face.index).ok()?;
     let (family, light) = (family_of(&regular)?, weight(&regular));
@@ -1418,6 +1541,35 @@ fn heavier(path: &Path, face: &FontData) -> Option<FontData> {
     Some(face)
 }
 
+/// `strong`, what the system has for a semibold, at a weight over that of
+/// `words`, its UI face: as it is where it is heavier, else set at 600 where
+/// its file goes so far ([`further`]). A Mac keeps every weight of San
+/// Francisco in one file, which opens in the regular, so a heading, a row
+/// under the pointer and the playing song were drawn as plain as the rest.
+fn at_semibold(strong: FontData, words: Option<&FontData>) -> FontData {
+    if weight_of(&strong) > words.and_then(weight_of) {
+        return strong;
+    }
+    further(&strong).unwrap_or(strong)
+}
+
+/// `face` at a semibold weight, where it is a variable one that goes so far:
+/// the same bytes, further along its weight axis. Fedora's Noto Sans CJK and
+/// a Mac's San Francisco have every weight in the one file.
+fn further(face: &FontData) -> Option<FontData> {
+    use skrifa::MetadataProvider;
+    let semibold = skrifa::attribute::Weight::SEMI_BOLD.value();
+    let axis = skrifa::FontRef::from_index(&face.font, face.index).ok()?.axes().get_by_tag(WEIGHT)?;
+    let std::borrow::Cow::Borrowed(bytes) = &face.font else { return None };
+    if axis.max_value() < semibold {
+        return None;
+    }
+    let mut bold = FontData::from_static(bytes);
+    bold.index = face.index;
+    bold.tweak.coords.push(WEIGHT, semibold);
+    Some(bold)
+}
+
 /// A face's family as its name table gives it, in English where it has
 /// it: the typographic family where it names one, so that Yu Gothic UI's
 /// Semilight and its Semibold, each a family of its own to an older
@@ -1431,11 +1583,14 @@ fn family_of(face: &skrifa::FontRef) -> Option<String> {
         .map(|name| name.to_string())
 }
 
-/// A face's weight as its OS/2 table gives it: a variable face's at its
-/// default, as egui draws it; None where the face can't be read.
+/// A face's weight, as egui draws it: what a variable face is set to, else
+/// what its OS/2 table gives, a variable face's at its default; None where
+/// the face can't be read.
 fn weight_of(face: &FontData) -> Option<f32> {
     use skrifa::MetadataProvider;
-    skrifa::FontRef::from_index(&face.font, face.index).ok().map(|face| face.attributes().weight.value())
+    let set_to: &[(skrifa::Tag, f32)] = face.tweak.coords.as_ref();
+    let set_to = set_to.iter().rev().find(|(axis, _)| *axis == WEIGHT).map(|(_, weight)| *weight);
+    set_to.or_else(|| skrifa::FontRef::from_index(&face.font, face.index).ok().map(|face| face.attributes().weight.value()))
 }
 
 /// The files a CJK face's bold may be in, by the regular's, `path`: its
@@ -1495,11 +1650,20 @@ fn script_drop(words: &FontData, face: &FontData, sample: &str) -> Option<f32> {
 }
 
 /// How far under the middle of the line box egui gives `face` the middle
-/// of the ink of `sample`'s glyphs stands, as a share of the size: the
-/// line box from the face's ascent over its baseline to its descent and
-/// leading under it, the ink the outlines' control points (an outline's
-/// own reach, for the straight strokes of an "H" and an ideograph).
+/// of the ink of `sample`'s glyphs stands, as a share of the size
+/// ([`ink_about_middle`]).
 fn ink_under_middle(face: &FontData, sample: &str) -> Option<f32> {
+    ink_about_middle(face, sample).map(|(head, foot)| (head + foot) / 2.0)
+}
+
+/// How far under the middle of the line box egui gives `face` the ink of
+/// `sample`'s glyphs begins and ends, as shares of the size: the line box
+/// from the face's ascent over its baseline to its descent and leading under
+/// it, the ink the outlines' control points (an outline's own reach, for the
+/// straight strokes of an "H" and an ideograph). A variable face's ink is
+/// taken at the weight it is set to, its line box as it opens: egui reads
+/// each so.
+fn ink_about_middle(face: &FontData, sample: &str) -> Option<(f32, f32)> {
     use skrifa::MetadataProvider;
     use skrifa::instance::{LocationRef, Size};
     use skrifa::outline::DrawSettings;
@@ -1508,14 +1672,16 @@ fn ink_under_middle(face: &FontData, sample: &str) -> Option<f32> {
     let metrics = font.metrics(Size::unscaled(), LocationRef::default());
     let em = f32::from(metrics.units_per_em);
     let (charmap, outlines) = (font.charmap(), font.outline_glyphs());
+    let set_to: &[(skrifa::Tag, f32)] = face.tweak.coords.as_ref();
+    let at = font.axes().location(set_to);
     let mut pen = ControlBoundsPen::new();
     for c in sample.chars() {
         let glyph = outlines.get(charmap.map(c)?)?;
-        glyph.draw(DrawSettings::unhinted(Size::unscaled(), LocationRef::default()), &mut pen).ok()?;
+        glyph.draw(DrawSettings::unhinted(Size::unscaled(), &at), &mut pen).ok()?;
     }
     let ink = pen.bounding_box().filter(|_| em > 0.0)?;
     let middle = (metrics.ascent + metrics.descent - metrics.leading) / 2.0;
-    Some((middle - (ink.y_min + ink.y_max) / 2.0) / em)
+    Some(((middle - ink.y_max) / em, (middle - ink.y_min) / em))
 }
 
 /// Faces' bytes by path, kept for the process's life.
@@ -1569,7 +1735,8 @@ fn mapped(path: &Path) -> Option<&'static [u8]> {
     bytes
 }
 
-/// Where each platform keeps its UI face, regular and semibold, best first.
+/// Where each platform keeps its UI face, regular and semibold, best first;
+/// on a Mac one file for both ([`at_semibold`]).
 fn system_ui_faces() -> (Vec<PathBuf>, Vec<PathBuf>) {
     if cfg!(windows) {
         let fonts = std::env::var_os("WINDIR")
@@ -1582,24 +1749,45 @@ fn system_ui_faces() -> (Vec<PathBuf>, Vec<PathBuf>) {
         let helvetica = PathBuf::from("/System/Library/Fonts/Helvetica.ttc");
         (vec![sf.clone(), helvetica.clone()], vec![sf, helvetica])
     } else {
-        let regular = [
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-        ];
-        let strong = [
-            "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
-            "/usr/share/fonts/noto/NotoSans-SemiBold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-        ];
-        (regular.iter().map(PathBuf::from).collect(), strong.iter().map(PathBuf::from).collect())
+        linux_ui_faces(|path| path.is_file())
     }
 }
 
+/// What may be a Linux's UI face, best first: the folder its packages keep
+/// the family in, under `/usr/share/fonts`, the regular, and the heavier files
+/// of the family, the nearest to semibold first. Noto Sans, as Debian and
+/// Ubuntu, Arch and Alpine, and Fedora (a file a weight, or one for all) have
+/// it, and in `truetype` itself, where openSUSE's packages put their faces;
+/// then DejaVu Sans, as Debian and Ubuntu, older systems, Arch, Fedora and
+/// openSUSE have it.
+const LINUX_UI_FACES: [(&str, &str, &[&str]); 10] = [
+    ("truetype/noto", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("noto", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("google-noto", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("google-noto-vf", "NotoSans[wght].ttf", &["NotoSans[wght].ttf"]),
+    ("truetype", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("truetype/dejavu", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("dejavu", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("TTF", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("dejavu-sans-fonts", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("truetype", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+];
+
+/// The first of [`LINUX_UI_FACES`] whose regular is `there`, with the heavier
+/// files of that family alone: Debian and Arch leave Noto Sans's semibold out
+/// of the package that has its regular, and a heading was in DejaVu's bold
+/// beside it, or as plain as the rest.
+fn linux_ui_faces(there: impl Fn(&Path) -> bool) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut families = LINUX_UI_FACES.iter().map(|(folder, regular, heavier)| {
+        let folder = Path::new("/usr/share/fonts").join(folder);
+        (folder.join(regular), heavier.iter().map(|file| folder.join(file)).collect())
+    });
+    let found = families.find(|(regular, _)| there(regular));
+    found.map(|(regular, heavier)| (vec![regular], heavier)).unwrap_or_default()
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const PPP: f32 = 2.0;
@@ -1626,30 +1814,116 @@ mod tests {
         words.unwrap_or_else(|| FontData::from_static(epaint_default_fonts::UBUNTU_LIGHT))
     }
 
-    /// The semibold UI face the CJK faces' bolds are measured against: the
-    /// system's semibold, else the UI face, as the semibold asks them.
-    fn strong_ui_face() -> FontData {
-        let strong = system_ui_faces().1.into_iter().find_map(|path| readable(&path, 0));
-        strong.unwrap_or_else(ui_face)
+    /// The face of `fonts` that `family` asks first, which sets the Latin.
+    fn first<'f>(fonts: &'f FontDefinitions, family: &FontFamily) -> &'f FontData {
+        &fonts.font_data[&fonts.families[family][0]]
     }
 
-    /// `sample`'s ink, in the faces for `lang` (the chrome's with `titles`,
-    /// else a page's), stands centred on the capitals of the UI face,
-    /// regular and semibold, and as far off the monospace's as the two
-    /// faces' capitals stand off their lines' middles.
-    fn stands_centred(lang: &str, titles: bool, sample: &str) {
+    /// A context that draws with `fonts`, at a pixel a point.
+    fn drawn_with(fonts: &FontDefinitions) -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts.clone());
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        ctx
+    }
+
+    /// The CJK faces of `fonts` whose bold the semibold asks, each with it,
+    /// by their names.
+    fn with_their_bolds(fonts: &FontDefinitions) -> Vec<(&str, &str)> {
+        let bolds = fonts.families[&FontFamily::Name(STRONG.into())].iter().filter_map(|name| Some((name.strip_suffix("-strong")?, name.as_str())));
+        bolds.filter(|(regular, _)| *regular != "system-ui").collect()
+    }
+
+    /// The letters the CJK face of this name is measured on.
+    fn sample_of(name: &str) -> &'static str {
+        if name == "script-ko" { HANGUL } else { IDEOGRAPHS }
+    }
+
+    /// How far under the middle of the capitals of `words` the ink of
+    /// `sample` ends in `face`, where `face` is set down to, as a share of
+    /// the size.
+    fn foot_under_capitals(words: &FontData, face: &FontData, sample: &str) -> Option<f32> {
+        Some(ink_about_middle(face, sample)?.1 + face.tweak.y_offset_factor - ink_under_middle(words, "H")?)
+    }
+
+    /// The rows of pixels egui paints `sample` on, about the baseline of the
+    /// capital before it, at a pixel a point: the first, and the end of the
+    /// last.
+    fn painted(ctx: &egui::Context, font: egui::FontId, sample: &str) -> (f32, f32) {
+        let line = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(format!("H{sample}"), font, egui::Color32::WHITE));
+        let glyphs = &line.rows[0].row.glyphs;
+        let baseline = glyphs[0].pos.y;
+        glyphs[1..].iter().fold((f32::MAX, f32::MIN), |(head, foot), glyph| {
+            let top = (glyph.pos.y + glyph.uv_rect.offset.y).round() - baseline;
+            (head.min(top), foot.max(top + glyph.uv_rect.size.y))
+        })
+    }
+
+    /// How many pixels under the baseline of the capital before it egui
+    /// stands `letter`, which `font` draws in `face`: it lowers the letter by
+    /// the face's share of the size, to a 32nd of a point, and paints it from
+    /// the nearest pixel, its ink whole pixels off that.
+    fn stands_under_the_capital(ctx: &egui::Context, font: egui::FontId, face: &FontData, letter: char) -> f32 {
+        use egui::emath::GuiRounding;
+        let (share, ppp) = ((font.size * face.tweak.y_offset_factor).round_ui(), ctx.pixels_per_point());
+        let line = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(format!("H{letter}"), font, egui::Color32::WHITE));
+        let glyphs = &line.rows[0].row.glyphs;
+        ((glyphs[1].pos.y + share) * ppp).round() - (glyphs[0].pos.y * ppp).round()
+    }
+
+    /// The numbers of `fonts` that say where a CJK bold's ink ends beside
+    /// its regular's, for a failure on a system nobody here can try: the
+    /// weights of the UI face and its semibold, and of each bold and its
+    /// regular the weight, the foot as the outlines have it, and the pixels
+    /// painted at the sizes the rows are set in.
+    fn bolds_told(fonts: &FontDefinitions) -> String {
+        let (plain, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
+        let (words, semibold) = (first(fonts, &plain), first(fonts, &strong));
+        let ctx = drawn_with(fonts);
+        let mut said = format!("the UI face at {:?}, the semibold at {:?}", weight_of(words), weight_of(semibold));
+        for (regular, bold) in with_their_bolds(fonts) {
+            let sample = sample_of(regular);
+            for (name, words, family) in [(regular, words, &plain), (bold, semibold, &strong)] {
+                let face = &fonts.font_data[name];
+                let foot = foot_under_capitals(words, face, sample);
+                said += &format!("; {name} at {:?}, its foot {foot:?} of the size under the capitals' middle", weight_of(face));
+                // A face behind another that draws the same letters paints none.
+                if drawn_in(fonts, family, sample) == Some(name) {
+                    let rows = [12.5, 13.0, 14.0, 16.0].map(|size| (size, painted(&ctx, egui::FontId::new(size, family.clone()), sample)));
+                    said += &format!(", painted about the baseline at each size {rows:?}");
+                }
+            }
+        }
+        said
+    }
+
+    /// What [`bolds_told`] says of the faces in the language spoken: for the tests
+    /// of the frame and the rooms that hold a line's ink to its row.
+    pub(crate) fn where_the_bolds_end() -> String {
+        bolds_told(&definitions(&rust_i18n::locale()))
+    }
+
+    /// `sample`'s ink, in the faces for `lang`, stands centred on the
+    /// capitals of the UI face, regular and semibold, and as far off the
+    /// monospace's as the two faces' capitals stand off their lines' middles;
+    /// in a bold as far off the centre as its regular's letters set it.
+    fn stands_centred(lang: &str, sample: &str) {
         let (words, hack) = (ui_face(), FontData::from_static(epaint_default_fonts::HACK_REGULAR));
         let share = ink_under_middle(&words, "H").expect("the UI face's capitals") - ink_under_middle(&hack, "H").expect("Hack's capitals");
+        let (fonts, strong) = (definitions(lang), FontFamily::Name(STRONG.into()));
+        let drawn = drawn_in(&fonts, &strong, sample);
+        let bold = with_their_bolds(&fonts).into_iter().find(|(_, bold)| drawn == Some(*bold)).map(|(_, bold)| &fonts.font_data[bold]);
+        let raised = bold.and_then(|bold| Some(script_drop(first(&fonts, &strong), bold, sample)? - bold.tweak.y_offset_factor)).unwrap_or(0.0);
         let ctx = egui::Context::default();
-        install_fonts(&ctx, lang, titles);
+        install_fonts(&ctx, lang);
         ctx.set_pixels_per_point(FINE);
         ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
         let mut out = ctx.run_ui(Default::default(), |ui| {
             let off = |font: egui::FontId| ink_middle(ui, sample, font.clone()) - ink_middle(ui, "H", font);
             for size in [12.0, 12.5, 13.0, 14.0, 16.0, 22.0] {
-                for font in [egui::FontId::proportional(size), egui::FontId::new(size, FontFamily::Name(STRONG.into()))] {
+                for (font, want) in [(egui::FontId::proportional(size), 0.0), (egui::FontId::new(size, strong.clone()), -raised * size)] {
                     let off = off(font.clone());
-                    assert!(off.abs() <= 0.25, "{lang} {font:?}: the middle of {sample} {off} under the capitals'");
+                    assert!((off - want).abs() <= 0.25, "{lang} {font:?}: the middle of {sample} {off} under the capitals', not {want}; {}", bolds_told(&fonts));
                 }
                 let (off, want) = (off(egui::FontId::monospace(size)), share * size);
                 assert!((off - want).abs() <= 0.25, "{lang} the monospace at {size}: the middle of {sample} {off} under the capitals', not the UI face's {want}");
@@ -1673,6 +1947,28 @@ mod tests {
         sample.chars().all(|c| first(c) == Some(face)).then_some(face.as_str())
     }
 
+    /// Words in each script the system has a face for, by the script. No
+    /// space among them: egui counts a letter of the face its own box comes
+    /// from, Hack's, as missing.
+    fn words_in_the_scripts_here() -> Vec<(&'static str, &'static str)> {
+        let kept = |list: &[(PathBuf, &'static str)]| {
+            list.iter().any(|(path, family)| super::super::map_font(path).is_some_and(|bytes| super::super::face_of(bytes, family).is_some()))
+        };
+        let scripts = super::super::script_faces().into_iter().filter(|(_, list)| kept(list));
+        scripts
+            .map(|(script, _)| match script {
+                "ja" => (script, "かなカナ日本語"),
+                "zh" => (script, "中文汉语"),
+                _ => (script, HANGUL),
+            })
+            .collect()
+    }
+
+    /// The UI face, its semibold and the monospace.
+    fn families() -> [egui::FontId; 3] {
+        [egui::FontId::proportional(13.0), egui::FontId::new(13.0, FontFamily::Name(STRONG.into())), egui::FontId::monospace(13.0)]
+    }
+
     /// A CJK name stands centred on the capitals of a Latin one beside it,
     /// whichever CJK face the system lends (Yu Gothic for Japanese, YaHei
     /// for Chinese on Windows), as the language list's rows set 日本語 and
@@ -1685,83 +1981,74 @@ mod tests {
     /// two faces' capitals stand off their lines' middles, read off their
     /// own outlines and metrics, within the same quarter of a point — about
     /// a twelfth of the size under them in Segoe UI, a seventh over them in
-    /// a face as short over its baseline as Calibri. On a page and on the
-    /// chrome alike; and on an English chrome, in the face the cells find
-    /// for the script (Yu Gothic UI on Windows). A system with no CJK face
-    /// has nothing to check.
+    /// a face as short over its baseline as Calibri. And in English, in the
+    /// face the cells find for the script (Yu Gothic UI on Windows). A system
+    /// with no CJK face has nothing to check.
     #[test]
     fn a_cjk_name_stands_centred_on_the_capitals_beside_it() {
         for lang in ["ja", "zh"] {
-            if !crate::viz_window::overlay::cjk_faces(lang).into_iter().any(|(path, index)| readable(&path, index).is_some()) {
+            if !cjk_faces(lang).into_iter().any(|(path, index)| readable(&path, index).is_some()) {
                 continue;
             }
-            for titles in [false, true] {
-                stands_centred(lang, titles, IDEOGRAPHS);
-            }
+            stands_centred(lang, IDEOGRAPHS);
         }
-        if drawn_in(&definitions("en", true), &FontFamily::Proportional, IDEOGRAPHS) == Some("script-ja") {
-            stands_centred("en", true, IDEOGRAPHS);
+        if drawn_in(&definitions("en"), &FontFamily::Proportional, IDEOGRAPHS) == Some("script-ja") {
+            stands_centred("en", IDEOGRAPHS);
         }
     }
 
-    /// A hangul name stands centred on the capitals beside it on the chrome,
-    /// whatever its language, as a CJK name does: in every face within the
-    /// same quarter of a point, the Korean face set down by its own
-    /// syllables. With no share Malgun Gothic's would ride a third of a
-    /// point over Segoe UI's capitals at 14 points and half a point at 22,
-    /// and stand a point under Arial's. A system with no Korean face, or
-    /// with another script's that draws hangul before it, has nothing to
-    /// check.
+    /// A hangul name stands centred on the capitals beside it, whatever the
+    /// language, as a CJK name does: in every face within the same quarter
+    /// of a point, the Korean face set down by its own syllables. With no
+    /// share Malgun Gothic's would ride a third of a point over Segoe UI's
+    /// capitals at 14 points and half a point at 22, and stand a point under
+    /// Arial's. A system with no Korean face, or with another script's that
+    /// draws hangul before it, has nothing to check.
     #[test]
     fn a_hangul_name_stands_centred_on_the_capitals_beside_it() {
         for lang in ["en", "ja", "zh"] {
-            if drawn_in(&definitions(lang, true), &FontFamily::Proportional, HANGUL) == Some("script-ko") {
-                stands_centred(lang, true, HANGUL);
+            if drawn_in(&definitions(lang), &FontFamily::Proportional, HANGUL) == Some("script-ko") {
+                stands_centred(lang, HANGUL);
             }
         }
     }
 
-    /// Each script's face among the titles' is set down by the ink of its
+    /// Each script's face behind the UI face is set down by the ink of its
     /// own letters, never by another's share, and the symbol faces by their
     /// star's: the Chinese one too, which draws only what the Japanese one
     /// before it lacks and so stands in no line the centring tests measure.
-    /// Each script's bold the same, under the semibold's capitals.
     #[test]
-    fn each_of_the_titles_faces_is_set_down_by_its_own_letters() {
-        let chrome = definitions("en", true);
+    fn each_face_behind_is_set_down_by_its_own_letters() {
+        let fonts = definitions("en");
         let capitals = ink_under_middle(&ui_face(), "H").expect("the UI face's capitals");
-        let strong = ink_under_middle(&strong_ui_face(), "H").expect("the semibold's capitals");
         let faces = [
             ("symbols", STAR, capitals),
             ("system-symbols", STAR, capitals),
             ("script-ja", IDEOGRAPHS, capitals),
             ("script-zh", IDEOGRAPHS, capitals),
             ("script-ko", HANGUL, capitals),
-            ("script-ja-strong", IDEOGRAPHS, strong),
-            ("script-zh-strong", IDEOGRAPHS, strong),
-            ("script-ko-strong", HANGUL, strong),
         ];
         for (name, sample, capitals) in faces {
-            let Some(face) = chrome.font_data.get(name) else { continue };
+            let Some(face) = fonts.font_data.get(name) else { continue };
             let drop = ink_under_middle(face, sample).map_or(0.0, |ink| capitals - ink);
-            assert_eq!(face.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{name}");
+            assert_eq!(face.tweak.y_offset_factor, drop, "{name}");
         }
-        assert!(ink_under_middle(&chrome.font_data["symbols"], STAR).is_some(), "the bundled face has the star");
+        assert!(ink_under_middle(&fonts.font_data["symbols"], STAR).is_some(), "the bundled face has the star");
     }
 
-    /// The chrome draws the symbols a title may carry wherever the cells do:
+    /// Both layers draw the symbols a title may carry wherever the cells do:
     /// what the bundled symbol face has, and what the system's has, in the UI
     /// face, its semibold and the monospace alike. A system with no symbol
     /// face has the first alone.
     #[test]
-    fn the_chrome_draws_the_symbols_that_the_cells_draw() {
+    fn egui_draws_the_symbols_that_the_cells_draw() {
         use skrifa::MetadataProvider;
         // Read off the faces: egui counts a glyph of the face its own box
         // comes from as missing, which may be the UI face.
         let has = |face: &FontData, c: char| {
             skrifa::FontRef::from_index(&face.font, face.index).is_ok_and(|face| face.charmap().map(c).is_some_and(|glyph| glyph != skrifa::GlyphId::NOTDEF))
         };
-        let chrome = definitions("en", true);
+        let fonts = definitions("en");
         let mut wanted: Vec<char> = super::super::BEYOND_HACK.chars().collect();
         if let Some((path, bytes)) = super::super::symbol_face() {
             // A yin and yang, a moon, a star, two hearts, a skull, a cross.
@@ -1773,49 +2060,76 @@ mod tests {
         }
         for family in [FontFamily::Proportional, FontFamily::Name(STRONG.into()), FontFamily::Monospace] {
             for c in &wanted {
-                assert!(chrome.families[&family].iter().any(|name| has(&chrome.font_data[name], *c)), "{family:?}: {c:?}");
+                assert!(fonts.families[&family].iter().any(|name| has(&fonts.font_data[name], *c)), "{family:?}: {c:?}");
             }
         }
     }
 
-    /// An English chrome sets a title's kana, hanzi and hangul, every script
-    /// the cells find a face of the system's for, behind the UI face, its
-    /// semibold and the monospace alike, where it drew a box for each
-    /// letter; and its own words stand as a page's, as tall and as wide,
-    /// since the faces behind serve only what the ones before them lack. A
-    /// system with no such face has no letters to check.
+    /// A title, an artist's name or a file's is in whatever script it was
+    /// written in, on a page as on the chrome: an English player's page has
+    /// a face for each script the cells find one of the system's for, in
+    /// the UI face, its semibold and the monospace alike, where Stats, Admin
+    /// and the MP3 tab drew a box for each letter. The page holds the
+    /// chrome's very faces. A system with no such face has no letters to
+    /// check.
     #[test]
-    fn an_english_chrome_sets_kana_hanzi_and_hangul_beside_its_words() {
+    fn a_page_draws_a_title_in_any_script() {
         let _en = crate::setup::tests::in_locale("en");
-        let context = |install: fn(&egui::Context)| {
+        let panel = Panel::new(Arc::new(Board::default()));
+        let screen = Rect::new(0, 0, 100, 30);
+        assert!(panel.show(screen, screen, &mut |_| {}).is_none(), "no window, no pass");
+        assert!(panel.show_chrome(screen, Claims::default(), &[], &mut |_, _| (Vec::new(), None)).is_none(), "nor one of the chrome's");
+        let live = panel.lock();
+        for layer in [&live.page, &live.chrome] {
+            // egui takes the faces it is given as a pass begins.
+            layer.ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        }
+        for (script, words) in words_in_the_scripts_here() {
+            for font in &families() {
+                assert!(live.page.ctx.fonts_mut(|fonts| fonts.has_glyphs(font, words)), "{script} in {font:?}: {words}");
+            }
+        }
+        let faces = |layer: &Layer| -> Vec<String> { layer.ctx.fonts(|fonts| fonts.definitions().font_data.keys().cloned().collect()) };
+        assert_eq!(faces(&live.page), faces(&live.chrome), "the chrome's very faces");
+    }
+
+    /// A folder is named in any script, and the setup wizard lists the
+    /// folders of the machine it stands on: in English it draws hanzi and
+    /// hangul beside the kana that its list of languages brought.
+    #[test]
+    fn the_wizard_draws_a_folder_named_in_any_script() {
+        let _en = crate::setup::tests::in_locale("en");
+        let ctx = egui::Context::default();
+        fonts_every_script(&ctx);
+        ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        for (script, words) in words_in_the_scripts_here() {
+            for font in &families() {
+                assert!(ctx.fonts_mut(|fonts| fonts.has_glyphs(font, words)), "{script} in {font:?}: {words}");
+            }
+        }
+    }
+
+    /// The player's own words stand as they did before the faces for the
+    /// other scripts came behind them, as tall and as wide: a face behind
+    /// serves only what the ones before it lack.
+    #[test]
+    fn the_faces_behind_leave_the_players_own_words_as_they_were() {
+        let context = |fonts: FontDefinitions| {
             let ctx = egui::Context::default();
-            install(&ctx);
+            ctx.set_fonts(fonts);
             ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
             ctx
         };
-        let (page, chrome) = (context(fonts), context(fonts_for_titles));
-        let faces = [egui::FontId::proportional(13.0), egui::FontId::new(13.0, FontFamily::Name(STRONG.into())), egui::FontId::monospace(13.0)];
-        for (script, list) in super::super::script_faces() {
-            let found = list.iter().any(|(path, family)| super::super::map_font(path).is_some_and(|bytes| super::super::face_of(bytes, family).is_some()));
-            if !found {
-                continue;
-            }
-            // No space among them: egui counts a letter of the face its
-            // own box comes from, Hack's, as missing.
-            let words = match script {
-                "ja" => "かなカナ日本語",
-                "zh" => "中文汉语",
-                _ => HANGUL,
-            };
-            for font in &faces {
-                assert!(chrome.fonts_mut(|fonts| fonts.has_glyphs(font, words)), "{script} in {font:?}: {words}");
-            }
+        let mut before = definitions("en");
+        for faces in before.families.values_mut() {
+            faces.retain(|name| ["system-ui", "system-ui-strong", "Ubuntu-Light", "Hack"].contains(&name.as_str()));
         }
-        for font in &faces {
+        let (before, now) = (context(before), context(definitions("en")));
+        for font in &families() {
             let set = |ctx: &egui::Context| {
                 ctx.fonts_mut(|fonts| (fonts.row_height(font), fonts.layout_no_wrap("Library: Auto DJ 47:13".to_string(), font.clone(), egui::Color32::WHITE).size()))
             };
-            assert_eq!(set(&chrome), set(&page), "{font:?}: its own words stand as a page's");
+            assert_eq!(set(&now), set(&before), "{font:?}");
         }
     }
 
@@ -1839,38 +2153,228 @@ mod tests {
         assert!(named(vec![(face, 0)]).is_empty(), "the language's own, opened already");
     }
 
+    /// The language's own face is looked for in every file the cells look
+    /// for its script's in. Fedora keeps Noto's in a folder that only the
+    /// cells knew: the visualizer's controls, which ask no other face, spoke
+    /// English there to a Japanese or Chinese player whose system had one.
+    #[test]
+    fn the_languages_own_face_is_looked_for_wherever_the_cells_look() {
+        for (script, list) in super::super::script_faces().into_iter().filter(|(script, _)| *script != "ko") {
+            let own = cjk_faces(script);
+            for (path, family) in list {
+                assert!(own.iter().any(|(known, _)| *known == path), "{script}: {family} in {}", path.display());
+            }
+        }
+    }
+
+    /// A variable text face that Windows has, and a copy of it that says it
+    /// opens in its lightest weight, as Fedora's Noto Sans CJK opens in Thin;
+    /// None where there is none.
+    fn a_variable_face() -> Option<[FontData; 2]> {
+        let windows = std::env::var_os("WINDIR").map(PathBuf::from)?;
+        let bytes = std::fs::read(windows.join("Fonts/bahnschrift.ttf")).ok()?;
+        let mut thin = bytes.clone();
+        // The axis' record in `fvar`, which comes after the table that names
+        // it: its tag, then its least, its opening and its most.
+        let axis = bytes.windows(4).rposition(|tag| tag == b"wght")?;
+        thin.copy_within(axis + 4..axis + 8, axis + 8);
+        Some([bytes, thin].map(|bytes| FontData::from_static(Box::leak(bytes.into_boxed_slice()))))
+    }
+
+    /// A variable face that opens in another weight than the regular is set
+    /// at the regular one, where its letters would be hairlines beside the
+    /// UI face's; one that opens in the regular is left as it is. Either is
+    /// its own bold: the same bytes, further along the same axis.
+    #[test]
+    fn a_variable_face_is_set_at_the_regular_weight_and_is_its_own_bold() {
+        let Some([own, thin]) = a_variable_face() else {
+            eprintln!("skipped: no variable face on this system");
+            return;
+        };
+        assert_eq!(crate::viz_window::overlay::regular_weight(&own.font, 0), None, "it opens in the regular");
+        assert_eq!(crate::viz_window::overlay::regular_weight(&thin.font, 0), Some(400.0));
+        // How thick the stem of an "I" is drawn: this face gives its letters
+        // one width at every weight, so the width of a word would not tell.
+        let stem = |face: &FontData| {
+            let ctx = egui::Context::default();
+            let mut fonts = FontDefinitions::empty();
+            fonts.font_data.insert("face".into(), Arc::new(face.clone()));
+            for family in [FontFamily::Proportional, FontFamily::Monospace] {
+                fonts.families.insert(family, vec!["face".into()]);
+            }
+            ctx.set_fonts(fonts);
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+            let letter = ctx.fonts_mut(|fonts| fonts.layout_no_wrap("I".into(), egui::FontId::proportional(400.0), egui::Color32::WHITE));
+            letter.rows[0].row.glyphs[0].uv_rect.size.x
+        };
+        for (as_found, moves) in [(own, false), (thin, true)] {
+            let face = at_regular(as_found.clone());
+            assert_eq!(weight_of(&face), Some(400.0));
+            let (opens, regular) = (stem(&as_found), stem(&face));
+            assert_eq!(regular > opens, moves, "drawn heavier than it opens in: {opens} wide there, {regular} here");
+            let bold = heavier(Path::new("no such folder/bahnschrift.ttf"), &face).expect("its own bold");
+            assert!(one_copy(&bold, &face) && bold.index == face.index);
+            assert_eq!(weight_of(&bold), Some(600.0));
+            assert!(stem(&bold) > regular, "drawn heavier, as its bold is");
+        }
+    }
+
+    /// A variable text face that Windows has, named for the UI face and for
+    /// its semibold, as [`system_ui_faces`] names a Mac's San Francisco;
+    /// None where there is none.
+    fn one_file_for_both() -> Option<(Vec<PathBuf>, Vec<PathBuf>)> {
+        let face = std::env::var_os("WINDIR").map(PathBuf::from)?.join("Fonts/bahnschrift.ttf");
+        readable(&face, 0)?;
+        Some((vec![face.clone()], vec![face]))
+    }
+
+    /// How wide egui draws the stem of an "I" in `family`, at 100 points: a
+    /// variable face may give its letters one width at every weight, as
+    /// Bahnschrift does, so its words' widths would not tell.
+    fn stem(fonts: &FontDefinitions, family: &FontFamily) -> f32 {
+        let letter = drawn_with(fonts).fonts_mut(|fonts| fonts.layout_no_wrap("I".to_string(), egui::FontId::new(100.0, family.clone()), egui::Color32::WHITE));
+        letter.rows[0].row.glyphs[0].uv_rect.size.x
+    }
+
+    /// Where the UI face and its semibold are one variable file, as a Mac's
+    /// San Francisco is, the semibold is set at 600 and drawn so: it was read
+    /// at the weight the file opens in, the UI face's own, and a heading, a
+    /// lit row and the playing song had the letters of every other line. The
+    /// CJK faces' bolds are not asked beside it. Tried on the system's own
+    /// faces, which a Mac must have in such a file, and with Bahnschrift on
+    /// Windows; a system with neither has nothing to check.
+    #[test]
+    fn a_semibold_in_the_ui_faces_own_file_is_set_at_600_and_drawn_heavier() {
+        let (words, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
+        for (what, paths) in [("this system's faces", Some(system_ui_faces())), ("Bahnschrift for both", one_file_for_both())] {
+            let Some(paths) = paths else {
+                eprintln!("skipped: {what}, which this system has not");
+                continue;
+            };
+            let named = format!("{what}, of {paths:?}");
+            let fonts = definitions_with("en", paths);
+            let (ui, semibold) = (first(&fonts, &words), first(&fonts, &strong));
+            let goes_so_far = semibold.variation_axes().iter().any(|axis| axis.tag == WEIGHT && axis.range.max >= 600.0);
+            if !(one_copy(ui, semibold) && goes_so_far) {
+                if cfg!(target_os = "macos") {
+                    panic!("{named}: a Mac's two faces are no one file of every weight, {:?} and {:?}", weight_of(ui), weight_of(semibold));
+                }
+                continue;
+            }
+            let (light, heavy) = (weight_of(ui), weight_of(semibold));
+            let (thin, thick) = (stem(&fonts, &words), stem(&fonts, &strong));
+            assert!(heavy == Some(600.0) && heavy > light, "{named}: the UI face at {light:?}, the semibold at {heavy:?}, their stems {thin} and {thick}");
+            assert!(thick > thin, "{named}: the UI face's stem {thin} at {light:?}, the semibold's {thick} at {heavy:?}");
+            let bolds = with_their_bolds(&fonts);
+            assert!(bolds.is_empty(), "{named}: bolds beside a semibold set at {heavy:?}: {bolds:?}");
+        }
+    }
+
+    /// A CJK name stays on its pixels as its row lights: beside a capital,
+    /// egui stands a bold's letter on the pixel where it stands the
+    /// regular's, at the sizes the rows are set in and at every usual scale.
+    /// Centred by its own letters, as every bold was before, Malgun Gothic's
+    /// went down one, at 13 points and 125 or 150 %. One beside another
+    /// family's semibold, whose capitals stand elsewhere in the line than the
+    /// UI face's, is not held to this; and a system with no bold, or one that
+    /// asks none, as a Mac, has nothing to check.
+    #[test]
+    fn a_cjk_bold_stands_where_its_regular_does() {
+        let (plain, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
+        for lang in ["en", "ja", "zh"] {
+            let fonts = definitions(lang);
+            let [words, semibold] = [&plain, &strong].map(|family| ink_about_middle(first(&fonts, family), "H"));
+            if words != semibold {
+                continue;
+            }
+            // Each face in a family of its own, behind the face of its words
+            // alone: in English the first of them draws the others' letters.
+            let pairs = with_their_bolds(&fonts);
+            let alone = |name: &str| FontFamily::Name(name.into());
+            let mut apart = fonts.clone();
+            for (name, family) in pairs.iter().flat_map(|&(regular, bold)| [(regular, &plain), (bold, &strong)]) {
+                apart.families.insert(alone(name), vec![fonts.families[family][0].clone(), name.to_string()]);
+            }
+            let ctx = drawn_with(&apart);
+            for (ppp, size) in [1.0, 1.25, 1.5, 1.75, 2.0].into_iter().flat_map(|ppp| [(ppp, 12.5), (ppp, 13.0)]) {
+                ctx.set_pixels_per_point(ppp);
+                ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+                for &(regular, bold) in &pairs {
+                    let letter = sample_of(regular).chars().next().expect("a letter");
+                    let stands = |name: &str| {
+                        let font = egui::FontId::new(size, alone(name));
+                        stands_under_the_capital(&ctx, font, &fonts.font_data[name], letter)
+                    };
+                    let what = format!("{lang}, {bold} at {size} points and {ppp} pixels a point");
+                    assert_eq!(stands(bold), stands(regular), "{what}; {}", bolds_told(&fonts));
+                }
+            }
+        }
+    }
+
+    /// Beside another family's semibold, as DejaVu's bold is on a Linux with
+    /// Noto Sans and not its semibold, a CJK bold stands on that face's
+    /// capitals as its regular stands on the UI face's. Its regular's share
+    /// of the size as it is would stand it a twentieth of the size too low
+    /// there. Tried in the system's faces, and on Windows with Arial's bold
+    /// beside Segoe UI; a system with no bold has nothing to check.
+    #[test]
+    fn a_cjk_bold_stands_on_the_semibolds_own_capitals() {
+        let arial = std::env::var_os("WINDIR").map(|windows| PathBuf::from(windows).join("Fonts/arialbd.ttf"));
+        let beside = arial.filter(|path| readable(path, 0).is_some()).map(|path| (system_ui_faces().0, vec![path]));
+        let (plain, strong) = (FontFamily::Proportional, FontFamily::Name(STRONG.into()));
+        for paths in std::iter::once(system_ui_faces()).chain(beside) {
+            for lang in ["en", "ja", "zh"] {
+                let fonts = definitions_with(lang, paths.clone());
+                // How far a face is set down from the capitals it stands behind.
+                let from = |family: &FontFamily, name: &str| {
+                    let capitals = ink_under_middle(first(&fonts, family), "H")?;
+                    Some(fonts.font_data[name].tweak.y_offset_factor - capitals)
+                };
+                for (regular, bold) in with_their_bolds(&fonts) {
+                    let (Some(at_rest), Some(lit)) = (from(&plain, regular), from(&strong, bold)) else { continue };
+                    // Far under a font's own unit: arithmetic's.
+                    let same = (lit - at_rest).abs() <= 1e-5;
+                    assert!(same, "{lang}, beside {:?}: {bold} at {lit} of the size, {regular} at {at_rest}", paths.1);
+                }
+            }
+        }
+    }
+
+    /// The weight the file of `face` opens in, whatever weight it is set to.
+    fn opens_at(face: &FontData) -> Option<f32> {
+        weight_of(&FontData { tweak: egui::FontTweak::default(), ..face.clone() })
+    }
+
     /// Whether two faces borrow one copy of the same bytes.
     fn one_copy(a: &FontData, b: &FontData) -> bool {
         let (std::borrow::Cow::Borrowed(a), std::borrow::Cow::Borrowed(b)) = (&a.font, &b.font) else { return false };
         std::ptr::eq(*a, *b)
     }
 
-    /// The pages' faces (Stats, the MP3 tab, Admin: [`fonts`]) are as they
-    /// were, and so is the chrome's own script. A page asks the UI face,
+    /// The order the faces are asked in, in each language: the UI face,
     /// egui's own and, in Japanese and Chinese alone, the CJK face at the
-    /// path and index `cjk_faces` names, set down as far as it was; never a
-    /// face of the titles', in any language, nor does the wizard. The
-    /// chrome asks the very faces a page does first, in a page's order, and
-    /// the titles' after them in the cells' (the two symbol faces, then
+    /// path and index `cjk_faces` names, set down by its own ink; then the
+    /// other scripts' in the cells' order (the two symbol faces, then
     /// Japanese, Chinese, Korean: the first draws the ideographs they
-    /// share), its own script's face never among those: by family Japanese
+    /// share), the language's own never among those: by family Japanese
     /// would have turned to Yu Gothic UI's Semilight and Chinese to YaHei UI
-    /// on Windows, where the strip and the bar's card are set in Yu Gothic
-    /// and YaHei. The semibold's CJK bolds aside, which
+    /// on Windows, where both layers are set in Yu Gothic and YaHei. The
+    /// semibold's CJK bolds aside, which
     /// `the_semibold_asks_each_cjk_faces_bold_just_ahead_of_it` checks.
     #[test]
-    fn the_pages_faces_and_the_chromes_own_script_are_as_they_were() {
+    fn the_languages_own_script_is_asked_first_and_the_others_behind_it() {
         let (regular, strong) = system_ui_faces();
         let found = |paths: Vec<PathBuf>| paths.iter().any(|path| readable(path, 0).is_some());
         let (regular, strong) = (found(regular), found(strong));
         for lang in ["de", "en", "es", "fr", "it", "ja", "pl", "pt", "ru", "zh"] {
-            let (page, chrome) = (definitions(lang, false), definitions(lang, true));
-            let own = crate::viz_window::overlay::cjk_faces(lang).into_iter().find_map(|(path, index)| readable(&path, index));
+            let fonts = definitions(lang);
+            let own = cjk_faces(lang).into_iter().find_map(|(path, index)| Some(at_regular(readable(&path, index)?)));
             let asked = |faces: &[(&'static str, bool)]| -> Vec<&'static str> { faces.iter().filter(|(_, found)| *found).map(|(name, _)| *name).collect() };
             let behind = [("Ubuntu-Light", true), ("Hack", true), ("system-cjk", own.is_some())];
             let mut scripts = ["ja", "zh", "ko"];
             scripts.sort_by_key(|script| *script != lang);
-            let scripts = scripts.iter().map(|script| format!("script-{script}")).filter(|name| chrome.font_data.contains_key(name));
+            let scripts = scripts.iter().map(|script| format!("script-{script}")).filter(|name| fonts.font_data.contains_key(name));
             let symbols = [("symbols", true), ("system-symbols", super::super::symbol_face().is_some())];
             let behind_them: Vec<String> = asked(&symbols).into_iter().map(String::from).chain(scripts).collect();
             for (family, want) in [
@@ -1879,27 +2383,19 @@ mod tests {
                 (FontFamily::Monospace, asked(&[("Hack", true), ("Ubuntu-Light", true), ("system-cjk", own.is_some())])),
             ] {
                 let cjk_bold = |name: &&String| name.ends_with("-strong") && *name != "system-ui-strong";
-                let without = |fonts: &FontDefinitions| -> Vec<String> { fonts.families[&family].iter().filter(|name| !cjk_bold(name)).cloned().collect() };
-                assert_eq!(without(&page), want, "{lang} {family:?}: a page's faces");
-                let chrome_asks = without(&chrome);
-                let (first, titles) = chrome_asks.split_at(want.len());
-                assert_eq!(first, &want[..], "{lang} {family:?}: the chrome asks a page's first");
-                assert_eq!(titles, &behind_them[..], "{lang} {family:?}: then the titles', in the cells' order");
-            }
-            let a_titles = |name: &String| name.starts_with("script-") || name.ends_with("symbols");
-            assert!(!page.font_data.keys().any(a_titles), "{lang}: no title's face on a page");
-            for (name, face) in &page.font_data {
-                let same = &chrome.font_data[name];
-                assert!(one_copy(face, same) && (face.index, &face.tweak) == (same.index, &same.tweak), "{lang} {name}: the chrome's as a page's");
+                let asked: Vec<String> = fonts.families[&family].iter().filter(|name| !cjk_bold(name)).cloned().collect();
+                let (first, others) = asked.split_at(want.len());
+                assert_eq!(first, &want[..], "{lang} {family:?}: the UI face, egui's own and the language's");
+                assert_eq!(others, &behind_them[..], "{lang} {family:?}: then the others', in the cells' order");
             }
             let Some(own) = own else { continue };
             assert!(matches!(lang, "ja" | "zh"), "{lang} borrows no CJK face");
-            let cjk = &chrome.font_data["system-cjk"];
+            let cjk = &fonts.font_data["system-cjk"];
             assert!(one_copy(cjk, &own) && cjk.index == own.index, "{lang}: the face at cjk_faces' path and index");
             let (capitals, ink) = (ink_under_middle(&ui_face(), "H"), ink_under_middle(&own, IDEOGRAPHS));
             let drop = capitals.zip(ink).map_or(0.0, |(capitals, ink)| capitals - ink);
-            assert_eq!(cjk.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang}: set down as far as it was");
-            assert!(!chrome.font_data.contains_key(&format!("script-{lang}")), "{lang}: its own script is not asked by family too");
+            assert_eq!(cjk.tweak, egui::FontTweak { y_offset_factor: drop, ..own.tweak }, "{lang}: set down by its own ink");
+            assert!(!fonts.font_data.contains_key(&format!("script-{lang}")), "{lang}: its own script is not asked by family too");
         }
         let _en = crate::setup::tests::in_locale("en");
         let installed = |install: fn(&egui::Context)| -> Vec<String> {
@@ -1909,9 +2405,41 @@ mod tests {
             ctx.fonts(|fonts| fonts.definitions().font_data.keys().cloned().collect())
         };
         let named = |fonts: FontDefinitions| -> Vec<String> { fonts.font_data.into_keys().collect() };
-        assert_eq!(installed(fonts), named(definitions("en", false)), "a page's");
-        assert_eq!(installed(fonts_every_script), named(definitions("ja", false)), "the wizard's");
-        assert_eq!(installed(fonts_for_titles), named(definitions("en", true)), "the chrome's");
+        assert_eq!(installed(fonts), named(definitions("en")), "a page's and the chrome's");
+        assert_eq!(installed(fonts_every_script), named(definitions("ja")), "the wizard's");
+    }
+
+    /// A Linux's headings are in the family of the rest, whichever it has and
+    /// wherever its packages put it. What each has here is what their lists of
+    /// files said at the end of 2026, but for openSUSE's, whose folder is known
+    /// and not its files.
+    #[test]
+    fn a_linuxs_semibold_is_of_its_ui_faces_family() {
+        let debian = ["truetype/noto/NotoSans-Regular.ttf", "truetype/noto/NotoSans-Bold.ttf", "truetype/dejavu/DejaVuSans.ttf", "truetype/dejavu/DejaVuSans-Bold.ttf"];
+        let extra = [&["truetype/noto/NotoSans-SemiBold.ttf"][..], &debian].concat();
+        let fedora = ["google-noto-vf/NotoSans[wght].ttf", "dejavu-sans-fonts/DejaVuSans.ttf", "dejavu-sans-fonts/DejaVuSans-Bold.ttf"];
+        let files = ["google-noto/NotoSans-Regular.ttf", "google-noto/NotoSans-SemiBold.ttf", "google-noto/NotoSans-Bold.ttf"];
+        let arch = ["noto/NotoSans-Regular.ttf", "noto/NotoSans-Bold.ttf", "TTF/DejaVuSans.ttf", "TTF/DejaVuSans-Bold.ttf"];
+        let suse = ["truetype/NotoSans-Regular.ttf", "truetype/NotoSans-Bold.ttf", "truetype/DejaVuSans.ttf", "truetype/DejaVuSans-Bold.ttf"];
+        let at = |file: &str| Path::new("/usr/share/fonts").join(file);
+        for (what, has, want) in [
+            ("Debian", &debian[..], Some((debian[0], debian[1]))),
+            ("Debian with fonts-noto-extra", &extra, Some((debian[0], extra[0]))),
+            ("Debian without Noto Sans", &debian[2..], Some((debian[2], debian[3]))),
+            ("Fedora", &fedora, Some((fedora[0], fedora[0]))),
+            ("Fedora with a file a weight", &files, Some((files[0], files[1]))),
+            ("Fedora without Noto Sans", &fedora[1..], Some((fedora[1], fedora[2]))),
+            ("Arch", &arch, Some((arch[0], arch[1]))),
+            ("Arch without Noto Sans", &arch[2..], Some((arch[2], arch[3]))),
+            ("openSUSE", &suse, Some((suse[0], suse[1]))),
+            ("openSUSE without Noto Sans", &suse[2..], Some((suse[2], suse[3]))),
+            ("another", &["truetype/liberation/LiberationSans-Regular.ttf"], None),
+        ] {
+            let there = |path: &Path| has.iter().any(|file| at(file) == path);
+            let (regular, heavier) = linux_ui_faces(there);
+            let first = |paths: Vec<PathBuf>| paths.into_iter().find(|path| there(path));
+            assert_eq!(first(regular).zip(first(heavier)), want.map(|(regular, heavier)| (at(regular), at(heavier))), "{what}");
+        }
     }
 
     /// The semibold sets kana, hanzi and hangul in the CJK faces' bolds
@@ -1922,77 +2450,74 @@ mod tests {
     /// script's forms. Otherwise it asks the UI face's faces in the UI
     /// face's order, whichever of the bolds the system has, all, some or
     /// none; and the monospace asks none of them. Each bold is of its
-    /// regular's family and heavier, set down by its own letters on the
-    /// semibold's capitals, and draws what its regular draws in the UI
-    /// face. On Windows, where the bolds are kept beside the regulars, the
+    /// regular's family and heavier, stands where its regular does
+    /// (`a_cjk_bold_stands_where_its_regular_does`) and draws what its
+    /// regular draws in the UI face. All that the system keeps are asked
+    /// where its semibold is a heavier file than its UI face, and none where
+    /// it is not, nor where the one file is set heavier for it, as a Mac's.
+    /// On Windows, where the bolds are kept beside the regulars, the
     /// language's own face takes Yu Gothic's and YaHei's Bold and the
-    /// titles' Yu Gothic UI's Semibold, nearer than its Bold to the 600 of
+    /// others' Yu Gothic UI's Semibold, nearer than its Bold to the 600 of
     /// Segoe UI's, YaHei UI's Bold and Malgun Gothic's.
     #[test]
     fn the_semibold_asks_each_cjk_faces_bold_just_ahead_of_it() {
-        use skrifa::MetadataProvider;
         let strong = FontFamily::Name(STRONG.into());
-        let read = |face: &FontData| skrifa::FontRef::from_index(&face.font, face.index).map(|face| (family_of(&face), face.attributes().weight.value()));
-        let capitals = ink_under_middle(&strong_ui_face(), "H").expect("the semibold's capitals");
+        let read = |face: &FontData| Some((family_of(&skrifa::FontRef::from_index(&face.font, face.index).ok()?), weight_of(face)?));
         let bold_of = |name: &str| format!("{name}-strong");
-        for lang in ["en", "ja", "zh"] {
-            for titles in [false, true] {
-                let fonts = definitions(lang, titles);
-                let regular = &fonts.families[&FontFamily::Proportional];
-                let mut want: Vec<String> = Vec::new();
-                if !regular.iter().any(|name| name == "system-ui") && fonts.font_data.contains_key("system-ui-strong") {
-                    want.push("system-ui-strong".into());
+        let beside: Vec<_> = std::iter::once(system_ui_faces()).chain(one_file_for_both()).collect();
+        for (lang, paths) in ["en", "ja", "zh"].into_iter().flat_map(|lang| beside.iter().map(move |paths| (lang, paths))) {
+            let fonts = definitions_with(lang, paths.clone());
+            let regular = &fonts.families[&FontFamily::Proportional];
+            let mut want: Vec<String> = Vec::new();
+            if !regular.iter().any(|name| name == "system-ui") && fonts.font_data.contains_key("system-ui-strong") {
+                want.push("system-ui-strong".into());
+            }
+            for name in regular {
+                if fonts.font_data.contains_key(&bold_of(name)) {
+                    want.push(bold_of(name));
                 }
-                for name in regular {
-                    if fonts.font_data.contains_key(&bold_of(name)) {
-                        want.push(bold_of(name));
-                    }
-                    want.push(name.clone());
-                }
-                assert_eq!(fonts.families[&strong], want, "{lang} titles {titles}: each bold just ahead of its own regular");
-                assert!(!fonts.families[&FontFamily::Monospace].iter().any(|name| name.ends_with("-strong")), "{lang} titles {titles}: the monospace asks no bold");
-                // None beside a semibold no heavier than the UI face, as a
-                // Mac's SF is at its default.
-                let heft = |family: &FontFamily| weight_of(&fonts.font_data[&fonts.families[family][0]]);
-                if heft(&strong) <= heft(&FontFamily::Proportional) {
-                    let bolds: Vec<&String> = fonts.families[&strong].iter().filter(|name| name.ends_with("-strong") && *name != "system-ui-strong").collect();
-                    assert!(bolds.is_empty(), "{lang} titles {titles}: a bold beside a semibold no heavier than the UI face: {bolds:?}");
-                }
-                for name in regular.iter().filter(|name| name.starts_with("system-cjk") || name.starts_with("script-")) {
-                    let Some(heavy) = fonts.font_data.get(&bold_of(name)) else { continue };
-                    let (family, weight) = read(heavy).expect("a face egui reads");
-                    let (own, light) = read(&fonts.font_data[name]).expect("a face egui reads");
-                    assert!(family.is_some() && family == own && weight > light, "{lang} {name}: {family:?} {weight} is not a bold of {own:?} {light}");
-                    let sample = if name == "script-ko" { HANGUL } else { IDEOGRAPHS };
-                    let drop = ink_under_middle(heavy, sample).map_or(0.0, |ink| capitals - ink);
-                    assert_eq!(heavy.tweak, egui::FontTweak { y_offset_factor: drop, ..Default::default() }, "{lang} {name}: set down on the semibold's capitals");
-                }
-                for sample in [IDEOGRAPHS, "かなカナ", HANGUL] {
-                    let Some(face) = drawn_in(&fonts, &FontFamily::Proportional, sample) else { continue };
-                    let heavy = bold_of(face);
-                    let want = if fonts.font_data.contains_key(&heavy) { heavy.as_str() } else { face };
-                    assert_eq!(drawn_in(&fonts, &strong, sample), Some(want), "{lang} titles {titles}: the semibold's {sample}");
-                }
+                want.push(name.clone());
+            }
+            assert_eq!(fonts.families[&strong], want, "{lang}: each bold just ahead of its own regular");
+            assert!(!fonts.families[&FontFamily::Monospace].iter().any(|name| name.ends_with("-strong")), "{lang}: the monospace asks no bold");
+            // None beside a semibold whose file opens no heavier than the UI
+            // face, as where a system has one file for both; else each.
+            let bolder = opens_at(first(&fonts, &strong)) > weight_of(first(&fonts, &FontFamily::Proportional));
+            let kept = faces_behind(lang).into_iter().filter(|face| face.heavier.is_some() && bolder);
+            let kept: Vec<String> = kept.map(|face| bold_of(&face.name)).collect();
+            let asked: Vec<&str> = with_their_bolds(&fonts).into_iter().map(|(_, bold)| bold).collect();
+            assert_eq!(asked, kept, "{lang}, beside {paths:?}: {}", bolds_told(&fonts));
+            for name in regular.iter().filter(|name| name.starts_with("system-cjk") || name.starts_with("script-")) {
+                let Some(heavy) = fonts.font_data.get(&bold_of(name)) else { continue };
+                let (family, weight) = read(heavy).expect("a face egui reads");
+                let (own, light) = read(&fonts.font_data[name]).expect("a face egui reads");
+                assert!(family.is_some() && family == own && weight > light, "{lang} {name}: {family:?} {weight} is not a bold of {own:?} {light}");
+            }
+            for sample in [IDEOGRAPHS, "かなカナ", HANGUL] {
+                let Some(face) = drawn_in(&fonts, &FontFamily::Proportional, sample) else { continue };
+                let heavy = bold_of(face);
+                let want = if fonts.font_data.contains_key(&heavy) { heavy.as_str() } else { face };
+                assert_eq!(drawn_in(&fonts, &strong, sample), Some(want), "{lang}: the semibold's {sample}");
             }
         }
         if !cfg!(windows) {
             return;
         }
         // The stand-in faces' folders keep the regulars alone, and ask none;
-        // nor does one whose semibold is no heavier than its UI face.
+        // nor does one whose semibold's file is no heavier than its UI face.
         let folder = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\Windows")).join("Fonts");
         let kept = |files: [&str; 2]| files.iter().all(|file| folder.join(file).exists());
         let bolder = |fonts: &FontDefinitions| {
-            let heft = |name: &str| fonts.font_data.get(name).and_then(|face| weight_of(face));
-            heft("system-ui-strong") > heft("system-ui")
+            let named = |name: &str| fonts.font_data.get(name).map(|face| &**face);
+            named("system-ui-strong").and_then(opens_at) > named("system-ui").and_then(weight_of)
         };
-        let (ja, zh, chrome) = (definitions("ja", false), definitions("zh", false), definitions("en", true));
+        let (ja, zh, en) = (definitions("ja"), definitions("zh"), definitions("en"));
         for (fonts, name, files, weight) in [
             (&ja, "system-cjk-strong", ["YuGothR.ttc", "YuGothB.ttc"], 700.0),
             (&zh, "system-cjk-strong", ["msyh.ttc", "msyhbd.ttc"], 700.0),
-            (&chrome, "script-ja-strong", ["YuGothR.ttc", "YuGothB.ttc"], 600.0),
-            (&chrome, "script-zh-strong", ["msyh.ttc", "msyhbd.ttc"], 700.0),
-            (&chrome, "script-ko-strong", ["malgun.ttf", "malgunbd.ttf"], 700.0),
+            (&en, "script-ja-strong", ["YuGothR.ttc", "YuGothB.ttc"], 600.0),
+            (&en, "script-zh-strong", ["msyh.ttc", "msyhbd.ttc"], 700.0),
+            (&en, "script-ko-strong", ["malgun.ttf", "malgunbd.ttf"], 700.0),
         ] {
             let asked = fonts.font_data.get(name).map(|face| read(face).expect("a face egui reads").1);
             assert_eq!(asked, (kept(files) && bolder(fonts)).then_some(weight), "{name}: {} beside {}", files[1], files[0]);
@@ -2040,10 +2565,76 @@ mod tests {
         let (given, ours) = feed(&[(button(false), false)], &mut captured);
         assert_eq!(ours, [true]);
         assert_eq!(given.iter().find_map(release_at), Some(pos2(40.0, 30.0)), "{given:?}");
+        assert!(matches!(given.last(), Some(egui::Event::PointerGone)), "and that the pointer is gone after it: {given:?}");
         assert_eq!(captured, None);
         // Nothing held, a release under an overlay is the grid's.
         let (given, ours) = feed(&[(button(false), false)], &mut captured);
         assert!(given.is_empty() && ours == [false], "{given:?}");
+    }
+
+    /// A page under a dialog of the cells' hears no pointer, and still has
+    /// the passes egui asked for: the frame owes them, and the loop wakes
+    /// for the next one. Asked by the one question that kept the pointer
+    /// from it, the page had none, so the spinner of a room that waits, and
+    /// the server's log beside it, stood until the dialog went.
+    #[test]
+    fn a_page_under_a_dialog_keeps_its_own_passes() {
+        let board = Arc::new(Board::default());
+        let panel = Panel::new(board.clone());
+        let page = Rect::new(17, 2, 83, 22);
+        let soon = Instant::now();
+        panel.lock().page.repaint_at = Some(soon);
+        assert!(!panel.wants_pass() && panel.wake_at().is_none(), "no page on screen");
+        board.begin_frame();
+        board.panel_drawn(page, Cells::opening(Rect::new(0, 0, 100, 30)), Paint::default());
+        board.overlay(Rect::new(17, 4, 66, 14));
+        board.end_frame(true);
+        assert!(!board.panel_hears(), "a dialog over it");
+        assert!(panel.wants_pass() && panel.wake_at() == Some(soon), "and its passes go on");
+    }
+
+    /// A page under a dialog of the cells' is painted round it: the shape
+    /// beside it whole, the page's ground on every side of it, nothing where
+    /// it stands, though the page's own paint is no news; the same while the
+    /// face skips its draw, and all of it as the dialog goes.
+    /// An overlay apart from the page cuts nothing. The whole page was left
+    /// out before, so a room was a blank field round the dialog.
+    #[test]
+    fn a_page_is_painted_round_what_the_cells_drew_over_it() {
+        let board = Board::default();
+        let mut painter = Painter::default();
+        let (grid, page, dialog) = (Rect::new(0, 0, 100, 30), Rect::new(17, 2, 83, 22), Rect::new(40, 8, 30, 8));
+        let cells = Cells::opening(grid);
+        let (whole, over) = (cells.rect(page), cells.rect(dialog));
+        let (beside, beneath) = (cells.rect(Rect::new(20, 4, 10, 2)), cells.rect(Rect::new(45, 10, 10, 2)));
+        // One frame with the page and `overlay`, or a skipped one: the clip
+        // rects of what the post-processor paints from it.
+        let mut frame = |drew: bool, overlay: Option<Rect>| -> Vec<egui::Rect> {
+            board.begin_frame();
+            if drew {
+                let jobs = vec![mesh_job(whole), mesh_job(beside), mesh_job(beneath)];
+                board.panel_drawn(page, cells, Paint { jobs: Some(jobs), pixels_per_point: 1.0, ..Paint::default() });
+            }
+            if let Some(overlay) = overlay {
+                board.overlay(overlay);
+            }
+            board.end_frame(drew);
+            let _ = painter.take(&board);
+            painter.jobs.iter().map(|job| job.clip_rect).collect()
+        };
+        let bare = frame(true, None);
+        assert_eq!(bare, [whole, beside, beneath], "nothing over it: all of it");
+        assert!(board.panel_hears());
+        let under = frame(true, Some(dialog));
+        assert!(!board.panel_hears(), "the dialog over it: it hears no pointer");
+        assert!(under.contains(&beside), "what stands beside it is painted: {under:?}");
+        assert!(!under.iter().any(|clip| clip.intersect(over).is_positive()), "nothing over the dialog: {under:?}");
+        let ground: f32 = under.iter().filter(|clip| **clip != beside).map(|clip| clip.area()).sum();
+        assert_eq!(ground, whole.area() - over.area(), "its ground on every side: {under:?}");
+        assert_eq!(frame(false, None), under, "a skipped draw leaves it as it was");
+        assert!(!board.panel_hears(), "and the pointer the dialog's");
+        assert_eq!(frame(true, None), bare, "the dialog gone: all of it again");
+        assert_eq!(frame(true, Some(Rect::new(0, 26, 40, 2))), bare, "an overlay apart from it cuts nothing");
     }
 
     #[test]
@@ -2107,6 +2698,81 @@ mod tests {
         assert!(!ctx.input(|i| i.pointer.any_down()), "and egui holds no button");
     }
 
+    /// A page of two controls, told what a panel's passes tell it: the
+    /// pass that hears `events` and the one egui asks for after it, which
+    /// is the one on screen, and which of the two controls it lights.
+    fn two_controls(ctx: &egui::Context, events: Vec<egui::Event>) -> [bool; 2] {
+        let mut lit = [false; 2];
+        for events in [events, Vec::new()] {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+            let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                lit = [ONE, OTHER].map(|at| {
+                    let control = egui::Rect::from_center_size(at, egui::vec2(20.0, 20.0));
+                    ui.interact(control, egui::Id::new("control").with(at.x as i32), egui::Sense::click_and_drag()).hovered()
+                });
+            });
+            out.textures_delta.clear();
+        }
+        lit
+    }
+
+    const ONE: egui::Pos2 = pos2(40.0, 30.0);
+    const OTHER: egui::Pos2 = pos2(150.0, 80.0);
+
+    /// A control lit under the pointer lets go as a dialog of the cells'
+    /// comes up, and as it goes the one the pointer is on lights, with no
+    /// move: where the hand went meanwhile the page never heard. Untold of
+    /// either, the page's first control stayed lit under the dialog and
+    /// after it.
+    #[test]
+    fn a_control_lets_go_as_a_dialog_comes_and_lights_where_the_pointer_is_as_it_goes() {
+        let ctx = egui::Context::default();
+        let (mut follows, mut captured) = (false, None);
+        let _ = two_controls(&ctx, Vec::new());
+        let up = crossed(&mut follows, true, false, Some(ONE)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, up), [true, false], "nothing over the page: the control under the pointer");
+        assert_eq!(crossed(&mut follows, true, false, Some(ONE)), None, "said once");
+        let gone = crossed(&mut follows, false, false, Some(ONE)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, gone), [false, false], "a dialog up: nothing lights");
+        let (under, _) = routed(&Raw::Move { x: 300.0, y: 160.0 }, false, true, Some(OTHER), PPP, &mut captured);
+        assert_eq!(two_controls(&ctx, under), [false, false], "nor where the hand goes under it");
+        let back = crossed(&mut follows, true, false, Some(OTHER)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, back), [false, true], "gone: the control the pointer is on now");
+        // Out of the window as the dialog went: egui heard it leave.
+        assert_eq!(crossed(&mut follows, false, false, None), Some(egui::Event::PointerGone));
+        assert_eq!(crossed(&mut follows, true, false, None), None, "nowhere to say");
+    }
+
+    /// A drag begun on the page before a dialog came is the hand's until it
+    /// lets go, so nothing is said as the dialog comes; its release ends it
+    /// under the dialog, and leaves no pointer on the page: the control
+    /// under the release stays unlit until the dialog goes. The dialog gone
+    /// first, the page hears where the drag went.
+    #[test]
+    fn a_drag_begun_before_a_dialog_ends_with_its_release_and_lights_nothing() {
+        let ctx = egui::Context::default();
+        let (mut follows, mut captured) = (true, None);
+        let _ = two_controls(&ctx, Vec::new());
+        let mut feed = |raw: Raw, hears: bool, at: egui::Pos2, held: bool| {
+            let (events, ours) = routed(&raw, hears, true, Some(at), PPP, &mut captured);
+            assert_eq!((ours, captured.is_some()), (matches!(raw, Raw::Button { .. }), held), "{raw:?}");
+            events
+        };
+        let _ = two_controls(&ctx, feed(button(true), true, ONE, true));
+        assert_eq!(crossed(&mut follows, false, true, Some(ONE)), None, "the hand holds it");
+        let _ = two_controls(&ctx, feed(Raw::Move { x: 300.0, y: 160.0 }, false, OTHER, true));
+        assert!(ctx.input(|i| i.pointer.any_down()), "held on under the dialog");
+        let lit = two_controls(&ctx, feed(button(false), false, OTHER, false));
+        assert_eq!(lit, [false, false], "let go under the dialog: nothing there lights");
+        assert_eq!(ctx.input(|i| (i.pointer.hover_pos(), i.pointer.any_down())), (None, false), "no button, and no pointer");
+        let back = crossed(&mut follows, true, false, Some(OTHER)).into_iter().collect();
+        assert_eq!(two_controls(&ctx, back), [false, true], "the dialog gone: where the pointer is");
+        let _ = two_controls(&ctx, feed(button(true), true, OTHER, true));
+        assert_eq!(crossed(&mut follows, false, true, Some(OTHER)), None);
+        assert_eq!(crossed(&mut follows, true, true, Some(ONE)), Some(egui::Event::PointerMoved(ONE)), "gone first: the drag goes on from there");
+    }
+
     #[test]
     fn an_egui_caret_lifts_to_the_cell_under_it() {
         // The room's cells under its first row at 100×30, and the same
@@ -2122,6 +2788,47 @@ mod tests {
         let foot = egui::pos2(136.0 + 8.0 * 10.0 + 3.0, 32.0 + 16.0 * 6.0);
         assert_eq!(caret_cell(foot, points, cells), Position { x: 27, y: 7 }, "the caret's own row, not the one under it");
         assert_eq!(caret_cell(foot + egui::vec2(0.0, 1.0), points, cells), Position { x: 27, y: 8 });
+    }
+
+    /// What a rect takes of the cells is what stands under it, in a part of the
+    /// window as in the whole, and never more than the pass's screen.
+    #[test]
+    fn a_rect_takes_what_it_stands_on_of_the_cells() {
+        let cells = Rect { x: 17, y: 2, width: 100, height: 30 };
+        let points = egui::Rect::from_min_size(egui::pos2(136.0, 32.0), egui::vec2(800.0, 480.0));
+        let whole = Patch::from(Rect { x: 19, y: 4, width: 8, height: 2 });
+        let parts = Patch { left: 18.75, top: 4.25, right: 27.25, bottom: 5.75 };
+        for (what, (x0, y0, x1, y1), want) in [
+            ("whole cells", (152.0, 64.0, 216.0, 96.0), whole),
+            ("parts of them", (150.0, 68.0, 218.0, 92.0), parts),
+            ("all, and past them", (0.0, 0.0, 2000.0, 2000.0), cells.into()),
+        ] {
+            let got = cells_over(egui::Rect::from_min_max(pos2(x0, y0), pos2(x1, y1)), points, cells);
+            let off = [got.left - want.left, got.top - want.top, got.right - want.right, got.bottom - want.bottom];
+            assert!(off.iter().all(|by| by.abs() < 0.001), "{what}: {got:?}");
+        }
+    }
+
+    /// Each pixel of the window is on a list, or off it, as egui has it, whatever
+    /// size the window is dragged to: where its cells are a hair taller than the 16
+    /// points they were laid out by, the list begins inside one, under the foot of
+    /// its field. A press there let go of what was still being composed, for the
+    /// whole of that cell was the list's.
+    #[test]
+    fn a_pixel_is_on_a_list_where_egui_has_it_so() {
+        let list = egui::Rect::from_min_max(pos2(140.0, 100.0), pos2(600.0, 220.0));
+        for (width, height, ppp) in [(800, 480, 1.0), (800, 488, 1.0), (1366, 705, 1.0), (1920, 1017, 1.25), (1614, 988, 2.0)] {
+            let points = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32) / ppp);
+            let window = super::super::input::Grid { width, height, cols: 100, rows: 30 };
+            let rows = cells_over(list, points, Rect::new(0, 0, 100, 30));
+            let middle = (300.0 * ppp, 150.0 * ppp);
+            let along = (0..width).map(|px| (px as f32, middle.1)).chain((0..height).map(|px| (middle.0, px as f32)));
+            for (x, y) in along {
+                let at = pos2(x.floor() + 0.5, y.floor() + 0.5) / ppp;
+                let held = rows.holds(window.spot(f64::from(x), f64::from(y)));
+                assert_eq!(held, list.contains(at), "{width}×{height} at {ppp}: {at:?}");
+            }
+        }
     }
 
     #[test]
@@ -2611,6 +3318,19 @@ mod tests {
         }
         let hole = odd.hole(Rect::new(3, 5, 7, 2));
         assert!(hole.contains_rect(row), "{hole:?} round {row:?}");
+        // Where every cell is whole pixels a hole is the cells' own and no
+        // more, whichever they are: worked out in f32, row 28 of 45 ends at
+        // 448.00003.
+        for (w, h, columns, rows) in [(800.0, 480.0, 100, 30), (1280.0, 720.0, 160, 45)] {
+            for ppp in [1.0, 1.25, 1.5, 2.0] {
+                let grid = Rect::new(0, 0, columns, rows);
+                let cells = Cells { points: egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h)), grid, ppp };
+                for (x, y) in (0..columns).map(|x| (x, 0)).chain((0..rows).map(|y| (0, y))) {
+                    let cell = Rect::new(x, y, 1, 1);
+                    assert_eq!(cells.hole(cell), cells.rect(cell), "{columns}×{rows} at {ppp}: {cell:?}");
+                }
+            }
+        }
         assert_eq!(cells.under(pos2(17.0, 33.0)), Position { x: 2, y: 2 });
     }
 
@@ -2656,16 +3376,15 @@ mod tests {
         assert_eq!(Cells::opening(odd).cell(), egui::vec2(8.0, 16.0), "8 by 16 points a cell, whatever the grid");
     }
 
-    /// Two contexts' faces, and a page's set again, borrow one copy of
-    /// each face's bytes; two chromes', one map of each of the titles'.
+    /// Two contexts' faces, the page's and the chrome's, and a page's set
+    /// again borrow one copy of each face's bytes, and one map of each of
+    /// the other scripts'.
     #[test]
     fn every_context_borrows_one_copy_of_each_face() {
-        for titles in [false, true] {
-            let (one, two) = (definitions("ja", titles), definitions("ja", titles));
-            assert_eq!(one.font_data.len(), two.font_data.len());
-            for (name, data) in &one.font_data {
-                assert!(one_copy(data, &two.font_data[name]), "{name} is borrowed, one copy, never owned");
-            }
+        let (one, two) = (definitions("ja"), definitions("ja"));
+        assert_eq!(one.font_data.len(), two.font_data.len());
+        for (name, data) in &one.font_data {
+            assert!(one_copy(data, &two.font_data[name]), "{name} is borrowed, one copy, never owned");
         }
     }
 }

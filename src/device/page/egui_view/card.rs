@@ -8,9 +8,9 @@
 //! the head, then the value rows 18 points apart — Holds, Space and its
 //! meter, Last sync, Next sync, Converts, or a sync's Syncing and Now —
 //! each label on its value's first line, a plain value in 13.5 points, a
-//! verdict behind the kit's LED, an explanation dim, a scan as the kit's
-//! searching shape with its share, the figures in the monospace and the
-//! card's drive letter with them; then the bottom row (board.rs's
+//! verdict behind its mark (board.rs's `Mark`), an explanation dim, a scan
+//! as the kit's searching shape with its share, the figures in the monospace
+//! and the card's drive letter with them; then the bottom row (board.rs's
 //! `Paint`), and Details with its facts, the card's own log and Sync
 //! again. Short of room the card keeps its rows in clause 70's order
 //! (board.rs's `keep`): the bottom row, never cut; its headline, Holds or
@@ -43,13 +43,13 @@ use ratatui::text::Line;
 use super::super::card::{CardGate, GateKind, plan_of, span};
 use super::super::cells::{self, Row};
 use super::super::*;
-use super::board::{APART, CLEAR, DIM, FACT_H, FIGURE, FIRST as VERDICT, Grid, LINE_GAP, Lined, METER_GAP, METER_ROW, Order, PLAIN, Paint, SCAN, WIDE, Want, clipped, fact_baseline, headline, keep, lead_of, words_baseline};
+use super::board::{APART, CLEAR, DIM, FACT_H, FIGURE, FIRST as VERDICT, Grid, LINE_GAP, Lined, METER_GAP, METER_ROW, Mark, Order, PLAIN, Paint, SCAN, WIDE, Want, clipped, fact_baseline, headline, keep, lead_of, words_baseline};
 use super::{Drawn, Face, tone, unled};
 use crate::device::card::worker::CardView;
 use crate::gui::window::studio::{self, Para, Run, TALL_H, TEXT_BUTTON_H, body, mono, strong};
 
 /// A value's lines are the board card's (board.rs's measures: a plain
-/// value 13.5 on 20, a verdict behind its LED 14 on 20, an explanation's
+/// value 13.5 on 20, a verdict behind its mark 14 on 20, an explanation's
 /// dim line 13 on 18 — on 20 where it is a row's first — a scan's words 13
 /// on 20; each 4 points under the last, 6 under a meter), and the file in
 /// flight's in the monospace, 12.5 on 20.
@@ -169,7 +169,7 @@ impl Laid {
 /// Which of the card's value `rows` say what its primary will do or what
 /// is under way, each with its block (a labelled row and the lines under
 /// it): Next sync's, and a block board.rs's `says` keeps — a problem's
-/// words behind a gold or a danger LED, a sync's scan.
+/// words behind a gold or a danger mark, a sync's scan.
 fn saying(rows: &[Row], face: &Face) -> Vec<bool> {
     let next = t!("dev.card.label_next").to_string();
     let mut said = vec![false; rows.len()];
@@ -268,8 +268,8 @@ enum Kind {
     Plain,
     /// Every word dim: an explanation.
     Dim,
-    /// Led by a verdict's glyph (✓ ! ✗ ?), the kit's LED in its colour.
-    Verdict(Color32),
+    /// Led by a verdict's glyph (✓ ! ✗ ?), its [`Mark`].
+    Verdict(Mark),
     /// The cells' scan widget at its head: its lit cells of ten, and the
     /// share after them where there is one.
     Scan(usize),
@@ -286,9 +286,9 @@ struct Read {
 impl Read {
     fn of(line: &Line, face: &Face) -> Read {
         let lined = Lined::of(line, face);
-        let kind = match (&lined.meter, lined.lamp) {
+        let kind = match (&lined.meter, lined.mark) {
             (Some((lit, _)), _) => Kind::Scan(*lit),
-            (None, Some(lamp)) => Kind::Verdict(lamp),
+            (None, Some(mark)) => Kind::Verdict(mark),
             (None, None) if !lined.spans.is_empty() && lined.dim(face) => Kind::Dim,
             (None, None) => Kind::Plain,
         };
@@ -430,7 +430,7 @@ impl Values<'_, '_> {
         Some((top + METER_ROW, Was::Meter, true))
     }
 
-    /// A line of words from `top` in the value column: its LED or its
+    /// A line of words from `top` in the value column: its mark or its
     /// scan, its words wrapped by words, and its right-hand words at the
     /// column's end where they clear the left's. The file in flight (Now)
     /// is a path, all of it in the monospace, broken anywhere. Converts'
@@ -474,16 +474,15 @@ impl Values<'_, '_> {
         let mut from = x;
         let figures = label.is_none_or(|l| l != t!("dev.card.label_converts"));
         let runs = read.runs(size, figures, face, self.drive);
-        // Its label, its LED, its scan's share and its right-hand words on
+        // Its label, its mark, its scan's share and its right-hand words on
         // its words' baseline, as the board card sets them.
         let on = top + words_baseline(self.ui, &runs, size, line_h);
         if let Some(label) = label {
             self.grid.label_on(self.ui, label, on, face.pal);
         }
         match read.kind {
-            Kind::Verdict(lamp) => {
-                let m = studio::metrics(self.ui, &body(size));
-                studio::led(self.ui, pos2(from + 3.0, on - m.small / 2.0), lamp);
+            Kind::Verdict(mark) => {
+                mark.paint(self.ui, from, on, &read.lined.font(size));
                 from += studio::STATE_INDENT;
             }
             Kind::Scan(lit) => {
@@ -513,26 +512,25 @@ impl Values<'_, '_> {
         if bottom > self.floor + 0.01 { (self.floor, Was::Line, false) } else { (bottom, Was::Line, true) }
     }
 
-    /// A row's right-hand words at `end` (the free figure, gold with its
-    /// LED on a card nearly full; a sync's time left) on `on`, the left
+    /// A row's right-hand words at `end` (the free figure, gold behind its
+    /// "!" on a card nearly full; a sync's time left) on `on`, the left
     /// words' baseline, where they clear the left's words, ending at
     /// `left_end`, by 16 points.
     fn right_words(&self, right: &Line, on: f32, left_end: f32, end: f32) {
         let face = self.face;
         let read = Read::of(right, face);
         let runs = read.runs(PLAIN.0, true, face, self.drive);
-        let lamp = match read.kind {
-            Kind::Verdict(lamp) => Some(lamp),
+        let mark = match read.kind {
+            Kind::Verdict(mark) => Some(mark),
             _ => None,
         };
-        let lamp_w = if lamp.is_some() { studio::STATE_INDENT } else { 0.0 };
-        let w = studio::runs_width(self.ui, &runs) + lamp_w;
+        let mark_w = if mark.is_some() { studio::STATE_INDENT } else { 0.0 };
+        let w = studio::runs_width(self.ui, &runs) + mark_w;
         if left_end + CLEAR + w > end {
             return;
         }
-        if let Some(lamp) = lamp {
-            let small = studio::metrics(self.ui, &body(PLAIN.0)).small;
-            studio::led(self.ui, pos2(end - w + 3.0, on - small / 2.0), lamp);
+        if let Some(mark) = mark {
+            mark.paint(self.ui, end - w, on, &read.lined.font(PLAIN.0));
         }
         studio::runs_on(self.ui, end, on, &runs, w + 1.0, Align::Max);
     }
@@ -813,6 +811,7 @@ mod tests {
     use egui::{Event, FontId, FullOutput, MouseWheelUnit, PointerButton, Pos2, Vec2};
 
     use super::super::super::card::{Opened, Transfer};
+    use super::super::board::tests::{assert_marks_on_their_words, leds, looks};
     use super::super::show as page_show;
     use super::*;
     use crate::admin::EguiShown;
@@ -1095,6 +1094,35 @@ mod tests {
         probe.click_on(&mut page, "Settings…");
         assert!(page.card.sheet.is_some(), "the cells' CardSettings");
         assert!(worker::sent(&inbox).is_empty());
+    }
+
+    /// A warning of a card's view, a line's or the free figure's at the
+    /// column's end, is led by the cells' "!" typed in its words' face on
+    /// their baseline, where both had a failure's gold dot. A sync the card
+    /// had no room for is a failure, and keeps the LED.
+    #[test]
+    fn a_cards_warnings_are_led_by_a_typed_mark_and_its_failures_by_the_led() {
+        let _en = english();
+        let probe = Probe::new(BOARD);
+        let gold = Pal::now().gold;
+        let full = cards::with(cards::ready("E:", now()), |c| {
+            if let Some(space) = c.found.volume.space.as_mut() {
+                space.free = 700_000_000;
+            }
+        });
+        let exfat = cards::refused("G:", Fs::ExFat, Table::Mbr);
+        for (card, words, font) in [(full, "! 0.7 GB free", body(PLAIN.0)), (exfat, "! exFAT card · the player reads FAT32 only", strong(VERDICT.0))] {
+            let (mut page, _inbox) = alone(card);
+            let out = probe.settle(&mut page);
+            let said = studio::said::gold(&out);
+            assert!(said.iter().any(|s| s == words), "{words:?} in {said:?}");
+            assert!(leds(&out, gold).is_empty(), "{words:?}: the mark in the dot's place, never both");
+            assert_eq!(looks(&out, "!"), [(gold, font)], "{words:?}: its mark in its words' face");
+            assert_marks_on_their_words(&out);
+        }
+        let (mut page, _inbox) = alone(cards::with(cards::ready("E:", now()), |c| c.ended = Some(Ended::Full { at: 3_980, of: 4_812 })));
+        let out = probe.settle(&mut page);
+        assert!(!leds(&out, gold).is_empty() && !drew(&out, "!"), "a failure's: {:?}", words_of(&out));
     }
 
     #[test]

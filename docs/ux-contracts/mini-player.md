@@ -38,7 +38,9 @@ for the whole player again.
    bar, nav, queue panel, bar, note line, footer, modal or tooltip. At or
    above it, nothing about the screens changes. A modal left open waits
    with its screen, undrawn, and leaves nothing here inert: the transport
-   and the seek line light under the pointer as ever (2026-12-10).
+   and the seek line light under the pointer as ever (2026-12-10). No
+   screen is drawn behind it, so none asks for frames: with the Visualizer
+   tab left up the player idles as it does anywhere else (2026-12-22).
 2. **The cover** is the playing track's, drawn the card's way — real pixels
    where the terminal draws them, the ▀-mosaic elsewhere — square in cells
    (twice as wide as tall). Before it is decoded, or with nothing playing,
@@ -73,7 +75,10 @@ for the whole player again.
    frames and the line — the line stands alone, centred.
 9. **The keys are unchanged**: they are the screen's, as they were in a
    small window before — Space, `p`, `n`, `-` `+` and `q` do what the bar
-   names; the rest act on the screen that waits.
+   names; the rest act on the screen that waits. While a window waits with
+   it, undrawn, a modal of the GUI's or a dialog of the page's, those six do
+   the same and the rest do nothing: no key answers what nobody sees, and no
+   paste goes there *(2026-12-22)*.
 
 ## Wording
 
@@ -119,3 +124,17 @@ words are the track's; the stars, the key's `♪` and `BPM` are the card's.
   Playing, a Playlists dialog and the servers' form among them. The
   review of the Library's modal layer found it. A modal counts only
   where it is drawn, so the mini player keeps its pointer now.
+- **2026-12-22 — It idles over the Visualizer tab** (clause 1). With Now
+  Playing's Visualizer left up and the window shrunk under the screens'
+  size, the player went on drawing thirty times a second. A pause did not
+  end it: only a drawn frame of the tab says that its picture has come to
+  rest, and none is drawn here. The tab's pace holds only while the tab is
+  on the screen now (now-playing.md clause 10), and comes back with it.
+- **2026-12-22 — No key answers a window that waits** (clause 9). A window
+  left up as the terminal shrank had every key, though nobody saw it: a "y"
+  removed the server that was asked about, Enter sent a form, and Space and
+  `p` were letters in it, not the player's. The page's own dialogs, on
+  Stats, Admin and the MP3 Player tab, had them likewise. And a link pasted
+  went into the hidden window of Add from YouTube, and was looked up. A field
+  of a page or of a room that holds the keys with no window up has them
+  still, and any key closes the server menu, as before.

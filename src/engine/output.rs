@@ -83,9 +83,10 @@ const LOOK: Duration = Duration::from_millis(100);
 /// Bluetooth link, a network speaker.
 #[cfg(not(test))]
 const FIRST_PULL: Duration = Duration::from_secs(5);
-/// Tests wait this out on purpose.
+/// Two tests wait this out on purpose. In every other a stage's thread has
+/// as long to start and ask, and a busy machine has kept one for 600 ms.
 #[cfg(test)]
-const FIRST_PULL: Duration = Duration::from_millis(600);
+const FIRST_PULL: Duration = Duration::from_secs(2);
 
 /// How long a failed open may take before the flight recorder is told
 /// about it every time, not only when its reason is new.
@@ -1192,6 +1193,8 @@ pub(crate) mod stage {
         mute: AtomicBool,
         /// Goes mute once it has asked for a buffer.
         stalls: AtomicBool,
+        /// Stands inside a pull.
+        held: AtomicBool,
         /// Has no pause to give, and says so each time it is asked.
         pauseless: AtomicBool,
         /// How many times it has been asked to pause.
@@ -1298,9 +1301,13 @@ pub(crate) mod stage {
         }
 
         /// The newest stream's device is pulled, and says so: the error
-        /// callback's flag goes up and no more buffers are asked for.
+        /// callback's flag goes up and no more buffers are asked for. That
+        /// goes for every stream on it: on a busy machine the engine may
+        /// have a second one opened by now, and not have it in hand yet.
         pub(crate) fn unplug(&self) {
-            if let Some((_, flags)) = self.plot().streams.last() {
+            let plot = self.plot();
+            let Some((pulled, _)) = plot.streams.last() else { return };
+            for (_, flags) in plot.streams.iter().filter(|(name, _)| name == pulled) {
                 flags.mute.store(true, Ordering::Release);
                 flags.pulse.mark_gone();
             }
@@ -1314,13 +1321,42 @@ pub(crate) mod stage {
             }
         }
 
+        /// The newest stream's thread is held inside a pull, as a busy
+        /// machine holds it — or goes on.
+        pub(crate) fn hold_pull(&self, held: bool) {
+            if let Some((_, flags)) = self.plot().streams.last() {
+                flags.held.store(held, Ordering::Release);
+            }
+        }
+
         /// The newest stream asks for buffers again, and goes on asking, as
         /// one does when the machine it runs on wakes.
         pub(crate) fn speak_again(&self) {
-            if let Some((_, flags)) = self.plot().streams.last() {
-                flags.stalls.store(false, Ordering::Release);
-                flags.mute.store(false, Ordering::Release);
+            self.unmute(false);
+        }
+
+        /// The newest stream asks for one more buffer, and then for none.
+        pub(crate) fn ask_once(&self) {
+            self.unmute(true);
+        }
+
+        /// Back when it has asked, however late a busy machine lets it.
+        fn unmute(&self, once: bool) {
+            let newest = self.plot().streams.last().map(|(_, flags)| flags.clone());
+            let Some(flags) = newest else { return };
+            let asked = flags.frames_asked.load(Ordering::Acquire);
+            flags.stalls.store(once, Ordering::Release);
+            flags.mute.store(false, Ordering::Release);
+            let until = Instant::now() + Duration::from_secs(10);
+            while flags.frames_asked.load(Ordering::Acquire) == asked {
+                assert!(Instant::now() < until, "it never asked");
+                std::thread::sleep(Duration::from_millis(5));
             }
+        }
+
+        /// Whether no stream but the newest is inside a pull.
+        pub(crate) fn alone(&self) -> bool {
+            self.plot().streams.iter().rev().skip(1).all(|(_, flags)| !flags.pulse.is_pulling())
         }
 
         /// How many opens have been asked for.
@@ -1391,6 +1427,7 @@ pub(crate) mod stage {
                 playing: AtomicBool::new(true),
                 mute: AtomicBool::new(silent),
                 stalls: AtomicBool::new(stalling),
+                held: AtomicBool::new(false),
                 pauseless: AtomicBool::new(pauseless),
                 pauses_asked: AtomicU32::new(0),
                 frames_asked: AtomicU64::new(0),
@@ -1402,6 +1439,11 @@ pub(crate) mod stage {
             if !pulse.first_pull_within(FIRST_PULL) {
                 retire(puller);
                 return Err(format!("{name} is not answering"));
+            }
+            // And that first pull is waited out, however long a busy machine
+            // holds it: a stream inside one is a stream that is asking.
+            while pulse.pulled.load(Ordering::Acquire) == 0 {
+                std::thread::sleep(Duration::from_millis(1));
             }
             Ok(Output {
                 id,
@@ -1439,6 +1481,16 @@ pub(crate) mod stage {
                 let mut buffer = vec![0.0f32; frames * usize::from(shape.0.get())];
                 let mut due = Instant::now();
                 while !theirs.closed.load(Ordering::Acquire) {
+                    // Until it is closed at the latest, or a test that fails
+                    // meanwhile would wait for this thread for ever.
+                    let held = || theirs.held.load(Ordering::Acquire) && !theirs.closed.load(Ordering::Acquire);
+                    if held() {
+                        theirs.pulse.beat(|| {
+                            while held() {
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                        });
+                    }
                     let asks = theirs.playing.load(Ordering::Acquire)
                         && !theirs.mute.load(Ordering::Acquire);
                     if asks {
@@ -1511,7 +1563,9 @@ mod tests {
     #[test]
     fn a_pulse_tells_a_callback_that_is_running_from_one_that_stopped() {
         let pulse = Pulse::new();
-        let fresh = Duration::from_millis(80);
+        // Longer than a busy machine holds this thread between a pull and
+        // the look at it.
+        let fresh = Duration::from_secs(1);
         assert!(!pulse.answers(fresh), "nothing has pulled yet");
         assert!(!pulse.has_started());
         assert!(!pulse.first_pull_within(Duration::from_millis(20)));
@@ -1524,10 +1578,10 @@ mod tests {
 
         // No more pulls: the quiet grows, and the callback stops counting
         // as there.
-        std::thread::sleep(Duration::from_millis(120));
+        std::thread::sleep(fresh + Duration::from_millis(100));
         assert!(!pulse.answers(fresh), "the last pull is too long ago");
         assert!(pulse.answers(Duration::from_secs(60)), "fresh is read to the millisecond");
-        assert!(pulse.quiet_for() >= Duration::from_millis(100));
+        assert!(pulse.quiet_for() >= fresh);
         assert!(pulse.has_started(), "it had been asking: this silence is a stop");
 
         // Woken: the quiet is counted from the wake, not from before the
@@ -1540,7 +1594,7 @@ mod tests {
 
         // Inside a pull the callback is there, however long the pull runs.
         pulse.beat(|| {
-            std::thread::sleep(Duration::from_millis(120));
+            std::thread::sleep(fresh + Duration::from_millis(100));
             assert!(pulse.answers(fresh), "mid-pull");
         });
         assert!(pulse.has_started());
@@ -1827,7 +1881,7 @@ mod tests {
         // A stream that never asks for a buffer is no output at all.
         stage.refuse(None);
         stage.open_silent(true);
-        let silent = backend.open(&bus, true).err().expect("unproven");
+        let silent = backend.open(&bus, false).err().expect("unproven");
         assert!(silent.contains("not answering"), "{silent}");
 
         // One that asks for a buffer and then stalls is an output — it has

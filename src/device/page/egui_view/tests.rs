@@ -204,7 +204,7 @@ fn several_boards_draw_the_subjects_row_its_marks_its_right_edge_and_a_tab_click
     let probe = Probe::new(WINDOW);
     let (mut page, _ends) = page_with(Ends::two);
     let out = probe.settle(&mut page);
-    assert_drew(&out, &["COM3", "COM5", "!", "1 of 2 needs an update"]);
+    assert_drew(&out, &["COM3", "COM5", "!", "! 1 of 2 needs an update"]);
     assert!(texts(&out).iter().any(|(t, _)| t.starts_with("serial ")), "with several boards the head's right is the serial");
     let pal = Pal::now();
     let slab = out.shapes.iter().any(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == pal.accent && r.rect.height() == ROW_H));
@@ -891,6 +891,27 @@ fn a_card_shares_the_subjects_row_and_its_tab_opens_its_view() {
     assert_drew(&out, &["Car music"]);
 }
 
+/// The count at the row's right edge leads with a warning's mark, which its
+/// width counts: in the cells' least width, 576 points, and under it, the
+/// card's name gives way to it, or it goes whole, and no tab does.
+#[test]
+fn the_count_and_its_mark_take_no_tab_away_however_narrow_the_page() {
+    let _en = english();
+    let (mut page, _ends) = with_card(Ends::two);
+    let card = page.cards()[0].key.clone();
+    for width in [800.0, 576.0, 480.0, 400.0] {
+        let probe = Probe::new(vec2(width, WINDOW.y));
+        let out = probe.settle(&mut page);
+        for tab in ["COM3", "COM5", card.as_str()] {
+            let drawn = probe.ctx.read_response(tab_id(tab)).unwrap_or_else(|| panic!("{width}: {tab}'s tab: {:?}", texts(&out)));
+            assert!(drawn.rect.max.x <= width, "{width}: {tab}'s tab in the page: {:?}", drawn.rect);
+        }
+        let count: Vec<(String, Rect)> = texts(&out).into_iter().filter(|(t, _)| t.contains("needs an update")).collect();
+        assert!(count.iter().all(|(t, r)| t == "! 1 of 2 needs an update" && r.max.x <= width), "{width}: whole or not at all: {count:?}");
+        assert!(width < 800.0 || count.len() == 1, "in the default window it stands");
+    }
+}
+
 /// A page with no board and `card` in a reader, the transfer worker's
 /// inbox kept to read what the page asks of it.
 fn with_one_card(card: worker::CardView) -> (Page, std::sync::mpsc::Receiver<worker::In>) {
@@ -1052,7 +1073,7 @@ fn a_failed_boards_tab_wears_the_kits_cross_and_a_writes_tab_its_percent_in_the_
     page.act(Act::Board(1));
     let out = probe.settle(&mut page);
     let no = glyphs().no;
-    assert!(!texts(&out).iter().any(|(t, _)| t.contains(no)), "no ✗ set as words: the panel's faces have no such glyph");
+    assert!(!texts(&out).iter().any(|(t, _)| t.contains(no)), "no ✗ set as words: a symbol face would draw its own");
     let gold = Pal::now().gold;
     let cross = out.shapes.iter().filter(|c| matches!(&c.shape, Shape::LineSegment { stroke, .. } if stroke.color == gold && stroke.width == 1.6));
     assert_eq!(cross.count(), 2, "COM3's mark, the kit's cross in the gold");

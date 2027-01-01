@@ -21,7 +21,8 @@ federated peer's parent serves it as it serves the queue.
    beside it is the way back.
 2. **`T`** from any screen; **`T`** or **Esc** back to the Library; **`M`**
    on to the Admin tab (the admin-screen contract).
-3. A nav digit or `D` leaves for that room; `0` for Now Playing.
+3. A nav digit or `D` leaves for that room, where the nav has it
+   (library-shell.md clause 3); `0` for Now Playing.
 
 ## States & flows
 
@@ -61,7 +62,10 @@ federated peer's parent serves it as it serves the queue.
    rows, `[` `]` periods, `p`, `t`, `m`, `o`, `x`, and inside its modals).
    `q` quits the player, as on every GUI screen. Esc goes to the page
    first — it closes the page's modal or lets go of its row — and with
-   nothing left to close, back to the Library. `T` goes back, `M` to the
+   nothing left to close, back to the Library. With a pick armed the
+   page's modal still has it first, and then the pick, before a row that
+   is merely selected: it goes, home to the room that asked *(2026-12-22;
+   sonic-path clause 12)*. `T` goes back, `M` to the
    Admin tab. `0`, the digits and `D` reach the other screen and the
    rooms as from anywhere, unless a modal of the page's is open, which
    keeps every key.
@@ -72,10 +76,17 @@ federated peer's parent serves it as it serves the queue.
    release of a press that began on the page, which stay the page's there
    (a thumb dragged to the top overshoots onto them). A GUI modal (the
    add-server form, the server menu, a torrent dialog) owns the pointer
-   whole while open, as elsewhere.
+   whole while open, as elsewhere. What was lit on the page lets go as
+   the pointer goes to any of these, and an arrow of the log's bar let
+   go under a modal steps no further. The page stays in sight round the
+   modal and goes on. Where that dims the window, the page's question
+   over a play lays no scrim of its own *(2026-12-22)*.
 6. **The footer** shows the page's hint line — the keys that work now, in
    the page's order — with "Esc library" after it while nothing on the
-   page is selected or open.
+   page is selected or open. With a pick armed the part that names Esc
+   says what it does to the pick, as the pick's own line does on the
+   Library; where that would not fit the line names no Esc. Under a modal
+   of the page's the line is the modal's *(2026-12-22)*.
 7. **The tab wears the slab** while the screen is up, as the other tabs do.
 
 ### The charts
@@ -138,9 +149,10 @@ The page's two column charts — plays per day (or week, or month) and the
     carried "• This month — 388 plays · 31h 12m · 188 tracks · times in
     your zone" is gone, its facts being the tiles' own, and the Overview's
     tab-row note ("the period's totals") with it. What the line said that
-    nothing else did moved: "no Stats API" and "no plays yet" are one gold
-    sentence at the top of the body; "times in UTC" ends the Recent tab's
-    note on a machine without a zone, and is not said when the zone is
+    nothing else did moved: "! no Stats API" and "no plays yet" are one gold
+    sentence at the top of the body (the first a warning, led as one; in
+    the second nothing is wrong *(2026-12-22)*); "times in UTC" ends the
+    Recent tab's note on a machine without a zone, and is not said when the zone is
     known. The two rows go to the charts (clause 10).
 16. **A change keeps the page.** A new period or origin sends the reads
     and leaves everything drawn as it is — the tiles, the charts, the
@@ -150,6 +162,23 @@ The page's two column charts — plays per day (or week, or month) and the
     an empty period is named by, the period the numbers belong to, not
     the one chosen. The row cursor lets go and the log's paging stops at
     what is loaded, since those rows are about to change.
+
+### The tables
+
+17. **A column is as wide as its words** in the player's language, in
+    cells, and the song's name gives what that takes. The ranking's rows
+    are all there, so each of its columns has its widest one. The log comes
+    a page at a time: a day has the widest its language knows, and what
+    became of a play, how long it was heard and by which player have theirs
+    as far as the song's name keeps 20 cells. A time of ten minutes and
+    more can still lose its end in the log. In the window the column of the
+    hours grows with its rows.
+18. **A friend's server is named after the song that was heard from it**,
+    dim. It has what the song's name leaves, or two fifths of the column
+    where both are long; in a terminal it is left out where that is fewer
+    than ten cells, as in the log at 80 columns. The line at the foot names
+    it in full, and a song's name too long for both is cut there *(added
+    2026-12-23: a long name pushed the server off the line)*.
 
 ## Wording
 
@@ -223,3 +252,38 @@ the no-session sentence; `gui.tips.base` names `T` (and `M`, since
   pick stayed armed. The banner's row is the GUI's now while it stands,
   as the Admin tab's room leaves its first row to it (admin-screen clause
   18).
+- **2026-12-22 — The tables' columns (clauses 17 and 18).** They were as
+  wide as English words are. A play of last December read `2025年12月3…`
+  in Japanese and in Chinese, for the 3rd, the 30th and the 31st alike, and
+  an evening's listening lost its minutes there, in Russian, and past ten
+  hours in the window too; in German a skipped play lost its time. And the
+  name of a friend's server had all the cells it wanted: at 80 columns none
+  was left for the song, and what became of the play was written over the
+  end of the name.
+- **2026-12-22 — A pick armed over the page (clauses 4 and 6).** Esc went
+  back to the Library with the pick still armed, under a banner that says
+  it cancels; the DJ's first song went from under the open period list.
+  And the footer offered the pick's "Enter picks", which the page does not
+  hear. Esc is the modal's, then the pick's, and the page's hint stands
+  with its part on Esc told as it is.
+- **2026-12-22 — The page lets go of the pointer (clause 5).** In a
+  terminal the play that the pointer had been on stayed lit, and the hand
+  stood, as the pointer went straight up to the top bar or a dialog came
+  up over the page. The page heard of neither, nor of a button let go
+  under a dialog, and a held arrow went on stepping its log. It lets go
+  now with the pointer's next move, as the Admin tab's rooms do.
+- **2026-12-22 — The page under a dialog (clause 5).** In the desktop
+  window the page was a blank field while a dialog stood over it. It stays
+  in sight round the dialog now. Its question over a play laid
+  a shade of its own whatever stood over it, and in sight under
+  the window's scrim the page would have been darker than
+  the window round it: it lays the kit's scrim, and none under that one.
+- **2026-12-22 — A warning leads with "! " (clause 15).** A server with no
+  Stats API had a dot there, and an error on the page's bottom line and
+  the one fact of the forget window had nothing. All three lead with "! "
+  now, in both faces, as every warning does (docs/ui-kit.md, Warnings).
+  "No plays yet" is no warning and is as it was. In the player's own Stats
+  tab the bottom line wrote its busy words over the note, whose longer end
+  stood after them: it says one of the two now. And in the desktop window
+  the question over a play is as tall as what it says: below a song's name
+  of four lines its one fact stood behind the buttons.

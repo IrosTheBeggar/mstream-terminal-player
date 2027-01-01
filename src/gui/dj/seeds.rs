@@ -336,7 +336,7 @@ pub(crate) fn draw(frame: &mut Frame, gui: &mut Gui, area: Rect) {
     settle(&mut ui, gui);
     let lines = region(gui);
     let h = height(gui, lines.len());
-    let (rect, band) = super::super::moods::place(area, gui.room_rect(), h);
+    let (rect, band) = super::super::moods::placed(gui, area, h);
     gui.ui.clear_registries();
     gui.ui.click(area, Act::Guard);
     let own = band.unwrap_or(rect);

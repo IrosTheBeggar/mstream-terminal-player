@@ -311,9 +311,9 @@ pub(super) fn tabs_right(page: &Page) -> (String, Style, Option<Act>) {
     let n = page.boards.len();
     let gold = Style::default().fg(th().gold);
     match needing {
-        1 => return (t!("dev.tabs_needs_one", n = n).to_string(), gold, None),
+        1 => return (kit::warned(&t!("dev.tabs_needs_one", n = n)), gold, None),
         // Two or more, kept out of Update all by their own next writes.
-        k if k >= 2 => return (t!("dev.tabs_needs", k = k, n = n).to_string(), gold, None),
+        k if k >= 2 => return (kit::warned(&t!("dev.tabs_needs", k = k, n = n)), gold, None),
         _ => {}
     }
     // Each board in one place: in use, being asked, a player (it answered
@@ -475,6 +475,16 @@ fn dim_rows(label: Option<String>, text: &str, width: u16) -> Vec<Row> {
 /// Wide rows for `pieces` across the content.
 fn wide_rows(pieces: &[(String, Style)], width: u16) -> Vec<Row> {
     wrap_spans(pieces, usize::from(width)).into_iter().map(|left| Row::Wide { left, right: None }).collect()
+}
+
+/// A warning by itself in the gold's `style`, wrapped in `width` cells as
+/// every sentence of the page is: led by the kit's mark, its other lines in
+/// under its words ([`kit::hung`]). A value in the cards wraps with no hang,
+/// its mark a piece before its words.
+fn warned_lines(words: &str, style: Style, width: usize) -> Vec<Line<'static>> {
+    let rows = wrap_spans(&[(words.to_string(), style)], width.saturating_sub(kit::WARN_W));
+    let rows = kit::hung(rows.iter().map(|row| row.to_string()).collect());
+    rows.into_iter().map(|row| Line::from(Span::styled(row, style))).collect()
 }
 
 /// The chip: the glyph and the verdict's first words in its colour, the
@@ -706,7 +716,8 @@ fn firmware_rows(page: &Page, board: &Board, w: u16) -> Vec<Row> {
 /// The board's next write under its chip (clause 38): "Next write:" dim,
 /// the choice in the accent — the selection's colour, not a warning — and
 /// Reset at the value column's right edge; the image's percent while it is
-/// fetched; where the flags set it, which; one that cannot be had, why.
+/// fetched; where the flags set it, which; one that cannot be had, why, a
+/// warning.
 fn next_rows(page: &Page, board: &Board, next: &Next, w: u16) -> Vec<Row> {
     let mut words = t!("dev.next_in", what = next_what(next), mode = mode_words(next.mode())).to_string();
     if next.erase {
@@ -737,7 +748,8 @@ fn next_rows(page: &Page, board: &Board, next: &Next, w: u16) -> Vec<Row> {
         rows.push(Row::Next { line: Line::default(), reset: true });
     }
     if let NextState::Failed(e) = &next.state {
-        rows.extend(value_rows(None, &[(e.text(), Style::default().fg(th().gold))], w));
+        let gold = Style::default().fg(th().gold);
+        rows.extend(value_rows(None, &[(format!("{} ", glyphs().warn), gold), (e.text(), gold)], w));
     }
     rows
 }
@@ -915,12 +927,14 @@ fn card_rows(page: &Page, board: &Board, w: u16) -> Vec<Row> {
                     words.push(t!("dev.card_not_counted").to_string());
                     rows.extend(value_rows(label.clone(), &[(words.join(" · "), Style::default())], w));
                     if let Count::Refused { why, .. } = &board.count {
-                        let (text, style) = match why {
-                            CountWhy::Playing => (t!("dev.count_playing"), gold),
-                            CountWhy::Library => (t!("dev.count_library"), dim()),
-                            _ => (t!("dev.count_failed"), dim()),
-                        };
-                        rows.extend(value_rows(None, &[(text.to_string(), style)], w));
+                        rows.extend(match why {
+                            CountWhy::Playing => {
+                                let words = t!("dev.count_playing").to_string();
+                                value_rows(None, &[(format!("{} ", g.warn), gold), (words, gold)], w)
+                            }
+                            CountWhy::Library => dim_rows(None, &t!("dev.count_library"), w),
+                            _ => dim_rows(None, &t!("dev.count_failed"), w),
+                        });
                     }
                     if page.can_count(board) {
                         let note = Some(t!("dev.link_count_note").to_string());
@@ -1010,7 +1024,7 @@ pub(super) fn details_rows(page: &Page, board: &Board) -> Vec<Row> {
         let carries = t!("dev.fact_carries", version = page.target.as_ref().map_or("?", |t| t.version.as_str()));
         let (player, style) = match (&page.image, &page.image_failed) {
             (Some(image), _) => (format!("{carries} · {}", image.origin), Style::default()),
-            (None, Some(why)) => (why.clone(), Style::default().fg(th().gold)),
+            (None, Some(why)) => (kit::warned(why), Style::default().fg(th().gold)),
             (None, None) => {
                 let mut getting = format!("{carries} · {}", t!("dev.fact_getting"));
                 if let Some((done, Some(total))) = page.download.filter(|(_, t)| t.is_some_and(|t| t > 0)) {
@@ -1406,8 +1420,9 @@ fn empty_card(frame: &mut Frame, page: &mut Page, room: Rect) {
     let g = glyphs();
     let mut rows = vec![Row::Blank];
     if let Some(e) = &page.list_failed {
-        let gold = Style::default().fg(th().gold);
-        rows.extend(wide_rows(&[(e.text(), gold.add_modifier(Modifier::BOLD))], w));
+        let gold = Style::default().fg(th().gold).add_modifier(Modifier::BOLD);
+        let lines = warned_lines(&e.text(), gold, usize::from(w));
+        rows.extend(lines.into_iter().map(|left| Row::Wide { left, right: None }));
         if let Some(hint) = e.hint() {
             rows.extend(wide_rows(&[(hint, dim())], w));
         }
@@ -1515,10 +1530,11 @@ fn gate_lines(gate: &Gate, width: usize) -> Vec<GateLine> {
     let gold = Style::default().fg(th().gold);
     let green = Style::default().fg(th().ok);
     let mut lines = Vec::new();
+    // A sentence in the gold is a warning, and led as one; the title, bold
+    // in the gold, is not.
     let text = |lines: &mut Vec<GateLine>, words: String, style: Style| {
-        for line in wrap_spans(&[(words, style)], width) {
-            lines.push(GateLine::Text(line));
-        }
+        let rows = if style == gold { warned_lines(&words, gold, width) } else { wrap_spans(&[(words, style)], width) };
+        lines.extend(rows.into_iter().map(GateLine::Text));
     };
     // Update all's rows name the version as its title does.
     let to = match gate.title_mode {

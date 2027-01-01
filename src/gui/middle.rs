@@ -1,13 +1,13 @@
 //! The Library's frame drawn by egui in the GUI's window: the nav column, an
 //! armed pick's banner on the row under the strip, and the queue panel, round
 //! the room. A room with a face of its own is a part of the frame too, drawn
-//! by egui on the session's own server: Files (src/gui/files/egui_view.rs);
+//! by egui, whoever's server is browsed: Files (src/gui/files/egui_view.rs);
 //! the six list rooms, Artists to Most played, at their lists and inside a
 //! genre (src/gui/library/egui_view.rs); the walls of covers, the Albums
 //! room's and an artist's inside a list room, with the album's page opened
 //! from either (src/gui/albums/egui_view.rs); and Search, wherever its own
-//! drill stands (src/gui/search/egui_view.rs). A peer's rooms and every other
-//! room the cells draw as they always have. It is a part of the chrome's pass
+//! drill stands (src/gui/search/egui_view.rs). Every other room the cells
+//! draw as they always have. It is a part of the chrome's pass
 //! (src/gui/chrome.rs), and its face is `egui_view`; what is here happens in
 //! the cells' own draw.
 //!
@@ -15,7 +15,8 @@
 //! order ([`mark`]) instead of drawing the nav and the banner. Where the room
 //! is egui's, its slot stands where the cells would draw it ([`room_slot`]):
 //! it windows the room's list and notes the caret of its open field, a
-//! filter's or Search's box's, as their draw would, and draws and registers
+//! filter's or Search's box's, as their draw would, asks a peer's page for
+//! its copies' marks and settles its spot, and draws and registers
 //! nothing. At the queue's place
 //! in that order, after the room's, the panel still takes its step for this
 //! frame and marks a slot of its own ([`queue_slot`]), and is not drawn.
@@ -36,8 +37,8 @@
 
 use ratatui::layout::{Position, Rect};
 
-use super::window::panel::Cells;
-use super::{ALBUMS_NAV, FILES_NAV, Gui, SEARCH_NAV, albums, bar, browse, capture_banner, content_rect, dj, files, library, nav, queue, search};
+use super::window::panel::{Cells, cells_over};
+use super::{ALBUMS_NAV, FILES_NAV, Gui, SEARCH_NAV, albums, bar, browse, capture_banner, content_rect, dj, files, keep_doors, library, nav, queue, search};
 use crate::kit::Mark;
 
 pub(crate) mod egui_view;
@@ -182,17 +183,22 @@ pub(crate) struct RoomSlot {
     /// the pass may refine the cell only where nothing has touched the caret
     /// since.
     pub caret: Option<(Position, u32)>,
+    /// A peer's page's spot after what names the page, Keep a copy's word or
+    /// how the page's own copy stands, as `keep_doors::page_spot` settled it:
+    /// in Files, on an album's page and on an artist's wall, while a session is
+    /// up. None in a room that keeps no page, and on one's own server, which
+    /// keeps no copies of its own songs.
+    pub spot: Option<keep_doors::PageSpot>,
 }
 
-/// The face that draws the room up, where it has one (`Faces.room`) and the
-/// session is on its own server: Files'; Search's, wherever its drill stands;
-/// the list rooms' at a list; a wall's or an album's page's, in the Albums
-/// room or on a list room's drill. With no session a room says what every room
-/// says then, wherever its drill was left, a list room by the list rooms' face
-/// and the Albums room by the wall's. A peer's rooms and every other room are
-/// the cells'.
+/// The face that draws the room up, where it has one (`Faces.room`), whoever's
+/// the server: Files'; Search's, wherever its drill stands; the list rooms' at
+/// a list; a wall's or an album's page's, in the Albums room or on a list
+/// room's drill. With no session a room says what every room says then,
+/// wherever its drill was left, a list room by the list rooms' face and the
+/// Albums room by the wall's. Every other room is the cells'.
 fn face_of(gui: &Gui) -> Option<Room> {
-    if !gui.faces.room || gui.app.session.peer.is_some() {
+    if !gui.faces.room {
         return None;
     }
     if gui.active == FILES_NAV {
@@ -301,6 +307,10 @@ pub(super) fn room_is_egui(gui: &Gui) -> bool {
 /// draw does besides paint (`albums::wall_slot`); the cells' own cover slots
 /// are let go, for egui draws in none of them.
 ///
+/// A peer's room asks its copies' marks and then settles its page's spot, which
+/// reads them ([`peer_duties`]), every frame it is up: while a folder or an
+/// album lists, and under a modal, a popup and the quit's gate too.
+///
 /// While the filter takes the keys, or Search's box does, the slot also notes
 /// its caret, here in the cells' order, where their field would: in the cell
 /// the last pass drew it in, or before any pass where the field's words start.
@@ -335,7 +345,8 @@ pub(super) fn room_slot(gui: &mut Gui) {
     } else {
         None
     };
-    let mut slot = RoomSlot { cells, geom, strips, window, wall, caret: None };
+    let spot = peer_duties(gui, face, window, wall.as_ref());
+    let mut slot = RoomSlot { cells, geom, strips, window, wall, caret: None, spot };
     // The room's field, where it takes the keys: where its words start.
     let field = if face == Room::Search {
         search::box_open(gui).then(|| search::egui_view::box_start(&slot.geom))
@@ -347,6 +358,9 @@ pub(super) fn room_slot(gui: &mut Gui) {
         let at = gui.middle.caret.unwrap_or_else(|| slot.cells.under(start));
         gui.ui.note_caret(at);
         slot.caret = Some((at, gui.ui.caret_seq()));
+        if let Some(rows) = narrowed(&slot, face) {
+            gui.ui.note_narrowed(cells_over(rows, cells.points, cells.grid));
+        }
     } else {
         gui.middle.caret = None;
     }
@@ -365,6 +379,40 @@ fn files_window(gui: &mut Gui, fit: usize) -> Option<(usize, usize)> {
     Some(gui.files_view.window(pane.entries.len(), pane.state.selected(), fit))
 }
 
+/// What the cells of the room `face` draws do on a peer besides paint, in
+/// their order, over the slot's `window` on its rows or its `wall`'s page: the
+/// marks of its copies asked, the page's own first, then on a page with a spot
+/// that spot settled, which reads them. Asked the other way round, the first
+/// frame of a folder would say how the last one's copy stands. Each room knows
+/// its own (`library::duties`, `albums::wall_duties`, `albums::page_duties`,
+/// `search::duties`). A frame without them, and the App lets go of the marks,
+/// their poll and the word's visit (`keep_doors::watch`): so a page asks with
+/// nothing on view as well, while its folder or its songs are on their way. A
+/// list and Search, which keep no page, ask nothing then, as their cells do
+/// not. None where there is no spot, and nothing asked at all on one's own
+/// server and with no session.
+fn peer_duties(gui: &mut Gui, face: Room, window: Option<(usize, usize)>, wall: Option<&albums::WallPage>) -> Option<keep_doors::PageSpot> {
+    if !gui.app.connected || gui.app.session.peer.is_none() {
+        return None;
+    }
+    match face {
+        Room::Files => {
+            files::marks(gui, window.unwrap_or_default());
+            Some(keep_doors::page_spot(gui))
+        }
+        Room::Lists => {
+            library::duties(gui, window);
+            None
+        }
+        Room::Wall => albums::wall_duties(gui, wall.map_or(&[][..], |page| page.visible.as_slice())),
+        Room::Album => Some(albums::page_duties(gui, window)),
+        Room::Search => {
+            search::duties(gui, window);
+            None
+        }
+    }
+}
+
 /// The pass drew the caret of the room's open field with its foot in `cell`:
 /// noted there, where nothing since the room's slot noted it touched the caret.
 /// A modal laid over the room since, or a field of its own that took the
@@ -376,6 +424,19 @@ pub(super) fn caret_after_pass(gui: &mut Gui, cell: Position) {
     if noted.is_some_and(|(_, seq)| seq == gui.ui.caret_seq()) {
         gui.ui.note_caret(cell);
         gui.middle.caret = Some(cell);
+    }
+}
+
+/// The rows on view of a list that the room's filter narrows, their thumb's
+/// column with them, or a wall's cards. None in Search, whose box asks the
+/// server: what it found stands until the answer.
+fn narrowed(slot: &RoomSlot, face: Room) -> Option<egui::Rect> {
+    let band = slot.geom.rows;
+    match (&slot.wall, slot.window) {
+        _ if face == Room::Search => None,
+        (Some(page), _) => albums::egui_view::cards_over(&slot.geom, slot.cells.ppp, page.grid, page.visible.len()),
+        (None, Some((_, visible))) => Some(band.with_max_y(band.min.y + browse::egui_view::ROW_H * visible as f32)),
+        (None, None) => None,
     }
 }
 
@@ -434,8 +495,9 @@ fn recent_anchor(gui: &Gui) -> Option<Rect> {
 
 /// Whether hover may light the frame: the pointer stood where the Library
 /// began to draw, no popup of the chrome's holds it, and no modal is up. The
-/// quit's gate is none here: a press works the frame under it, so the frame
-/// must show what that press would do, as the cells' does.
+/// quit's gate is none here: a press beside its box works the frame, so the
+/// frame must show what that press would do, as the cells' does. Under the
+/// box no cell is the frame's (`chrome::live`), and nothing lights.
 pub(super) fn lit(gui: &Gui, popup: bool) -> bool {
     !popup && !gui.modal_but_the_gate() && gui.middle.mark.as_ref().is_some_and(|mark| mark.pointer)
 }

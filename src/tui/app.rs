@@ -9,10 +9,6 @@ use rust_i18n::t;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-// Key handling lives in `super::keymap` now; the app only meets key events
-// in its tests, which drive `map_key` below.
-#[cfg(test)]
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::widgets::ListState;
 
 use crate::api::types::{Album, DirListing, Genre, GenreSource, MoodFilter, Track};
@@ -22,21 +18,14 @@ use crate::player::PlayerStatus;
 use crate::tui::art::Art;
 
 use super::worker::{
-    ApiCmd, AudioCmd, DiscoverData, DiscoverDest, DiscoverNode, DjFailure, DjRequest,
+    ApiCmd, AudioCmd, DjFailure, DjRequest,
     DjServerInfo, Event,
     LibraryData,
     LibraryNode,
+    TastePart,
 };
 
-/// How much of the log the viewer holds — enough to scroll a real session,
-/// small enough to re-read on a one-second clock without noticing.
-const LOG_VIEW_LINES: usize = 500;
-const SEEK_STEP: f64 = 5.0;
-/// The shifted seek keys. Five seconds is the wrong unit for a long mix or a
-/// set recording, where the interesting distance is minutes.
-const SEEK_STEP_FAR: f64 = 60.0;
-const VOLUME_STEP: f32 = 0.05;
-/// Rows a page key moves. Ctrl+u/d move half of this, as they do in vim.
+/// Rows a page key moves.
 pub(crate) const PAGE_STEP: isize = 10;
 /// Covers and shapes kept decoded; past it the oldest go, whatever is on
 /// screen aside. The point is that a player left running for a week cannot
@@ -76,37 +65,16 @@ pub enum Tab {
     Files,
     Library,
     Search,
-    Discover,
     SonicPath,
-    Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [
-        Tab::Files,
-        Tab::Library,
-        Tab::Search,
-        Tab::Discover,
-        Tab::SonicPath,
-        Tab::Settings,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Tab::Files => "Files",
-            Tab::Library => "Library",
-            Tab::Search => "Search",
-            Tab::Discover => "Discover",
-            Tab::SonicPath => "Sonic Path",
-            Tab::Settings => "Settings",
-        }
-    }
+    pub const ALL: [Tab; 4] = [Tab::Files, Tab::Library, Tab::Search, Tab::SonicPath];
 
     /// Whether this server can serve the tab at all. A tab that can only ever
     /// say "not available here" is worse than no tab.
     pub fn available(self, capabilities: crate::api::types::Capabilities) -> bool {
         match self {
-            Tab::Discover => capabilities.discovery,
             // Its own flag, not `discovery`: the server reports the two
             // separately and an index without paths is a real configuration.
             Tab::SonicPath => capabilities.discovery_path,
@@ -126,8 +94,7 @@ pub(crate) fn plural_form(count: u64) -> &'static str {
 /// read a count in every language while others read English. The CLDR
 /// rule by hand for the two languages here with more than one plural;
 /// Japanese and Chinese have none. Here rather than in the GUI, whose
-/// families read it too, because the App's own notes are built in the
-/// browser build as well.
+/// families read it too, because the App's own notes use it as well.
 pub(crate) fn plural_form_in(count: u64, lang: &str) -> &'static str {
     let few_many = |n: u64| (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100));
     match &lang[..lang.len().min(2)] {
@@ -141,71 +108,6 @@ pub(crate) fn plural_form_in(count: u64, lang: &str) -> &'static str {
         _ if count == 1 => "one",
         _ => "other",
     }
-}
-
-/// Seconds of blend as a person reads them: whole when whole, one decimal
-/// when the config was hand-written fractional.
-fn fmt_blend(seconds: f32) -> String {
-    if seconds.fract() == 0.0 {
-        format!("{seconds:.0}s")
-    } else {
-        format!("{seconds:.1}s")
-    }
-}
-
-/// A place in the Settings tab's little hierarchy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsNode {
-    /// The menu of settings groups.
-    Root,
-    /// The crossfade group: how tracks hand over.
-    Crossfade,
-    /// The logs group: how loud the debug log is, and reading it.
-    Logs,
-}
-
-/// What a Settings row is, and so what Enter and ←→ do to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingRow {
-    /// The root row that opens the crossfade group.
-    CrossfadeMenu,
-    /// Seconds of blend; ← and → walk it, Enter steps it up.
-    BlendLength,
-    /// Sample-tight boundaries when no blend is set; anything toggles it.
-    Gapless,
-    /// Manual skips blend for a second instead of breathing.
-    BlendSkips,
-    /// Pause and resume ride a short ramp instead of landing mid-wave.
-    PauseFade,
-    /// The queue and the place in it come back on launch; anything
-    /// toggles it (contract clause 39).
-    ResumeQueue,
-    /// The root row that opens the logs group.
-    LogsMenu,
-    /// Whether the debug log is written at all; anything toggles it.
-    LogWrite,
-    /// How loud the debug log is; ← and → walk it, Enter steps it up.
-    LogLevel,
-    /// Opens the in-app viewer on the current log file.
-    ViewLog,
-}
-
-/// The in-app log viewer: a tail of what has been captured, refreshed
-/// while open. Its source is the in-memory ring, so it reads the same
-/// whether or not a file is being written — the label just says which of
-/// those is true.
-///
-/// Times come from [`crate::clock`], never `std::time::Instant`: std's
-/// `now()` panics on wasm32-unknown-unknown, and this is drawing code the
-/// browser build compiles and runs (PR #5 review).
-pub struct LogView {
-    pub source: String,
-    pub lines: Vec<String>,
-    pub scroll: usize,
-    /// Stick to the end as new lines arrive, until the user scrolls away;
-    /// `G` re-attaches.
-    pub follow: bool,
-    refreshed: crate::clock::Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,21 +161,6 @@ impl From<Repeat> for crate::advance::Loop {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InputMode {
-    Normal,
-    Editing,
-    /// A modal overlay is up and owns the keyboard. Its own bindings apply,
-    /// so a letter that means "previous track" outside it can mean something
-    /// else inside without the two fighting.
-    Panel,
-    /// The full-screen now-playing view. Unlike [`InputMode::Panel`] this is a
-    /// *view*, not a modal: it claims the arrows for its own tabs and falls
-    /// through to the normal bindings for everything else, so play/pause,
-    /// skip, seek and volume keep working — and keep obeying `[keys]`.
-    Now,
-}
-
 /// A tab in the full-screen now-playing view.
 ///
 /// Deliberately not [`Tab`]: those are places to browse, these are things to
@@ -307,18 +194,10 @@ impl NowTab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Quit,
-    ToggleHelp,
-    CycleFocus,
-    SelectTab(usize),
     Up,
     Down,
     PageUp,
     PageDown,
-    HalfPageUp,
-    HalfPageDown,
-    First,
-    Last,
     Activate,
     Back,
     AddToQueue,
@@ -333,20 +212,13 @@ pub enum Action {
     PlayPause,
     NextTrack,
     PrevTrack,
-    SeekForward,
-    SeekBackward,
-    /// Coarse seek — the same idea shifted, for tracks where five seconds is
-    /// not a useful unit.
-    SeekForwardFar,
-    SeekBackwardFar,
     /// Put the cursor back on the track that's playing.
     JumpToPlaying,
-    ToggleNowPlaying,
     NowTabNext,
     NowTabPrev,
     /// One of the full-screen view's tabs, by position among the visible
-    /// ones — the same rule the browser's numbers follow, so they stay 1..n
-    /// with no gaps whichever tabs this track and this server allow.
+    /// ones, so they stay 1..n with no gaps whichever tabs this track and
+    /// this server allow.
     SelectNowTab(usize),
     /// ←/→ in the full-screen view, offered to whichever tab is in front.
     /// Auto-DJ takes them to adjust the row under the cursor; the rest have
@@ -357,8 +229,6 @@ pub enum Action {
     /// was different. Navigation is the numbers now.
     NowLeft,
     NowRight,
-    VolumeUp,
-    VolumeDown,
     RemoveFromQueue,
     ClearQueue,
     ToggleRepeat,
@@ -369,8 +239,10 @@ pub enum Action {
     /// empty-state buttons and chooser send these.
     DjSurprise,
     DjPick,
-    /// `J` — open the Sonic Path tab aimed at the highlighted track.
-    StartJourney,
+    /// Space in one of Auto DJ's pickers and on its opening question: the
+    /// row in hand is ticked, or Remember. Not [`Action::PlayPause`], which
+    /// a button and a remote send too, and which means the music alone.
+    PickerToggle,
     StartSearch,
     StartFilter,
     CycleViz,
@@ -391,15 +263,9 @@ pub enum Entry {
     Node { label: String, node: LibraryNode },
     /// A row in the search-class menu: what it matched on, and how many.
     Search { label: String, detail: String, node: SearchNode },
-    /// A step deeper into Discover. `detail` is the dim right-hand column —
-    /// how close, how much the guess rests on, what it sounds like.
-    Discover { label: String, detail: String, node: DiscoverNode },
-    /// A row in the Settings tab: a drill into a settings group, or a live
-    /// value. `detail` carries the current value and its meaning.
-    Setting { label: String, detail: String, row: SettingRow },
     /// A row in the Sonic Path tab — a chosen end, a length, or a thing to
-    /// do with the path. Same shape as [`Entry::Setting`] and for the same
-    /// reason: a label on the left, what it is set to on the right.
+    /// do with the path: a label on the left, what it is set to on the
+    /// right.
     Sonic { label: String, detail: String, row: SonicRow },
     Track { label: String, track: Box<Track> },
 }
@@ -414,8 +280,6 @@ impl Entry {
             Entry::Dir { label, .. } => label,
             Entry::Node { label, .. } => label,
             Entry::Search { label, .. } => label,
-            Entry::Discover { label, .. } => label,
-            Entry::Setting { label, .. } => label,
             Entry::Sonic { label, .. } => label,
             Entry::Track { label, .. } => label,
         }
@@ -524,6 +388,18 @@ pub struct Trail {
     pub chosen: usize,
 }
 
+/// A folder asked for that did not come, and the one Files is in again since
+/// (see [`App::undo_browse`]).
+#[derive(Debug)]
+struct Undone {
+    asked: String,
+    at: String,
+    /// It has not come from there twice in a row.
+    twice: bool,
+    /// The rows that were put back have been used.
+    used: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Pane {
     pub entries: Vec<Entry>,
@@ -564,6 +440,30 @@ impl Pane {
         // Every reply lands here, so this is the one place that has to
         // remember to stop the spinner.
         self.loading = false;
+    }
+
+    /// Whether it has a row at all, shown or not by the filter.
+    fn has_rows(&self) -> bool {
+        !self.all().is_empty()
+    }
+
+    /// The listing, taken off the pane as a column keeps it: whole, not the
+    /// narrowed view of it. A filter is a way of finding one row, and once it
+    /// has been found the rest of the folder is the context worth having —
+    /// which also means coming back out is a list with nothing hidden and no
+    /// filter left over to explain. `None` where there is no row at all.
+    fn lift(&mut self) -> Option<Trail> {
+        let chosen = self.state.selected().unwrap_or(0);
+        let shown = std::mem::take(&mut self.entries);
+        let (entries, chosen) = match self.unfiltered.take() {
+            Some(all) => {
+                let row = shown.get(chosen).and_then(|picked| all.iter().position(|entry| entry == picked));
+                (all, row.unwrap_or(0))
+            }
+            None => (shown, chosen),
+        };
+        self.filter.clear();
+        (!entries.is_empty()).then_some(Trail { entries, chosen })
     }
 
     /// Put the cursor on the first row worth being on: not "..", so entering
@@ -684,18 +584,6 @@ impl Pane {
         self.state.select(Some((current + delta).clamp(0, last) as usize));
     }
 
-    pub fn select_first(&mut self) {
-        if !self.entries.is_empty() {
-            self.state.select(Some(0));
-        }
-    }
-
-    pub fn select_last(&mut self) {
-        if !self.entries.is_empty() {
-            self.state.select(Some(self.entries.len() - 1));
-        }
-    }
-
     /// Every playable row, plus where `selected` sits among them — used to
     /// enqueue a whole directory starting at the highlighted track.
     pub fn tracks_with_offset(&self) -> (Vec<Track>, usize) {
@@ -731,25 +619,45 @@ pub struct Origin {
     pub peer: Option<i64>,
 }
 
+impl Origin {
+    /// Whether both name one library: the same server, and the same peer of it
+    /// or none.
+    fn same_as(&self, other: &Origin) -> bool {
+        crate::config::same_server(&self.server, &other.server) && self.peer == other.peer
+    }
+}
+
 /// Drop the oldest entry of a full cache that nothing pinned needs — or
 /// nothing, when every entry is pinned. A name the map no longer holds (an
 /// unanswered ask gave its slot back) is forgotten on the way. Hands back
 /// what went, so a caller shedding several knows when to stop.
-fn evict_oldest<T>(
-    map: &mut HashMap<String, T>,
-    order: &mut VecDeque<String>,
-    pinned: &HashSet<&str>,
-) -> Option<(String, T)> {
+///
+/// The covers go by their file's name and the shapes by song and server
+/// ([`SeedKey`]), so what a key is, is the cache's own affair. `Q` is what
+/// a pinned one is looked up by, as in a map's own `get`.
+fn evict_oldest<K, Q, T>(
+    map: &mut HashMap<K, T>,
+    order: &mut VecDeque<K>,
+    pinned: &HashSet<&Q>,
+) -> Option<(K, T)>
+where
+    K: std::borrow::Borrow<Q> + Eq + std::hash::Hash,
+    Q: Eq + std::hash::Hash + ?Sized,
+{
     // Every key is in the order, once, so the two lengths agree exactly
     // when the order holds no forgotten names — the usual case, now that
     // a given-back slot takes its name with it — and then a claim need not
     // sweep the whole order first (performance audit #101).
     if order.len() != map.len() {
-        order.retain(|name| map.contains_key(name));
+        order.retain(|name| map.contains_key::<K>(name));
     }
-    let at = order.iter().position(|name| !pinned.contains(name.as_str()))?;
+    let at = order.iter().position(|name| {
+        let name: &Q = <K as std::borrow::Borrow<Q>>::borrow(name);
+        !pinned.contains(name)
+    })?;
     let name = order.remove(at)?;
-    let value = map.remove(&name)?;
+    // Its kind is said, as above: left open, the bound has it taken for a `Q`.
+    let value = map.remove::<K>(&name)?;
     Some((name, value))
 }
 
@@ -762,15 +670,19 @@ fn evict_oldest<T>(
 /// past the cap for the rest of the session (performance audit #90).
 /// Dropping it instead would re-ask, every frame, for a cover still on
 /// screen.
-fn file_answer<'p, T>(
-    map: &mut HashMap<String, T>,
-    order: &mut VecDeque<String>,
-    name: String,
+fn file_answer<'p, K, Q, T>(
+    map: &mut HashMap<K, T>,
+    order: &mut VecDeque<K>,
+    name: K,
     value: T,
-    pinned: impl FnOnce() -> HashSet<&'p str>,
-) -> Vec<(String, T)> {
+    pinned: impl FnOnce() -> HashSet<&'p Q>,
+) -> Vec<(K, T)>
+where
+    K: std::borrow::Borrow<Q> + Eq + std::hash::Hash + Clone,
+    Q: Eq + std::hash::Hash + ?Sized + 'p,
+{
     let mut evicted = Vec::new();
-    if let Some(slot) = map.get_mut(&name) {
+    if let Some(slot) = map.get_mut::<K>(&name) {
         *slot = value;
         return evicted;
     }
@@ -808,7 +720,11 @@ fn main_commands(effects: &[Effect]) -> Vec<AudioCmd> {
 /// doubling to a minute. Without it a failing cover was re-asked every
 /// other frame — a 300x90 wall of them was ~500 requests a second at a
 /// server answering 500 (performance audit #89).
-fn backing_off(retry: &HashMap<String, TunnelRetry>, name: &str) -> bool {
+fn backing_off<K, Q>(retry: &HashMap<K, TunnelRetry>, name: &Q) -> bool
+where
+    K: std::borrow::Borrow<Q> + Eq + std::hash::Hash,
+    Q: Eq + std::hash::Hash + ?Sized,
+{
     retry
         .get(name)
         .is_some_and(|r| r.failed_at.elapsed() < tunnel_retry_delay(r.failures.min(TUNNEL_RETRY_LONG_AFTER)))
@@ -819,11 +735,11 @@ fn backing_off(retry: &HashMap<String, TunnelRetry>, name: &str) -> bool {
 /// name again, and a cover failing every other frame used to leave a name
 /// behind each time — ~90 MB an hour for one wall page, never returned
 /// (performance audit #89).
-fn give_back<T>(
-    map: &mut HashMap<String, T>,
-    order: &mut VecDeque<String>,
-    retry: &mut HashMap<String, TunnelRetry>,
-    name: String,
+fn give_back<K: Eq + std::hash::Hash, T>(
+    map: &mut HashMap<K, T>,
+    order: &mut VecDeque<K>,
+    retry: &mut HashMap<K, TunnelRetry>,
+    name: K,
 ) {
     if map.remove(&name).is_some()
         && let Some(at) = order.iter().rposition(|held| *held == name)
@@ -845,7 +761,7 @@ const RETRY_KEPT: usize = 4 * ART_CACHE_CAP;
 const RETRY_STALE: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// One more failure on `name`'s ladder.
-fn climb(retry: &mut HashMap<String, TunnelRetry>, name: String) {
+fn climb<K: Eq + std::hash::Hash>(retry: &mut HashMap<K, TunnelRetry>, name: K) {
     let now = crate::clock::Instant::now();
     // Swept each time the ladder has grown by another bound's worth, so
     // an outage's run of fresh failures pays one sweep per thousand names
@@ -891,14 +807,6 @@ fn pinned_art<'v>(queue: &'v Queue, now_playing: Option<&'v Track>, view: &'v Ar
         .chain(view.wall.iter().map(String::as_str))
         .chain(view.sheet.as_deref())
         .collect()
-}
-
-/// The shapes eviction must leave alone: the playing track's, drawn under
-/// the playhead, and the one fetched ahead for what plays next. Not every
-/// queue row's, which let a long session grow the cache one track at a
-/// time past its cap (performance audit #91).
-fn pinned_shapes<'v>(now_playing: Option<&'v Track>, next: Option<&'v Queued>) -> HashSet<&'v str> {
-    now_playing.map(|t| t.filepath.as_str()).into_iter().chain(next.map(|item| item.filepath.as_str())).collect()
 }
 
 /// One batch of cover claims: the pinned set is built by the first claim
@@ -1189,6 +1097,88 @@ pub struct DirectState {
     /// The ticket the peer refused at the handshake, or that its wall
     /// answered 401 to: not dialled again; the next ask is a re-mint.
     pub refused: Option<String>,
+    /// The peer's tunnel was connected since the ticket in hand came: refused
+    /// after that, the next is asked for at once, and else after the gap.
+    pub taken: bool,
+}
+
+/// The rooms whose answers are the browsed server's: what one waits for when
+/// a guest ticket lapses is asked again (contract clause 27).
+const ASKING_ROOMS: [Tab; 3] = [Tab::Files, Tab::Library, Tab::Search];
+
+/// How often in a row the rooms are asked again after a renewal, with nothing
+/// answered between: a peer that takes each new ticket for the session's move
+/// and refuses it for the read would have its parent mint for ever.
+const RENEWALS_IN_A_ROW: u8 = 2;
+
+/// What waits for an answer of its own, beside the rooms that ask for their
+/// lists: the path and why there is none, Discover's halves, and what Peer
+/// recs asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Asked {
+    Path,
+    /// Why there is no path, or nothing to discover: one question.
+    Reason,
+    Taste,
+    TastePeers,
+    Recs,
+    RecsPoll,
+    /// A sheet's job, read again.
+    RecsJob,
+    /// A sheet's Get it.
+    RecsStart,
+    RecsPreview,
+}
+
+impl Asked {
+    const ALL: [Asked; 9] = [
+        Asked::Path,
+        Asked::Reason,
+        Asked::Taste,
+        Asked::TastePeers,
+        Asked::Recs,
+        Asked::RecsPoll,
+        Asked::RecsJob,
+        Asked::RecsStart,
+        Asked::RecsPreview,
+    ];
+
+    /// Which of them waits for what `cmd` asks.
+    fn of(cmd: &ApiCmd) -> Option<Asked> {
+        use crate::api::peer_recs_door::PeerRecsCmd;
+        Some(match cmd {
+            ApiCmd::Journey { .. } => Asked::Path,
+            ApiCmd::DiscoveryProbe => Asked::Reason,
+            ApiCmd::Taste { part: TastePart::Main, .. } => Asked::Taste,
+            ApiCmd::Taste { part: TastePart::Peers, .. } => Asked::TastePeers,
+            ApiCmd::PeerRecs { cmd, .. } => match cmd {
+                PeerRecsCmd::Taste { .. } => Asked::Recs,
+                PeerRecsCmd::Peers { .. } => Asked::RecsPoll,
+                PeerRecsCmd::Job { .. } => Asked::RecsJob,
+                PeerRecsCmd::Start { .. } => Asked::RecsStart,
+                PeerRecsCmd::Preview { .. } => Asked::RecsPreview,
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+}
+
+/// What is known of the asks when a 401 comes, which names the token refused
+/// and no ask. The rooms' by [`ASKING_ROOMS`]' order.
+#[derive(Debug, Clone, Default)]
+struct RoomAsks {
+    /// The token the session had as each room last asked: with another since,
+    /// a 401 to one it has left may be that ask's.
+    tokens: [Option<String>; 3],
+    /// The rooms that wait through a renewal, to be asked again once the
+    /// session has moved. One counts only while its room still waits.
+    lapsed: [bool; 3],
+    /// Renewals the rooms were asked again after, with no answer since.
+    renewals: u8,
+    /// The token the session had as each of the others last asked. They are
+    /// not asked again: a 401 ends what went out with the token it refuses.
+    others: HashMap<Asked, Option<String>>,
 }
 
 /// Whether a ticket is past the point of asking for the next one: expired,
@@ -1209,7 +1199,8 @@ pub(crate) fn ticket_stale(ticket: &crate::api::types::DirectTicket, now: std::t
 }
 
 /// A tunnel's failed dials, for the ladder — and a cover's or a shape's
-/// failed fetches, spaced by the same rungs.
+/// failed fetches, and the moves of a peer's session, spaced by the same
+/// rungs.
 #[derive(Debug, Clone)]
 pub struct TunnelRetry {
     pub failed_at: crate::clock::Instant,
@@ -1529,20 +1520,6 @@ impl Queue {
             Some(cur) => Some(cur - 1),
         }
     }
-
-    // The cursor, not playback: these move what Enter and `d` act on.
-
-    pub fn select_first(&mut self) {
-        if !self.items.is_empty() {
-            self.state.select(Some(0));
-        }
-    }
-
-    pub fn select_last(&mut self) {
-        if !self.items.is_empty() {
-            self.state.select(Some(self.items.len() - 1));
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1568,9 +1545,8 @@ pub struct Message {
 
 // Auto-DJ lives in `autodj` (audit #57) — named for what it does, since `dj`
 // is already the crate's Camelot/BPM helpers. The Sonic Path tab, which used
-// to share that file as an overlay, is `sonic`. The way in — the connect
-// screen, and the [`Session`] it produces — lives in `session` (audit #56),
-// re-exported so every caller keeps saying `app::ConnectForm`.
+// to share that file as an overlay, is `sonic`. The way in — the
+// [`Session`] and the flow that seats one — lives in `session` (audit #56).
 mod autodj;
 pub(crate) mod stats;
 mod track;
@@ -1596,9 +1572,8 @@ pub(crate) use taste::peer_recs;
 // go on naming them exactly as they did.
 use entries::*;
 pub use nav::Drill;
-pub use session::{CONNECT_METHODS, ConnectForm, ConnectStage, Session};
-// The GUI's Discover room names these; the browser shell has no room yet.
-#[cfg_attr(target_arch = "wasm32", allow(unused_imports))]
+pub use session::Session;
+// The GUI's Discover room names these.
 pub use taste::{
     TASTE_MAX_PINS, TasteLatch, TastePinRefusal, TasteRow, TasteSlot, TasteTab, TasteVerb,
 };
@@ -1676,6 +1651,9 @@ pub struct DjPanel {
     /// The genre chooser, when open over the tab: a list you toggle
     /// through needs the keyboard to itself.
     pub genres: Option<GenrePicker>,
+    /// The number of the newest ask for its list: an older one is of the
+    /// other kind, or of a server that the DJ has left.
+    pub genres_seq: u64,
     /// The sources chooser (clause 42), when open — the same shape.
     pub sources: Option<GenrePicker>,
     /// Preview's picks, and what the pool looked like.
@@ -1690,6 +1668,7 @@ impl Default for DjPanel {
             rows: DjPanel::rows_for(&dj::Settings::default(), None, false),
             row: 0,
             genres: None,
+            genres_seq: 0,
             sources: None,
             sample: Vec::new(),
             sample_pending: false,
@@ -1774,32 +1753,15 @@ impl DjPanel {
 pub enum Capture {
     /// One end of a Sonic Path.
     Sonic(SonicSide),
-    /// The full-screen Discover panel's seed: what to look around from,
-    /// which is how you ask about a track without playing it.
-    Discover,
     /// Auto DJ's opening song, chosen from the library (auto-dj contract,
     /// clause 4): the DJ switches on when the row lands, not before.
     DjSeed,
     /// A song for the GUI's Discover room to start from (discovery-page
-    /// contract, clauses 14 and 21) — its own, never `Discover`, which is
-    /// the TUI's.
+    /// contract, clauses 14 and 21).
     TasteSeed,
     /// A song for one of Auto DJ's seed lists, from the Seeds sheet's Add
     /// song (auto-dj contract, clause 65).
     Seeds(SeedList),
-}
-
-impl Capture {
-    /// What the banner along the foot calls it.
-    pub fn shout(self) -> &'static str {
-        match self {
-            Capture::Sonic(side) => side.shout(),
-            Capture::Discover => "SEED",
-            Capture::DjSeed => "OPENER",
-            Capture::TasteSeed => "SEED",
-            Capture::Seeds(_) => "SEED",
-        }
-    }
 }
 
 /// Which end of the path a row or an armed picker is about.
@@ -1816,19 +1778,10 @@ impl SonicSide {
             SonicSide::End => "End song",
         }
     }
-
-    /// How the arming banner names it — shouted, because the banner is the
-    /// only thing on screen saying why Enter is not doing its usual job.
-    pub fn shout(self) -> &'static str {
-        match self {
-            SonicSide::Start => "START",
-            SonicSide::End => "END",
-        }
-    }
 }
 
-/// Where the Sonic Path tab is in its own little hierarchy. Mirrors
-/// [`SettingsNode`]: a root list of rows, and one drill-in per end.
+/// Where the Sonic Path tab is in its own little hierarchy: a root list of
+/// rows, and one drill-in per end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SonicNode {
     /// Picking the two ends and a length, or looking at the path that came
@@ -1898,13 +1851,6 @@ pub struct SonicPath {
     /// the panel rather than flashed in the footer: it is the state of what
     /// is on screen, not news.
     pub note: Option<String>,
-    /// Whether either end has ever been set or cleared here.
-    ///
-    /// Not `start.is_none() && end.is_none()`: that is also the state you
-    /// get by clearing the only end you had chosen, so seeding on it filled
-    /// the panel straight back in — the one thing the seeding promises not
-    /// to do. Cleared by "Start over", which is a pristine panel again.
-    pub touched: bool,
     /// A build answered 403 and the ping is being re-read to find out why —
     /// the route deliberately says "switched off" and "nothing scanned yet"
     /// the same way, so no reason is named until the probe comes back. The
@@ -1944,7 +1890,6 @@ impl Default for SonicPath {
             pending: false,
             fetched: false,
             note: None,
-            touched: false,
             probe: false,
             empty: SonicEmpty::Plain,
         }
@@ -1960,7 +1905,6 @@ impl SonicPath {
     }
 
     pub(crate) fn set_side(&mut self, side: SonicSide, track: Option<Track>) {
-        self.touched = true;
         match side {
             SonicSide::Start => self.start = track,
             SonicSide::End => self.end = track,
@@ -1996,14 +1940,26 @@ pub struct NowDiscover {
     /// about a track that has since finished, and the panel is already
     /// showing the next one's wait.
     pub seed: String,
+    /// The token it was asked with: a 401 to that one is the end of it, a
+    /// 401 to another server's is not.
+    token: Option<String>,
     pub tracks: Vec<crate::api::types::SimilarTrack>,
     pub pending: bool,
+    /// The look came to nothing: no answer, or none that is the server's
+    /// word on the song. It stands until the tab is left, and the tab
+    /// opened again asks again.
+    pub failed: bool,
     /// Why the list is short or empty, in the server's own words — an
     /// unanalysed track, a library with nothing close, discovery switched
     /// off. Kept here rather than flashed in the footer: it describes what
     /// is on screen.
     pub note: Option<String>,
 }
+
+/// What the Similar tab says of a look nobody answered. Not the empty list's
+/// words: "nothing close in your library" is the server's answer, and this
+/// is the absence of one. What went wrong is in the footer.
+pub(crate) const LOOK_LOST: &str = "that look didn't come back";
 
 /// Choosing which genres the filter applies to.
 #[derive(Clone, Debug, Default)]
@@ -2031,8 +1987,9 @@ struct AnnouncedNext {
     /// The playing row this pick is "next" relative to.
     for_current: usize,
     index: usize,
-    /// The track that was at `index` — how a queue edit shows up.
+    /// The track that was at `index`, and whose — how a queue edit shows up.
     filepath: String,
+    origin: Origin,
     url: String,
     hint: Option<f64>,
     /// The rules of the roll; either changing re-rolls it.
@@ -2072,6 +2029,53 @@ pub struct App {
     pub direct: std::collections::BTreeMap<String, DirectState>,
     /// The parents whose capability payload said `federationDirect`.
     pub direct_offered: std::collections::BTreeSet<String>,
+    /// The address each peer's own tunnel last came up at, by the peer's
+    /// identity. It outlasts `tunnels`: a session at a tunnel let go
+    /// meanwhile is no less at the peer's ([`App::session_on_peer_bridge`]).
+    peer_bridges: std::collections::BTreeMap<String, String>,
+    /// The guest token of the session's own Connect, the last one out, where
+    /// it goes over a peer's own tunnel.
+    connecting_direct: Option<String>,
+    /// The sign-in that the shell's form sent for the session is out
+    /// (`gui::servers::submit_form`): what comes of another server until it
+    /// is answered is not seated over it. The session is not `connecting`
+    /// meanwhile, and its room goes on saying that it is offline.
+    pub(crate) signing_in: bool,
+    /// The rooms' asks, for a guest ticket that lapses under them.
+    room_asks: RoomAsks,
+    /// Moves of a session's transport still out: the worker answers each with
+    /// a `Retargeted` or a `RetargetFailed`, in the order they were asked.
+    moves_out: u32,
+    /// How many of those were asked before the Connected that the session was
+    /// seated by last. That one says where it goes, to the worker too, and
+    /// what comes of them moves nothing ([`App::move_answered`]).
+    moves_void: u32,
+    /// The failures of the session's moves since one last landed, for the
+    /// ladder they are made again by ([`App::move_when_due`]). None too once
+    /// the session is another.
+    move_retry: Option<TunnelRetry>,
+    /// Whether the session was seated at a peer's own tunnel, by its Connected
+    /// or by its last move: with that tunnel let go, its port may be another's
+    /// ([`App::at_a_port_let_go`]).
+    seated_direct: bool,
+    /// The name the session's Connected came under. The worker knows the
+    /// session by it, whatever its server was renamed to since.
+    seated_as: String,
+    /// What the session's server is called once its parent lists it under
+    /// another number and the saved list has it no more under the session's,
+    /// until the session has gone over ([`App::renumbered`]).
+    session_name: Option<String>,
+    /// The server whose pairing code was found gone ([`App::begin`]). The
+    /// session names none from then on, and what it still holds is that one's.
+    unpaired: String,
+    /// The servers taken off the saved list in this run. The session stays on
+    /// one that it was on, or was on its way to; nothing it saves lists that
+    /// again. A code pasted for it does.
+    pub(crate) unlisted: std::collections::BTreeSet<String>,
+    /// The folder the next session seated opens at, where the shell knows
+    /// one: it reads the saved places, and says so just before the App hears
+    /// of a server it did not pick.
+    pub(crate) opens_at: Option<String>,
     /// Booted with `--bundled-server`: the installer's own server, which the
     /// servers room never offers to remove (contract clauses 50–58).
     pub bundled_server: Option<String>,
@@ -2092,14 +2096,6 @@ pub struct App {
     pub tunnel_hold: Option<String>,
     pub connected: bool,
     pub connecting: bool,
-    /// Whether this shell draws the App's own connect screen while no
-    /// session is up. The TUI does, and the keys typed into its fields
-    /// must not fire playback — so [`App::act`] routes everything there.
-    /// The GUI has forms of its own and shows the room's words instead, so
-    /// its transport stays live for the queue's rows from other servers
-    /// (multi-server contract, clauses 11 and 13); it switches this off.
-    pub connect_screen: bool,
-    pub connect: ConnectForm,
 
     pub tab: Tab,
     pub focus: Focus,
@@ -2142,7 +2138,7 @@ pub struct App {
     pub(crate) song_ranks: Option<HashMap<String, (u32, u32)>>,
     /// A mood re-ask still out ([`Self::switch_moods`]): the node the rows
     /// on screen were answered under, and the node asked for. Cleared by
-    /// the answer that lands and by a fresh room; consumed by an error, or
+    /// the answer that lands and by a fresh room; consumed by its failure, or
     /// by a drill from the rows still standing, which put the node back
     /// ([`Self::put_back_moods`]) — so Done with the same choice asks again,
     /// and Back finds those rows under their own filter.
@@ -2177,6 +2173,9 @@ pub struct App {
     /// A server's playlist names for the add-to-playlist picker
     /// (track-actions contract, clause 12).
     pub playlist_names: PlaylistNames,
+    /// The number of the newest ask for them: an older one is of another
+    /// song's picker, whose server may be another.
+    playlist_names_seq: u64,
     /// The rating writes out, for the latest-wins revert (clause 11).
     pub(crate) rating_writes: Vec<RatingWrite>,
     rating_seq: u64,
@@ -2191,20 +2190,6 @@ pub struct App {
     /// back in one response, so moving between them costs nothing.
     pub search_hits: Option<Box<crate::api::types::SearchResults>>,
     pub search_stack: Drill<SearchNode>,
-    /// Whether the queue is showing as the last column. It is the end of the
-    /// same chain -- artist, album, track, queued -- so it reads better as one
-    /// more column than as a separate pane that is always there.
-    pub queue_column: bool,
-    pub discover: Pane,
-    pub settings: Pane,
-    /// Breadcrumb through the Discover tab, mirroring `library_stack`.
-    pub discover_stack: Drill<DiscoverNode>,
- settings_stack: Drill<SettingsNode>,
-    /// The track every Discover view hangs off. Captured when a view is
-    /// opened so the list doesn't quietly re-anchor when the song changes.
-    pub discover_seed: Option<Track>,
-    /// The last artist list, kept so drilling into one of them costs nothing.
-    pub discover_artists: Vec<crate::api::types::SimilarArtist>,
     /// The full-screen view's own Discover panel, once it has asked.
     pub now_discover: Option<NowDiscover>,
     pub search: Pane,
@@ -2220,13 +2205,17 @@ pub struct App {
     /// result set has to name the search it belongs to.
     search_submitted: Option<String>,
     /// That query is out, neither answered nor failed. Not the pane's
-    /// `loading`: a drill into an artist lights that too, and a failure of
-    /// any pane's puts it out ([`App::search_phase`]).
+    /// `loading`, which a drill into an artist lights too
+    /// ([`App::search_phase`]).
     search_out: bool,
+    /// The number of the newest search asked. The same words may be out
+    /// twice, and only the newest ask's failure ends the wait.
+    pub(crate) search_seq: u64,
     /// The session generation: bumped whenever the browse state is shed
-    /// for another server, stamped on the library and search asks and
-    /// checked on their replies — a slow answer from the server the
-    /// session left never fills the new one's same-named list.
+    /// for another server, stamped on the folder, library and search asks
+    /// and checked on their replies — a slow answer from the server the
+    /// session left never fills the new one's same-named folder or list,
+    /// and its failure ends no wait of the new one's.
     session_gen: u64,
 
     pub queue: Queue,
@@ -2352,34 +2341,20 @@ pub struct App {
     /// Playback stays on it, the server is asked again every few seconds,
     /// and the row starts the moment it answers.
     pub stall: Option<Stall>,
-    /// The debug log's two switches, mirrored from crate::logging for the
-    /// Settings rows: whether anything is written, and how loud once it is.
-    /// `log_touched` is what lets quitting persist only choices actually
-    /// made here, not ones the environment forced.
-    pub log_write: bool,
-    pub log_level: crate::logging::Level,
-    /// Which of the two the user actually chose in this session's Settings,
-    /// tracked separately. One flag for both meant that nudging the level
-    /// in a session started with MSTREAM_LOG=1 also persisted `write =
-    /// true`, quietly turning on permanent disk logging nobody asked for
-    /// (PR #5 review).
-    log_write_touched: bool,
-    log_level_touched: bool,
-    /// The log viewer, while it is open — it owns the movement keys.
-    pub log_view: Option<LogView>,
-    /// How the Quick Connect tunnel is reaching the server, when this
-    /// session rides one. Fed by the worker's sampler; the header shows it
-    /// beside the session name. None outside tunnel sessions.
-    pub tunnel_path: Option<crate::quickconnect::TunnelPath>,
     /// How to walk the file browser back if the Browse in flight fails: the
-    /// path the click replaced, and whether it pushed a trail column on the
-    /// way in. A tunnel that flakes mid-browse otherwise left the navigation
-    /// standing — path one level deep, a phantom column beside a listing
-    /// that never changed — and every retry of the click stacked another
-    /// copy. Cleared by the listing that answers; consumed by the error
-    /// that doesn't. A late success for an undone path is dropped by the
-    /// listing handler's own path guard.
-    browse_undo: Option<(String, bool)>,
+    /// path it replaced, and that folder's rows where they are not the last
+    /// of the trail's columns, as the way in leaves them. A tunnel that
+    /// flakes mid-browse otherwise left the navigation standing — path one
+    /// level deep, a phantom column beside a listing that never changed —
+    /// and every retry of the click stacked another copy. Cleared by the
+    /// listing that answers; consumed by the failure of that ask. Back arms it
+    /// where no column is behind it, and keeps the rows it leaves here.
+    browse_undo: Option<(String, Option<Trail>)>,
+    /// The folder last walked back from. It may have been asked for twice, and
+    /// the first ask alone have failed: the folder comes then, and is taken
+    /// unless an action used the rows that were put back. Where it was Back
+    /// that asked, the next one starts from it ([`App::folder_above`]).
+    browse_undone: Option<Undone>,
     /// Where the last seek was told to land, so the next press builds on it,
     /// and whether the audio thread has said it is done with that seek. The
     /// position heard is stale while a seek is in flight: status refreshes a
@@ -2426,21 +2401,24 @@ pub struct App {
     /// server's 256 px copy rather than the original (performance audit
     /// #92): what the playing track asks for again at full size.
     art_small: HashSet<String>,
-    /// Track shapes fetched this session, keyed by filepath. `None` records
-    /// both "asked, nothing there" and "asked, still waiting" — the bar draws
-    /// the same either way, and the entry is what stops a second request.
+    /// Track shapes fetched this session, keyed by server and filepath.
+    /// `None` records both "asked, nothing there" and "asked, still waiting"
+    /// — the bar draws the same either way, and the entry is what stops a
+    /// second request.
     ///
     /// Keyed by filepath rather than by an art file, because a waveform
     /// belongs to one recording where a cover belongs to a whole album — so
-    /// this turns over faster than [`App::art`] does.
-    pub waveforms: HashMap<String, Option<Vec<u8>>>,
-    waveform_order: VecDeque<String>,
+    /// this turns over faster than [`App::art`] does. And by the server too:
+    /// a queue mixes servers (multi-server contract, clause 30), and two of
+    /// them can have different recordings under one path.
+    pub waveforms: HashMap<SeedKey, Option<Vec<u8>>>,
+    waveform_order: VecDeque<SeedKey>,
     /// Covers and shapes whose last ask went unanswered, and how often:
     /// what the tunnels' ladder spaces the next ask by (performance audit
     /// #89). Beside the caches rather than in them, so the slot a failure
     /// gave back still reads as a gap to everything that draws.
     pub(crate) art_retry: HashMap<String, TunnelRetry>,
-    waveform_retry: HashMap<String, TunnelRetry>,
+    waveform_retry: HashMap<SeedKey, TunnelRetry>,
     /// What the terminal can draw as pixels rather than characters, and the
     /// cover encoded for it. Starts off and is only ever turned on by the
     /// real binary against a real terminal — a test, a replay run and the
@@ -2480,14 +2458,6 @@ pub struct App {
     /// normal key still means what it meant, so `space`, `n` and the seek keys
     /// keep working while you are looking at it.
     pub fullscreen: bool,
-    /// Which frame the spinner is on. Advanced by the event loop against a
-    /// wall clock rather than counted per draw, so it turns at one speed
-    /// whether the app is idle or flooded — and stays still under test.
-    pub spinner: usize,
-    /// Whether the last frame drew the spinner: a turn of it is a frame to
-    /// draw, and with none on screen it is not (performance audit #102).
-    /// Set by the drawing, which holds the App only to read it.
-    pub spinner_shown: std::cell::Cell<bool>,
     pub now_tab: NowTab,
     /// Cursor for whichever now-playing tab is not the queue. The Queue tab
     /// keeps using the queue's own selection, so `d` there removes the row you
@@ -2501,11 +2471,6 @@ pub struct App {
     pub now_offset: usize,
 
     pub message: Option<Message>,
-    pub show_help: bool,
-    pub should_quit: bool,
-    /// The bindings in force. Held here rather than looked up globally so the
-    /// help screen and the key handler can never disagree about them.
-    pub keymap: Keymap,
 }
 
 impl App {
@@ -2530,6 +2495,19 @@ impl App {
             tunnel_wait: None,
             direct: Default::default(),
             direct_offered: Default::default(),
+            peer_bridges: Default::default(),
+            connecting_direct: None,
+            signing_in: false,
+            room_asks: RoomAsks::default(),
+            moves_out: 0,
+            moves_void: 0,
+            move_retry: None,
+            seated_direct: false,
+            seated_as: String::new(),
+            session_name: None,
+            unpaired: String::new(),
+            unlisted: Default::default(),
+            opens_at: None,
             bundled_server: None,
             resume_queue: true,
             resume_spot: None,
@@ -2537,8 +2515,6 @@ impl App {
             tunnel_hold: None,
             connected: false,
             connecting: false,
-            connect_screen: true,
-            connect: ConnectForm::default(),
             tab: Tab::Files,
             focus: Focus::Browser,
             path: String::new(),
@@ -2558,19 +2534,13 @@ impl App {
             genre_list: None,
             track_info: None,
             playlist_names: PlaylistNames::Unasked,
+            playlist_names_seq: 0,
             rating_writes: Vec::new(),
             rating_seq: 0,
             rated_at: HashMap::new(),
             info_asked: HashMap::new(),
             search_hits: None,
             search_stack: Drill::new(SearchNode::Root),
-            queue_column: false,
-            discover: Pane::default(),
-            discover_stack: Drill::new(DiscoverNode::Root),
-            settings: Pane::default(),
-            settings_stack: Drill::new(SettingsNode::Root),
-            discover_seed: None,
-            discover_artists: Vec::new(),
             now_discover: None,
             search: Pane::default(),
             query: String::new(),
@@ -2579,6 +2549,7 @@ impl App {
             search_summary: None,
             search_submitted: None,
             search_out: false,
+            search_seq: 0,
             session_gen: 0,
             queue: Queue::default(),
             capabilities: Default::default(),
@@ -2617,12 +2588,7 @@ impl App {
             probing: None,
             stall: None,
             browse_undo: None,
-            log_write: crate::logging::writing(),
-            log_level: crate::logging::level(),
-            log_write_touched: false,
-            log_level_touched: false,
-            log_view: None,
-            tunnel_path: None,
+            browse_undone: None,
             seek_goal: None,
             volume: 1.0,
             crossfade: 0.0,
@@ -2649,49 +2615,18 @@ impl App {
             cover_pane: Default::default(),
             heard: Default::default(),
             fullscreen: false,
-            spinner: 0,
-            spinner_shown: std::cell::Cell::new(false),
             now_tab: NowTab::Queue,
             now_scroll: 0,
             now_offset: 0,
             message: None,
-            show_help: false,
-            should_quit: false,
-            keymap: Keymap::default(),
         };
-        // A tunnel identity is not an address: it can't be typed, edited or
-        // connected to directly, so it stays out of both the endpoint and the
-        // form until dialling turns it into a loopback URL.
+        // A tunnel identity is not an address: it can't be connected to
+        // directly, so it stays out of the endpoint until dialling turns it
+        // into a loopback URL.
         if crate::quickconnect::is_tunnel_id(&app.session.server_id) {
             app.session.server.clear();
-        } else {
-            // Prefill only a server we actually know — a saved session, or one
-            // passed on the command line. Guessing localhost just means the
-            // first thing a new user does is delete it.
-            app.connect.server = server.unwrap_or_default();
         }
         app
-    }
-
-    /// Apply the `[keys]` section. Anything wrong with it is reported on the
-    /// first screen rather than thrown, because a mistyped binding should
-    /// cost you that binding and nothing else.
-    pub fn with_keys(
-        mut self,
-        overrides: &std::collections::BTreeMap<String, Vec<String>>,
-    ) -> Self {
-        if overrides.is_empty() {
-            return self;
-        }
-        let (keymap, warnings) = Keymap::default().with_overrides(overrides);
-        self.keymap = keymap;
-        if let Some(first) = warnings.first() {
-            self.error(match warnings.len() {
-                1 => first.clone(),
-                n => format!("{first} (and {} more)", n - 1),
-            });
-        }
-        self
     }
 
     /// Supply the pairing code for a remembered tunnel server, which is what
@@ -2793,28 +2728,6 @@ impl App {
         effects
     }
 
-    pub fn input_mode(&self) -> InputMode {
-        if !self.connected
-            || self.editing_query
-            || self.filtering
-            || self.sonic_playlist_name.is_some()
-            || self.dj_keyword.is_some()
-        {
-            InputMode::Editing
-        } else if self.dj_panel.genres.is_some()
-            || self.dj_panel.sources.is_some()
-            || self.dj_chooser.is_some()
-        {
-            // The DJ's choosers are modals drawn over either screen, so they
-            // own the keyboard there.
-            InputMode::Panel
-        } else if self.fullscreen {
-            InputMode::Now
-        } else {
-            InputMode::Normal
-        }
-    }
-
     /// The now-playing tabs this session can actually fill. Lyrics turns on
     /// the track rather than the server, so the strip changes shape as the
     /// queue moves — which is why nothing may assume its own tab still exists.
@@ -2870,9 +2783,7 @@ impl App {
             Tab::Files => &self.files,
             Tab::Library => &self.library,
             Tab::Search => &self.search,
-            Tab::Discover => &self.discover,
             Tab::SonicPath => &self.sonic_pane,
-            Tab::Settings => &self.settings,
         }
     }
 
@@ -2881,9 +2792,7 @@ impl App {
             Tab::Files => &mut self.files,
             Tab::Library => &mut self.library,
             Tab::Search => &mut self.search,
-            Tab::Discover => &mut self.discover,
             Tab::SonicPath => &mut self.sonic_pane,
-            Tab::Settings => &mut self.settings,
         }
     }
 
@@ -2932,13 +2841,25 @@ impl App {
                 continue;
             }
             let tab = match effect {
-                Effect::Api(ApiCmd::Browse(_)) => Tab::Files,
+                Effect::Api(ApiCmd::Browse { .. }) => Tab::Files,
                 Effect::Api(ApiCmd::Library { dest, .. }) => *dest,
                 Effect::Api(ApiCmd::Search { .. }) => Tab::Search,
-                Effect::Api(ApiCmd::Discover { .. }) => Tab::Discover,
+                // The others say themselves that they wait: noted of them is
+                // the token alone.
+                Effect::Api(cmd) => {
+                    if let Some(asked) = Asked::of(cmd) {
+                        self.room_asks.others.insert(asked, self.session.token.clone());
+                    }
+                    continue;
+                }
                 _ => continue,
             };
             self.pane_for_mut(tab).loading = true;
+            // What the room waited for before is behind it.
+            if let Some(room) = ASKING_ROOMS.iter().position(|asking| *asking == tab) {
+                self.room_asks.lapsed[room] = false;
+                self.room_asks.tokens[room] = self.session.token.clone();
+            }
         }
     }
 
@@ -2991,64 +2912,106 @@ impl App {
         self.path.trim_matches('/') == self.browser_root()
     }
 
+    /// Whether anything is further out than the folder Files is in. With none
+    /// named, Files is at the list of the libraries, or the server's first
+    /// folder is still to come; where neither came, the top is further out.
+    fn files_further_out(&self) -> bool {
+        let named = !self.path.trim_matches('/').is_empty();
+        let none_came = || self.connected && !self.files.loading && !self.files.has_rows();
+        !self.at_browser_root() && (named || none_came())
+    }
+
+    /// The folder that Back asks for: the one above the folder Files is in.
+    /// Where Back asked from there in vain it is that one once more, for the
+    /// line may have failed and not the folder; and the one above it after
+    /// that, for it can be gone for good: asked for at every press, it let
+    /// nobody out. Pressed twice before anything answered, it asked for the
+    /// second one last, and that one is asked for again.
+    fn folder_above(&self) -> String {
+        let last = self.browse_undone.as_ref().filter(|last| last.at == self.path && !last.asked.starts_with(&last.at));
+        let from = match last {
+            Some(last) if !last.twice => return last.asked.clone(),
+            Some(last) => &last.asked,
+            None => &self.path,
+        };
+        let above = from.trim_matches('/').rsplit_once('/').map(|(above, _)| above);
+        // The column behind a library is the list of them, whose name is none
+        // of theirs: a row of it can be opened after a sign-in that sees one
+        // library alone, which is the top from then on.
+        let top = if self.files.trail.is_empty() { self.browser_root() } else { "" };
+        above.unwrap_or(top).to_string()
+    }
+
     /// Whether Files' back has somewhere to go: a folder below the browse
     /// root — a one-library server's top is its library, where back did
     /// nothing — or a trail column, which back drains even at the root
     /// ([`App::go_back`]). The browse bar draws back only then.
     pub(crate) fn files_has_back(&self) -> bool {
-        let path = self.path.trim_matches('/');
-        (!path.is_empty() && path != self.browser_root()) || !self.files.trail.is_empty()
+        self.files_further_out() || !self.files.trail.is_empty()
     }
 
-    /// A request that failed answers nothing, so nothing calls `Pane::set` and
-    /// nothing would otherwise stop the spinner. A stuck spinner is a worse
-    /// lie than an empty list.
+    /// Every wait there is, put out: the session is over, or did not come, and
+    /// nothing asked of it is answered now. A request that fails ends its own
+    /// alone ([`Self::ask_failed`]). A stuck spinner is a worse lie than an
+    /// empty list.
     fn clear_pending(&mut self) {
+        self.clear_session_waits();
+        self.clear_keep_waits();
+    }
+
+    /// The same for a 401 that does not end the session, and only for what was
+    /// asked with the token it refuses: one the session has left, or a guest's.
+    /// Another server's says nothing of what waits here. The rooms wait on
+    /// either way. So does Keep a copy, which asks the parent with the token
+    /// saved for it, unless that is the one refused.
+    fn clear_refused(&mut self, refused: &Option<String>) {
+        self.keep_refused(refused);
+        for asked in Asked::ALL {
+            // With no session up the worker still asks by the last one, whose
+            // token is forgotten here.
+            if !self.connected || self.room_asks.others.get(&asked) == Some(refused) {
+                self.end_wait(asked);
+            }
+        }
+    }
+
+    /// Every wait on the browsed server put out.
+    fn clear_session_waits(&mut self) {
         for tab in Tab::ALL {
             self.pane_for_mut(tab).loading = false;
         }
         // Not a search's: its failure comes under its own words, so the one
         // still out is still waited for.
         self.search.loading = self.search_phase() == SearchPhase::Out;
-        // The Sonic Path tab keeps its own wait, since what it is waiting for
-        // is a path rather than a listing — and a wait nothing will answer
-        // leaves the tab saying "plotting…" for the rest of the session.
-        if self.sonic.pending {
-            self.sonic.pending = false;
-            self.sonic.fetched = true;
-            self.refresh_sonic_rows();
+        for asked in Asked::ALL {
+            self.end_wait(asked);
         }
-        // And its probe of why the path is off: a ping that failed leaves
-        // an "asking the server why…" nothing will answer.
-        if self.sonic.probe {
-            self.sonic.probe = false;
-            self.refresh_sonic_rows();
-        }
-        // The Discover room's probe and its parts, for the same reason —
-        // and its plug-ins' asks.
-        self.clear_taste_waits();
-        self.clear_keep_waits();
-        // The Peer recs room's asking flags only: a door ask with no
-        // session answers here, never on its own event.
-        self.clear_peer_recs_waits();
-        // So does the full-screen Discover panel. Its wait is only ever
-        // cleared by a matching reply, and `refresh_now_discover` will not
-        // re-ask while an entry for this seed exists — so an error left it
-        // spinning "looking…" until the track ended.
-        if let Some(shown) = self.now_discover.as_mut() {
-            if shown.pending {
-                shown.pending = false;
-                // Not the empty-list wording: "nothing close in your
-                // library" is the server's answer, and this is the absence
-                // of one. What actually went wrong is in the footer.
-                shown.note = Some("that look didn't come back".into());
+        // Not the full-screen Discover panel's: its look fails under its
+        // own name (`Event::DiscoverFailed`), and another ask's failure
+        // says nothing of an answer still to come. Nor Auto DJ's preview: it
+        // is always answered, a 401 too (`DjNote::PreviewFailed`).
+    }
+
+    /// `asked` is waited for no longer, where it was. A wait that nothing
+    /// will answer leaves its room saying "plotting…" or "asking…" for the
+    /// rest of the session.
+    fn end_wait(&mut self, asked: Asked) {
+        match asked {
+            // The Sonic Path tab keeps its own, since what it waits for is a
+            // path rather than a listing.
+            Asked::Path if self.sonic.pending => {
+                self.sonic.pending = false;
+                self.sonic.fetched = true;
+                self.refresh_sonic_rows();
             }
+            Asked::Path => {}
+            Asked::Reason => {
+                self.discovery_probe_failed();
+            }
+            Asked::Taste => self.end_taste_wait(TastePart::Main),
+            Asked::TastePeers => self.end_taste_wait(TastePart::Peers),
+            _ => self.end_peer_recs_wait(asked),
         }
-        // And the Auto-DJ sample. It used to be a modal, and closing the
-        // modal dropped the panel and this flag with it; as a tab the panel
-        // outlives every request, so one failed sample disabled the row for
-        // the rest of the session.
-        self.dj_panel.sample_pending = false;
     }
 
     /// Where the Search tab is: the class menu, one class, or something
@@ -3062,27 +3025,10 @@ impl App {
         self.library_stack.here()
     }
 
-    pub fn settings_node(&self) -> &SettingsNode {
-        self.settings_stack.here()
-    }
-
-    pub fn discover_node(&self) -> &DiscoverNode {
-        self.discover_stack.here()
-    }
-
-    pub fn sonic_node(&self) -> &SonicNode {
-        self.sonic_stack.here()
-    }
-
     /// The tabs this server can actually serve, in order. The numbers on the
     /// header are positions in *this* list, so they stay 1..n with no gaps.
     pub fn tabs(&self) -> Vec<Tab> {
         Tab::ALL.into_iter().filter(|t| t.available(self.capabilities)).collect()
-    }
-
-    /// Where the current tab sits among the visible ones.
-    pub fn tab_index(&self) -> usize {
-        self.tabs().iter().position(|t| *t == self.tab).unwrap_or(0)
     }
 
     /// The current server as it should be shown. A tunnel session's endpoint
@@ -3091,12 +3037,7 @@ impl App {
     pub fn server_display(&self) -> String {
         // A peer is named, and named through its parent.
         if let Some((parent, _)) = &self.session.peer {
-            let name = self
-                .servers
-                .iter()
-                .find(|s| crate::config::same_server(&s.id, &self.session.server_id))
-                .map(|s| s.name.clone())
-                .unwrap_or_else(|| self.session.server_id.clone());
+            let name = self.server_name_of(&self.session.server_id);
             return format!("{name} via {}", crate::quickconnect::display_server(parent));
         }
         if crate::quickconnect::is_tunnel_id(&self.session.server_id) {
@@ -3117,8 +3058,17 @@ impl App {
 
     pub fn handle_action(&mut self, action: Action) -> Vec<Effect> {
         self.own_advance.clear();
+        self.rows_in_use();
         let effects = self.act(action);
         self.settle(effects)
+    }
+
+    /// A key or a press came: a folder that comes late does not take the
+    /// place of the rows on screen.
+    pub(crate) fn rows_in_use(&mut self) {
+        if let Some(last) = &mut self.browse_undone {
+            last.used = true;
+        }
     }
 
     /// What every action's and every event's batch is followed by: the
@@ -3176,26 +3126,24 @@ impl App {
     }
 
     fn act(&mut self, action: Action) -> Vec<Effect> {
-        // The connect screen swallows everything except quit — where a
-        // shell shows one. A shell without it keeps the queue's transport
-        // working while the session is down (see `connect_screen`).
-        if !self.connected && self.connect_screen {
-            return self.handle_connect_action(action);
-        }
+        // No session is no bar to any of this: the queue's rows from other
+        // servers keep their transport while this one is down (multi-server
+        // contract, clauses 11 and 13).
         // Panels are modal: they own the arrow keys and the letters they use,
         // so playback shortcuts can't fire while one is up. Auto-DJ is no
         // longer one of them — it is a tab in the full-screen view now — but
         // the genre chooser it opens still is.
-        if self.log_view.is_some() {
-            return self.handle_log_view_action(action);
-        }
-        if self.dj_keyword.is_some() {
+        // Play, next and previous go past all of them: a key typed at one
+        // comes as a letter or a tick, so these come from a button or a
+        // remote, and are none of theirs to answer.
+        let transport = matches!(action, Action::PlayPause | Action::NextTrack | Action::PrevTrack);
+        if self.dj_keyword.is_some() && !transport {
             return self.handle_dj_keyword_action(action);
         }
-        if self.dj_chooser.is_some() {
+        if self.dj_chooser.is_some() && !transport {
             return self.handle_dj_chooser_action(action);
         }
-        if self.dj_panel.genres.is_some() || self.dj_panel.sources.is_some() {
+        if (self.dj_panel.genres.is_some() || self.dj_panel.sources.is_some()) && !transport {
             return self.handle_genre_action(action);
         }
         if self.sonic_playlist_name.is_some()
@@ -3217,31 +3165,15 @@ impl App {
         }
 
         match action {
-            Action::Quit => {
-                self.should_quit = true;
-                vec![Effect::Audio(AudioCmd::Shutdown), Effect::Api(ApiCmd::Shutdown)]
-            }
-            Action::ToggleHelp => {
-                self.show_help = !self.show_help;
-                Vec::new()
-            }
             Action::Cancel => {
-                // The overlay is drawn over everything, so it is what the
-                // user is looking at and the first thing Esc takes away.
-                if self.show_help {
-                    self.show_help = false;
-                    return Vec::new();
-                }
                 // An armed picker is the loudest thing on screen, so Esc
                 // means "stop picking" before it means anything else — and
                 // it goes back to whichever panel did the asking, the way
-                // answering it does. Sending both to Sonic Path dropped a
-                // cancelled Discover pick on a tab it had never been on.
+                // answering it does.
                 if let Some(who) = self.capture.take() {
                     self.message = None;
                     return match who {
                         Capture::Sonic(_) => self.open_sonic_tab(),
-                        Capture::Discover => self.open_discover_tab(),
                         // The DJ was never switched on; it stays off.
                         Capture::DjSeed => {
                             self.dj_target = None;
@@ -3255,89 +3187,23 @@ impl App {
                         Capture::Seeds(_) => Vec::new(),
                     };
                 }
-                // The guaranteed way out of the settings value rows, where
-                // the left arrow has been given to adjustment.
-                if self.tab == Tab::Settings && *self.settings_node() != SettingsNode::Root {
-                    return self.go_back();
-                }
                 if self.tab == Tab::SonicPath && !self.sonic_stack.wants(&SonicNode::Root) {
                     return self.go_back();
                 }
-                // Nothing to call off. Esc has meant "the key list" since
-                // before it meant anything else, and a listing with nothing
-                // open is exactly where people still reach for it.
-                self.show_help = true;
+                // Nothing to call off.
                 Vec::new()
             }
-            Action::CycleFocus if !self.fullscreen => {
-                self.queue_column = !self.queue_column;
-                self.focus = if self.queue_column { Focus::Queue } else { Focus::Browser };
-                Vec::new()
-            }
-            Action::CycleFocus => {
-                self.focus = match self.focus {
-                    Focus::Browser => Focus::Queue,
-                    Focus::Queue => Focus::Browser,
-                };
-                Vec::new()
-            }
-            Action::SelectTab(i) => self.select_tab(i),
 
             Action::Up => self.move_selection(-1),
             Action::Down => self.move_selection(1),
             Action::PageUp => self.move_selection(-PAGE_STEP),
             Action::PageDown => self.move_selection(PAGE_STEP),
-            Action::HalfPageUp => self.move_selection(-PAGE_STEP / 2),
-            Action::HalfPageDown => self.move_selection(PAGE_STEP / 2),
-            Action::First => {
-                // The same ownership rule as `move_selection`: the
-                // full-screen view keeps the jump keys while it is up, and
-                // on its scrolling tabs First means the top.
-                if self.fullscreen {
-                    match self.now_tab() {
-                        NowTab::Queue => self.queue.select_first(),
-                        NowTab::AutoDj => self.dj_panel.row = 0,
-                        _ => {
-                            self.now_scroll = 0;
-                            self.now_offset = 0;
-                        }
-                    }
-                } else {
-                    match self.focus {
-                        Focus::Browser => self.pane_mut().select_first(),
-                        Focus::Queue => self.queue.select_first(),
-                    }
-                }
-                Vec::new()
-            }
-            Action::Last => {
-                if self.fullscreen {
-                    // The scrolling tabs have no bottom to know about, so
-                    // in the full-screen view Last only means something on
-                    // the two that are lists.
-                    match self.now_tab() {
-                        NowTab::Queue => self.queue.select_last(),
-                        NowTab::AutoDj => {
-                            self.dj_panel.row = self.dj_panel.rows.len().saturating_sub(1);
-                        }
-                        _ => {}
-                    }
-                } else {
-                    match self.focus {
-                        Focus::Browser => self.pane_mut().select_last(),
-                        Focus::Queue => self.queue.select_last(),
-                    }
-                }
-                Vec::new()
-            }
 
             Action::Activate => self.activate(),
             Action::Back => {
-                // On a Settings or Sonic Path VALUE row, ← means "less" —
-                // the way out is Esc, h on the `..` row, or the row above it.
-                if let Some(effects) = self.settings_step(-1) {
-                    effects
-                } else if let Some(effects) = self.sonic_step(-1) {
+                // On a Sonic Path VALUE row, ← means "less" — the way out
+                // is Esc, or the `..` row.
+                if let Some(effects) = self.sonic_step(-1) {
                     effects
                 } else {
                     self.go_back()
@@ -3353,15 +3219,7 @@ impl App {
             // Auto DJ reads a quick skip off it first (auto-dj clause 23).
             Action::NextTrack => self.next_track(),
             Action::PrevTrack => self.skip_previous(),
-            Action::SeekForward => self.seek_by(SEEK_STEP),
-            Action::SeekBackward => self.seek_by(-SEEK_STEP),
-            Action::SeekForwardFar => self.seek_by(SEEK_STEP_FAR),
-            Action::SeekBackwardFar => self.seek_by(-SEEK_STEP_FAR),
             Action::JumpToPlaying => self.jump_to_playing(),
-            Action::ToggleNowPlaying => {
-                self.fullscreen = !self.fullscreen;
-                Vec::new()
-            }
             Action::NowTabNext => self.move_now_tab(1),
             Action::NowTabPrev => self.move_now_tab(-1),
             Action::SelectNowTab(index) => {
@@ -3381,8 +3239,6 @@ impl App {
             Action::NowLeft if self.on_dj_tab() => self.adjust_dj_row(-1),
             Action::NowRight if self.on_dj_tab() => self.adjust_dj_row(1),
             Action::NowLeft | Action::NowRight => Vec::new(),
-            Action::VolumeUp => self.change_volume(VOLUME_STEP),
-            Action::VolumeDown => self.change_volume(-VOLUME_STEP),
 
             // On the Auto-DJ tab's Keywords row, x takes the last word back.
             Action::RemoveFromQueue if self.on_dj_tab() && self.dj_panel.selected() == DjRow::Keywords => {
@@ -3406,7 +3262,6 @@ impl App {
             Action::ToggleAutoDj => self.toggle_autodj(),
             Action::DjSurprise => self.dj_surprise(),
             Action::DjPick => self.dj_pick_from_library(),
-            Action::StartJourney => self.start_journey(),
 
             Action::StartSearch => {
                 self.tab = Tab::Search;
@@ -3438,8 +3293,9 @@ impl App {
                 Vec::new()
             }
 
-            // Text-entry actions outside an editing context.
-            Action::Input(_) | Action::Backspace | Action::Submit => Vec::new(),
+            // Text-entry actions outside an editing context, and a tick
+            // with no picker up to take it.
+            Action::Input(_) | Action::Backspace | Action::Submit | Action::PickerToggle => Vec::new(),
         }
     }
 
@@ -3518,10 +3374,17 @@ impl App {
                 self.search.trail.clear();
                 self.search_submitted = Some(query.clone());
                 self.search_out = true;
-                Some(vec![Effect::Api(ApiCmd::Search { query, generation: self.session_gen })])
+                Some(vec![self.ask_search(query)])
             }
             _ => None,
         }
+    }
+
+    /// The ask for `query`, under a number of its own: from here on no
+    /// earlier ask's failure is the search's, one of these very words either.
+    fn ask_search(&mut self, query: String) -> Effect {
+        self.search_seq += 1;
+        Effect::Api(ApiCmd::Search { query, seq: self.search_seq, generation: self.session_gen })
     }
 
     /// Where the search last submitted stands, for a shell to word the list
@@ -3569,44 +3432,11 @@ impl App {
                 self.library.set(library_root_entries(self.session.peer.is_some()));
                 Vec::new()
             }
-            Tab::Discover => {
-                if self.discover_stack.unopened() {
-                    self.discover_stack.enter(DiscoverNode::Root);
-                }
-                if *self.discover_node() == DiscoverNode::Root {
-                    self.discover.set(self.discover_root_entries());
-                }
-                Vec::new()
-            }
             Tab::SonicPath => {
                 if self.sonic_stack.unopened() {
                     self.sonic_stack.enter(SonicNode::Root);
                 }
-                // Landing on a pristine tab with something playing: seed the
-                // start, the way "Use playing song" would. Only on a panel
-                // nobody has touched — clearing an end and stepping away
-                // must not have it quietly filled back in, which is what
-                // reading "pristine" off the two ends being empty did.
-                if self.sonic.view == SonicView::Setup
-                    && !self.sonic.touched
-                    && self.sonic.start.is_none()
-                    && self.sonic.end.is_none()
-                    && let Some(track) = self.now_playing.clone()
-                {
-                    self.sonic.start = Some(track);
-                }
                 self.refresh_sonic_rows();
-                Vec::new()
-            }
-            Tab::Settings => {
-                if self.settings_stack.unopened() {
-                    self.settings_stack.enter(SettingsNode::Root);
-                }
-                // Values may have moved since the tab was last looked at
-                // (the config loaded them, this tab edits them), so the
-                // rows are rebuilt on every visit — in place, keeping the
-                // cursor where it was left.
-                self.refresh_settings_rows();
                 Vec::new()
             }
             // Pressing the Search tab while already on it means "another
@@ -3631,8 +3461,7 @@ impl App {
         self.pointer = Some(at);
     }
 
-    /// A click on the progress bar, in seconds from the start. A seek key
-    /// pressed while it is in flight builds on where the click aimed.
+    /// A click on the progress bar, in seconds from the start.
     pub fn seek_to(&mut self, position: f64) -> Vec<Effect> {
         if self.status.is_idle() || !position.is_finite() {
             return Vec::new();
@@ -3730,9 +3559,12 @@ impl App {
         match entry {
             Entry::Parent => self.go_back(),
             Entry::Dir { path, .. } => {
-                let pushed = self.push_trail();
-                let prev = std::mem::replace(&mut self.path, path.clone());
-                self.browse_undo = Some((prev, pushed));
+                self.push_trail();
+                let left = std::mem::replace(&mut self.path, path.clone());
+                self.browse_undo = Some((left, None));
+                // The server's first folder is not taken after this: asked
+                // for again by a sign-in, it can be on its way still.
+                self.opening = false;
                 // Empty it, so what shows while the reply is out is this
                 // folder's spinner and not the last folder's contents. The
                 // trail column beside it has already moved, so leaving the
@@ -3741,7 +3573,7 @@ impl App {
                 // anything but a glitch. Every other tab's drill-in has
                 // always cleared; the file browser was the one that didn't.
                 self.pane_mut().set(Vec::new());
-                vec![Effect::Api(ApiCmd::Browse(path))]
+                vec![self.ask_folder(path)]
             }
             Entry::Node { node, label } if self.tab == Tab::Search => {
                 self.push_trail();
@@ -3776,35 +3608,6 @@ impl App {
                     }
                 }
             }
-            // The trail column is pushed inside, not here: two of these rows
-            // do not drill anywhere — "Choose a song…" arms the picker, and
-            // "What's playing" with nothing playing only complains — and a
-            // column pushed for a step that never happened is a duplicate of
-            // the one beside it that repeating the gesture keeps stacking.
-            Entry::Discover { node, label, .. } => self.open_discover(node, &label),
-            Entry::Setting { row, .. } => match row {
-                SettingRow::CrossfadeMenu => {
-                    self.push_trail();
-                    self.settings_stack.enter(SettingsNode::Crossfade);
-                    self.settings.set(self.crossfade_setting_entries());
-                    Vec::new()
-                }
-                SettingRow::LogsMenu => {
-                    self.push_trail();
-                    self.settings_stack.enter(SettingsNode::Logs);
-                    self.settings.set(self.logs_setting_entries());
-                    Vec::new()
-                }
-                SettingRow::ViewLog => self.open_log_view(),
-                // Enter walks a value the same way → does; ← walks it back.
-                SettingRow::BlendLength
-                | SettingRow::Gapless
-                | SettingRow::BlendSkips
-                | SettingRow::PauseFade
-                | SettingRow::ResumeQueue
-                | SettingRow::LogWrite
-                | SettingRow::LogLevel => self.adjust_setting(1),
-            },
             Entry::Sonic { row, .. } => self.activate_sonic_row(row),
             Entry::Track { .. } => {
                 // Enqueue everything visible and start at the highlighted row —
@@ -3827,28 +3630,10 @@ impl App {
     /// the column rather than being copied for a pane about to drop them — a
     /// deep copy of every row on every drill, 2-5 ms at 20,000 (performance
     /// audit #112). The pane stands empty, unfiltered, until that `set`.
-    fn push_trail(&mut self) -> bool {
+    fn push_trail(&mut self) {
         let pane = self.pane_mut();
-        if pane.entries.is_empty() {
-            return false;
-        }
-        let chosen = pane.state.selected().unwrap_or(0);
-        let shown = std::mem::take(&mut pane.entries);
-        // The column behind keeps the whole listing, not the narrowed view of
-        // it. A filter is a way of finding one row, and once it has been found
-        // the rest of the folder is the context worth having — which also
-        // means coming back out is a list with nothing hidden and no filter
-        // left over to explain.
-        let (entries, chosen) = match pane.unfiltered.take() {
-            Some(all) => {
-                let row = shown.get(chosen).and_then(|picked| all.iter().position(|entry| entry == picked));
-                (all, row.unwrap_or(0))
-            }
-            None => (shown, chosen),
-        };
-        pane.filter.clear();
-        pane.trail.push(Trail { entries, chosen });
-        true
+        let left = pane.lift();
+        pane.trail.extend(left);
     }
 
     fn go_back(&mut self) -> Vec<Effect> {
@@ -3866,6 +3651,14 @@ impl App {
             // for, and refusing to pop left it on screen for the rest of
             // the session. Drain it instead.
             if let Some(step) = self.pane_mut().trail.pop() {
+                // A server's one library, opened from the list of them and
+                // still on its way: that list does not go by its name.
+                if self.tab == Tab::Files
+                    && let Some((left, _)) = self.browse_undo.take()
+                {
+                    self.path = left;
+                    self.opening = false;
+                }
                 let pane = self.pane_mut();
                 pane.filter.clear();
                 pane.unfiltered = None;
@@ -3894,26 +3687,52 @@ impl App {
         Vec::new()
     }
 
+    /// Files on `folder` from elsewhere: a jump, not a step in. The columns
+    /// walked to before are no way back from there: Back asks for the folder
+    /// above instead.
+    pub(crate) fn jump_to_folder(&mut self, folder: String) -> Vec<Effect> {
+        self.tab = Tab::Files;
+        self.path = folder.clone();
+        self.files.trail.clear();
+        self.files.set(Vec::new());
+        self.opening = false;
+        self.browse_undo = None;
+        self.browse_undone = None;
+        vec![self.ask_folder(folder)]
+    }
+
     /// Move the position one level out, returning what the old way of getting
     /// there would have cost. `None` means there was nowhere to go, which is
     /// what stops [`App::go_back`] restoring a column it never left.
     fn step_out(&mut self) -> Option<Vec<Effect>> {
         Some(match self.tab {
             Tab::Files => {
-                if self.at_browser_root() {
+                if !self.files_further_out() {
                     return None;
                 }
-                let parent = match self.path.rsplit_once('/') {
-                    Some((head, _)) => head.to_string(),
-                    None => String::new(),
-                };
-                self.path = parent.clone();
+                let parent = self.folder_above();
+                // The server's first folder may still be on its way: taken
+                // after this, it undid the press.
+                self.opening = false;
+                let left = std::mem::replace(&mut self.path, parent.clone());
                 // Going out is answered from the trail; if this refresh
                 // fails, path and pane still agree on the parent. Nothing
-                // to walk back — and an undo left armed here would fire on
-                // some later unrelated error and yank the path deeper.
-                self.browse_undo = None;
-                vec![Effect::Api(ApiCmd::Browse(parent))]
+                // to walk back — and an undo left armed here would fire with
+                // the next folder that fails and yank the path deeper. With
+                // no column behind, the server is asked, and the rows left
+                // are kept by for where it has no such folder. Pressed again
+                // before it answers, those are the first one's. A folder that
+                // never came has none, and is not gone back to, or Back would
+                // lead to it again for as long as the one above is gone with
+                // it; but to the top there is no other way than from there.
+                let undo = self.browse_undo.take();
+                if self.files.trail.is_empty() {
+                    let rows = self.files.lift();
+                    let back = rows.is_some() || self.at_browser_root();
+                    self.browse_undo = undo.or_else(|| back.then_some((left, rows)));
+                    self.files.set(Vec::new());
+                }
+                vec![self.ask_folder(parent)]
             }
             Tab::Search => {
                 let Some(node) = self.search_stack.back() else {
@@ -3949,27 +3768,6 @@ impl App {
                     }
                 }
             }
-            Tab::Discover => {
-                let Some(node) = self.discover_stack.back() else {
-                    return None; // already at the question the tab starts on
-                };
-                match node {
-                    DiscoverNode::Root => {
-                        // Back at the question. The seed stays as it was —
-                        // the menu is about to ask for it again, and the row
-                        // it is answered with is what sets it.
-                        self.discover.set(self.discover_root_entries());
-                        Vec::new()
-                    }
-                    // An artist's ways in came with the artist list, so
-                    // stepping back to it needs nothing from the server.
-                    DiscoverNode::Artists => {
-                        self.discover.set(self.discover_artist_entries());
-                        Vec::new()
-                    }
-                    node => self.request_discover(node),
-                }
-            }
             Tab::SonicPath => {
                 let Some(_) = self.sonic_stack.back() else {
                     return None; // already at the path itself
@@ -3977,493 +3775,10 @@ impl App {
                 self.refresh_sonic_rows();
                 Vec::new()
             }
-            Tab::Settings => {
-                let Some(node) = self.settings_stack.back() else {
-                    return None; // already at the settings menu
-                };
-                match node {
-                    SettingsNode::Root => self.settings.set(self.settings_root_entries()),
-                    SettingsNode::Crossfade => {
-                        self.settings.set(self.crossfade_setting_entries())
-                    }
-                    SettingsNode::Logs => self.settings.set(self.logs_setting_entries()),
-                }
-                Vec::new()
-            }
         })
     }
 
-    // ── Settings ────────────────────────────────────────────────────────────
-
-    fn settings_root_entries(&self) -> Vec<Entry> {
-        vec![
-            Entry::Setting {
-                label: "Crossfade".into(),
-                detail: format!("{} · how tracks hand over", self.crossfade_summary()),
-                row: SettingRow::CrossfadeMenu,
-            },
-            Entry::Setting {
-                label: "Logs".into(),
-                detail: format!(
-                    "{} · the player explains itself",
-                    if self.log_write { self.log_level.label() } else { "off" }
-                ),
-                row: SettingRow::LogsMenu,
-            },
-        ]
-    }
-
-    /// The state at a glance, for the root row.
-    fn crossfade_summary(&self) -> String {
-        if self.crossfade > 0.0 {
-            format!("{} blend", fmt_blend(self.crossfade))
-        } else if self.gapless {
-            "gapless".to_string()
-        } else {
-            "off".to_string()
-        }
-    }
-
-    fn crossfade_setting_entries(&self) -> Vec<Entry> {
-        let blend = if self.crossfade <= 0.0 {
-            "off · tracks cut over · → for a blend".to_string()
-        } else {
-            format!(
-                "{} · equal-power, when a track ends on its own · ←→ adjust",
-                fmt_blend(self.crossfade)
-            )
-        };
-        let gapless = if self.crossfade > 0.0 {
-            format!(
-                "{} · crossfade wins while it is on",
-                if self.gapless { "on" } else { "off" }
-            )
-        } else if self.gapless {
-            "on · sample-tight boundaries".to_string()
-        } else {
-            "off · Enter to turn on".to_string()
-        };
-        let blend_skips = if self.blend_skips {
-            "on · a skip crosses in a second".to_string()
-        } else {
-            "off · a skip is a clean cut".to_string()
-        };
-        let pause_fade = if self.pause_fade {
-            "on · pause and resume ride a short ramp".to_string()
-        } else {
-            "off · pause lands at once".to_string()
-        };
-        let resume = if self.resume_queue {
-            "on · the queue and your place come back on launch".to_string()
-        } else {
-            "off · each launch starts with an empty queue".to_string()
-        };
-        vec![
-            Entry::Parent,
-            Entry::Setting {
-                label: "Blend length".into(),
-                detail: blend,
-                row: SettingRow::BlendLength,
-            },
-            Entry::Setting { label: "Gapless".into(), detail: gapless, row: SettingRow::Gapless },
-            Entry::Setting {
-                label: "Blend skips".into(),
-                detail: blend_skips,
-                row: SettingRow::BlendSkips,
-            },
-            Entry::Setting {
-                label: "Pause fade".into(),
-                detail: pause_fade,
-                row: SettingRow::PauseFade,
-            },
-            Entry::Setting {
-                label: "Resume queue".into(),
-                detail: resume,
-                row: SettingRow::ResumeQueue,
-            },
-        ]
-    }
-
-    fn logs_setting_entries(&self) -> Vec<Entry> {
-        let write = if self.log_write {
-            match crate::logging::active() {
-                Some(path) => format!("on · writing to {}", path.display()),
-                None => "on".to_string(),
-            }
-        } else {
-            "off · kept in memory only, nothing on disk · Enter to write".to_string()
-        };
-        let level = format!(
-            "{} · what gets captured, viewed and written · ←→ adjust",
-            self.log_level.label()
-        );
-        let held = crate::logging::captured();
-        let view = if held == 0 {
-            "nothing captured yet".to_string()
-        } else if crate::logging::active().is_some() {
-            format!("Enter · {held} lines held, and going to disk")
-        } else {
-            format!("Enter · {held} lines held in memory")
-        };
-        vec![
-            Entry::Parent,
-            Entry::Setting { label: "Write log".into(), detail: write, row: SettingRow::LogWrite },
-            Entry::Setting { label: "Log level".into(), detail: level, row: SettingRow::LogLevel },
-            Entry::Setting { label: "View log".into(), detail: view, row: SettingRow::ViewLog },
-        ]
-    }
-
-    /// Rebuild whichever settings view is showing, in place: the values in
-    /// the details are live, and [`Pane::set`] would throw the cursor away.
-    fn refresh_settings_rows(&mut self) {
-        let entries = match self.settings_node() {
-            SettingsNode::Root => self.settings_root_entries(),
-            SettingsNode::Crossfade => self.crossfade_setting_entries(),
-            SettingsNode::Logs => self.logs_setting_entries(),
-        };
-        let selected = self.settings.state.selected().unwrap_or(0).min(entries.len() - 1);
-        self.settings.entries = entries;
-        self.settings.state.select(Some(selected));
-    }
-
-    /// The ← route into adjustment: Some only when the cursor stands on a
-    /// Settings value row, so Back keeps meaning back everywhere else.
-    fn settings_step(&mut self, delta: i32) -> Option<Vec<Effect>> {
-        if self.tab != Tab::Settings || *self.settings_node() == SettingsNode::Root {
-            return None;
-        }
-        match self.pane().selected() {
-            // Value rows adjust; menu rows and action rows (View log) keep
-            // Back meaning back.
-            Some(Entry::Setting { row, .. })
-                if !matches!(
-                    row,
-                    SettingRow::CrossfadeMenu | SettingRow::LogsMenu | SettingRow::ViewLog
-                ) =>
-            {
-                Some(self.adjust_setting(delta))
-            }
-            _ => None,
-        }
-    }
-
-    /// Move the selected value and tell the engine in the same keystroke.
-    /// The announcement machinery is refreshed by the handle_action funnel
-    /// this returns through, so a blend toggled on withdraws a standing
-    /// seam in the same breath (the pending-seam rule).
-    fn adjust_setting(&mut self, delta: i32) -> Vec<Effect> {
-        let Some(Entry::Setting { row, .. }) = self.pane().selected() else {
-            return Vec::new();
-        };
-        let effect = match row {
-            SettingRow::BlendLength => {
-                // Snap toward the pressed direction: a hand-written 4.5
-                // steps to 5 and 4, never 5.5 forever.
-                let snapped = if delta > 0 {
-                    self.crossfade.floor() + 1.0
-                } else {
-                    self.crossfade.ceil() - 1.0
-                };
-                self.crossfade = snapped.clamp(0.0, 30.0);
-                Effect::Audio(AudioCmd::SetCrossfade(self.crossfade))
-            }
-            SettingRow::Gapless => {
-                self.gapless = !self.gapless;
-                Effect::Audio(AudioCmd::SetGapless(self.gapless))
-            }
-            SettingRow::BlendSkips => {
-                self.blend_skips = !self.blend_skips;
-                Effect::Audio(AudioCmd::SetBlendSkips(self.blend_skips))
-            }
-            SettingRow::PauseFade => {
-                self.pause_fade = !self.pause_fade;
-                Effect::Audio(AudioCmd::SetPauseFade(self.pause_fade))
-            }
-            SettingRow::ResumeQueue => {
-                self.resume_queue = !self.resume_queue;
-                self.refresh_settings_rows();
-                return Vec::new();
-            }
-            SettingRow::LogWrite => {
-                self.log_write = !self.log_write;
-                self.log_write_touched = true;
-                match crate::logging::set_write(self.log_write) {
-                    Some(path) => self.info(format!("logging to {}", path.display())),
-                    None if self.log_write => {
-                        // Asked to write but no file could be opened.
-                        self.log_write = false;
-                        self.error("no log file could be opened");
-                    }
-                    None => {}
-                }
-                self.refresh_settings_rows();
-                return Vec::new();
-            }
-            SettingRow::LogLevel => {
-                self.log_level = self.log_level.step(delta);
-                self.log_level_touched = true;
-                crate::logging::set_level(self.log_level);
-                self.refresh_settings_rows();
-                return Vec::new();
-            }
-            SettingRow::CrossfadeMenu | SettingRow::LogsMenu | SettingRow::ViewLog => {
-                return Vec::new();
-            }
-        };
-        self.refresh_settings_rows();
-        vec![effect]
-    }
-
-    /// The write switch to remember at quit, if the user set it here.
-    pub fn chosen_log_write(&self) -> Option<bool> {
-        self.log_write_touched.then_some(self.log_write)
-    }
-
-    /// The level to remember at quit, if the user set it here. Independent
-    /// of the switch: choosing how loud a log would be is not choosing to
-    /// keep one.
-    pub fn chosen_log_level(&self) -> Option<crate::logging::Level> {
-        self.log_level_touched.then_some(self.log_level)
-    }
-
-    /// Open the log viewer on the current file, tail-first — or say why not.
-    fn open_log_view(&mut self) -> Vec<Effect> {
-        let lines = crate::logging::tail(LOG_VIEW_LINES);
-        if lines.is_empty() {
-            self.info("nothing captured yet");
-            return Vec::new();
-        }
-        self.log_view = Some(LogView {
-            source: self.log_source_label(),
-            lines,
-            scroll: usize::MAX, // clamped to the end at render
-            follow: true,
-            refreshed: crate::clock::Instant::now(),
-        });
-        Vec::new()
-    }
-
-    /// What the viewer's title says it is showing: the file when one is
-    /// being written, and otherwise the honest truth that this session is
-    /// only in memory.
-    fn log_source_label(&self) -> String {
-        match crate::logging::active() {
-            Some(path) => path.display().to_string(),
-            None => "in memory · not written to disk".to_string(),
-        }
-    }
-
-    /// The viewer is modal: movement scrolls it, and the ways out are the
-    /// ways out of everything else. All other keys are consumed — a stray
-    /// `n` while reading must not skip the music.
-    fn handle_log_view_action(&mut self, action: Action) -> Vec<Effect> {
-        let Some(view) = &mut self.log_view else { return Vec::new() };
-        match action {
-            Action::Down => {
-                view.scroll = view.scroll.saturating_add(1);
-                view.follow = false;
-            }
-            Action::Up => {
-                view.scroll = view.scroll.saturating_sub(1);
-                view.follow = false;
-            }
-            Action::PageDown => {
-                view.scroll = view.scroll.saturating_add(20);
-                view.follow = false;
-            }
-            Action::PageUp => {
-                view.scroll = view.scroll.saturating_sub(20);
-                view.follow = false;
-            }
-            Action::First => {
-                view.scroll = 0;
-                view.follow = false;
-            }
-            Action::Last => {
-                view.scroll = usize::MAX;
-                view.follow = true;
-            }
-            Action::Quit | Action::Cancel | Action::Back => {
-                self.log_view = None;
-            }
-            _ => {}
-        }
-        Vec::new()
-    }
-
-    /// Re-read the tail while the viewer follows the end, on the render
-    /// clock but no more than once a second.
-    pub fn refresh_log_view(&mut self) {
-        let Some(view) = &mut self.log_view else { return };
-        if !view.follow || view.refreshed.elapsed() < std::time::Duration::from_secs(1) {
-            return;
-        }
-        view.lines = crate::logging::tail(LOG_VIEW_LINES);
-        view.refreshed = crate::clock::Instant::now();
-    }
-
     // ── Discover ────────────────────────────────────────────────────────────
-
-    /// What to look around from. Static, so opening the tab costs no
-    /// request — and it is the step that lets you ask about a track you are
-    /// not listening to, which is the one thing the full-screen panel
-    /// cannot do.
-    fn discover_root_entries(&self) -> Vec<Entry> {
-        vec![
-            Entry::Discover {
-                label: "What's playing".into(),
-                detail: self
-                    .now_playing
-                    .as_ref()
-                    .map_or_else(|| "nothing playing".to_string(), Track::display_name),
-                node: DiscoverNode::Mode,
-            },
-            Entry::Discover {
-                label: "Choose a song…".into(),
-                detail: "the next track you open lands here".into(),
-                // Not a node to drill into: it arms the browser, and the
-                // node it lands on is chosen when the track is.
-                node: DiscoverNode::Root,
-            },
-        ]
-    }
-
-    /// What to look at, once there is something to look around.
-    fn discover_mode_entries(&self) -> Vec<Entry> {
-        let artist = self
-            .discover_seed
-            .as_ref()
-            .and_then(|t| t.metadata.artist.clone())
-            .unwrap_or_default();
-        vec![
-            Entry::Parent,
-            Entry::Discover {
-                label: "Similar tracks".into(),
-                detail: "in your library".into(),
-                node: DiscoverNode::Tracks,
-            },
-            Entry::Discover {
-                label: "Similar artists".into(),
-                detail: if artist.is_empty() {
-                    "needs an artist tag".into()
-                } else {
-                    format!("like {artist}")
-                },
-                node: DiscoverNode::Artists,
-            },
-        ]
-    }
-
-    /// Rows for the artist list already in hand.
-    fn discover_artist_entries(&self) -> Vec<Entry> {
-        let mut entries = vec![Entry::Parent];
-        entries.extend(self.discover_artists.iter().map(|a| {
-            let ways = match a.entry_points.len() {
-                0 => "no way in".to_string(),
-                1 => "1 way in".to_string(),
-                n => format!("{n} ways in"),
-            };
-            let mut detail = format!("{:.2}  {ways}", a.similarity);
-            let tags: Vec<&str> = a.genre_tags.iter().take(2).map(|t| tidy_tag(t)).collect();
-            if !tags.is_empty() {
-                detail.push_str(" · ");
-                detail.push_str(&tags.join(", "));
-            }
-            Entry::Discover {
-                label: a.artist.clone(),
-                detail,
-                node: DiscoverNode::Artist(a.artist.clone()),
-            }
-        }));
-        entries
-    }
-
-    /// The chosen artist's doorways, as playable rows.
-    fn discover_entry_point_entries(&self, artist: &str) -> Vec<Entry> {
-        let mut entries = vec![Entry::Parent];
-        if let Some(found) = self.discover_artists.iter().find(|a| a.artist == artist) {
-            entries.extend(found.entry_points.iter().map(|track| Entry::Track {
-                label: track.display_name(),
-                track: Box::new(track.clone()),
-            }));
-        }
-        entries
-    }
-
-    fn open_discover(&mut self, node: DiscoverNode, label: &str) -> Vec<Effect> {
-        // The "choose a song" row: it is not somewhere to go, it is a way of
-        // saying where to look from. The browser answers it.
-        if node == DiscoverNode::Root {
-            return self.arm_capture(Capture::Discover);
-        }
-        // An artist's ways in are already here; going in costs nothing.
-        if let DiscoverNode::Artist(artist) = &node {
-            let entries = self.discover_entry_point_entries(artist);
-            self.push_trail();
-            self.discover_stack.enter(node);
-            self.discover.set(entries);
-            self.message = None;
-            return Vec::new();
-        }
-        // "What's playing" resolves to the track that *was* playing when it
-        // was chosen: a seed that moved under you would change what the list
-        // below it is about while you were reading it.
-        if node == DiscoverNode::Mode {
-            let Some(playing) = self.now_playing.clone() else {
-                self.error("nothing is playing to look around from");
-                return Vec::new();
-            };
-            self.discover_seed = Some(playing);
-            self.push_trail();
-            self.discover_stack.enter(node);
-            self.discover.set(self.discover_mode_entries());
-            self.message = None;
-            return Vec::new();
-        }
-        self.push_trail();
-        self.discover_stack.enter(node.clone());
-        self.discover.set(Vec::new());
-        self.info(format!("looking for {}…", label.to_lowercase()));
-        self.request_discover(node)
-    }
-
-    /// Put the Discover tab back in front, if this server has one.
-    ///
-    /// It always does when a Discover capture is in play — the row that arms
-    /// it only exists on that tab — but the tab list is built from the
-    /// server's capabilities, so this asks rather than assumes.
-    pub(super) fn open_discover_tab(&mut self) -> Vec<Effect> {
-        match self.tabs().iter().position(|tab| *tab == Tab::Discover) {
-            Some(index) => self.select_tab(index),
-            None => Vec::new(),
-        }
-    }
-
-    /// A track pointed at rather than played: it becomes what the tab looks
-    /// around from, and the tab opens on the two ways of looking.
-    pub(super) fn seed_discover(&mut self, seed: Track) -> Vec<Effect> {
-        let label = seed.display_name();
-        self.discover_seed = Some(seed);
-        self.discover_stack.restart();
-        self.discover_stack.enter(DiscoverNode::Mode);
-        let entries = self.discover_mode_entries();
-        let effects = self.open_discover_tab();
-        self.discover.set(entries);
-        self.info(format!("looking around {label}"));
-        effects
-    }
-
-    fn request_discover(&mut self, node: DiscoverNode) -> Vec<Effect> {
-        let Some(seed) = self.discover_seed.clone() else {
-            self.error("pick something to look around from first");
-            return Vec::new();
-        };
-        vec![Effect::Api(ApiCmd::Discover {
-            node,
-            seed: Box::new(seed),
-            dest: DiscoverDest::Browser,
-        })]
-    }
 
     /// Whether the full-screen Discover panel is the thing in front of you,
     /// and so owns the arrows and Enter.
@@ -4479,27 +3794,71 @@ impl App {
     /// what is sounding cannot be left describing the track before this one.
     /// The entry is the guard against asking twice — it exists from the
     /// moment the request goes out.
+    ///
+    /// A look that failed keeps its entry too, for as long as the tab is in
+    /// front: this runs after every event, and an entry let go of at once
+    /// would be asked for in a loop. It goes as the tab is left, so opening
+    /// the tab again asks again.
+    ///
+    /// Only the browsed server is asked, about a song of its own: another
+    /// server's song is another recording under that path there, or none.
     fn refresh_now_discover(&mut self) -> Option<Effect> {
         if !self.on_now_discover() {
+            if self.now_discover.as_ref().is_some_and(|shown| shown.failed) {
+                self.now_discover = None;
+            }
             return None;
         }
         let seed = self.now_playing.clone()?;
-        if self.now_discover.as_ref().is_some_and(|shown| shown.seed == seed.filepath) {
+        let elsewhere = self.playing_elsewhere();
+        if !elsewhere && self.now_discover.as_ref().is_some_and(|shown| shown.seed == seed.filepath) {
+            return None;
+        }
+        self.now_discover = None;
+        self.now_scroll = 0;
+        self.now_offset = 0;
+        // Nor before the session is up: asked while a Connect is out, it is
+        // put to the server left where that one fails.
+        if elsewhere || !self.connected {
             return None;
         }
         self.now_discover = Some(NowDiscover {
             seed: seed.filepath.clone(),
+            token: self.session.token.clone(),
             tracks: Vec::new(),
             pending: true,
+            failed: false,
             note: None,
         });
-        self.now_scroll = 0;
-        self.now_offset = 0;
-        Some(Effect::Api(ApiCmd::Discover {
-            node: DiscoverNode::Tracks,
-            seed: Box::new(seed),
-            dest: DiscoverDest::NowPlaying,
-        }))
+        Some(Effect::Api(ApiCmd::Discover { seed: Box::new(seed), generation: self.session_gen }))
+    }
+
+    /// The look out for the full-screen Discover panel will not be answered.
+    fn look_failed(&mut self) {
+        if let Some(shown) = self.now_discover.as_mut()
+            && shown.pending
+        {
+            shown.pending = false;
+            shown.failed = true;
+            shown.note = Some(LOOK_LOST.into());
+        }
+    }
+
+    /// Whether the playing row is another server's than the one browsed.
+    pub(crate) fn playing_elsewhere(&self) -> bool {
+        self.queue
+            .current
+            .and_then(|index| self.queue.items.get(index))
+            .is_some_and(|item| !self.is_session_origin(&item.origin))
+    }
+
+    /// The path of what is playing, where the rows of the server browsed may
+    /// wear it. None while the playing row is another server's: a song of
+    /// that path here is another recording. With no row current the queue
+    /// cannot say whose it is, and the path alone tells.
+    pub(crate) fn playing_here(&self) -> Option<&str> {
+        let track = self.now_playing.as_ref()?;
+        (!self.playing_elsewhere()).then_some(track.filepath.as_str())
     }
 
     /// The neighbour under the cursor, when that panel is what is up.
@@ -4522,14 +3881,11 @@ impl App {
             self.info("nothing is playing");
             return Vec::new();
         };
-        // Put the queue on screen before handing it the cursor. Focus alone
-        // is not that: with the column hidden it left every later key
-        // driving a list nobody could see — and the full-screen view keeps
-        // its queue on a tab, where focus means nothing at all.
+        // The full-screen view keeps its queue on a tab, where focus means
+        // nothing at all; elsewhere the queue takes the cursor.
         if self.fullscreen {
             self.now_tab = NowTab::Queue;
         } else {
-            self.queue_column = true;
             self.focus = Focus::Queue;
         }
         self.queue.state.select(Some(index));
@@ -4553,45 +3909,13 @@ impl App {
         }
     }
 
-    /// The track under the cursor, wherever the cursor is. Directories and
-    /// playlist rows are not tracks and give nothing.
-    fn selected_track(&self) -> Option<Track> {
-        match self.focus {
-            Focus::Browser => match self.pane().selected() {
-                Some(Entry::Track { track, .. }) => Some((**track).clone()),
-                _ => None,
-            },
-            Focus::Queue => {
-                self.queue.state.selected().and_then(|i| self.queue.items.get(i)).map(|item| item.track.clone())
-            }
-        }
-    }
-
     fn add_selected_to_queue(&mut self) -> Vec<Effect> {
-        // The full-screen Discover panel has a highlighted row of its own,
-        // and `a` means there what it means everywhere else. Without this it
-        // would reach past the panel to whatever the hidden browser had
-        // under its cursor.
-        if let Some(track) = self.now_discover_selected() {
-            let label = track.display_name();
-            let was_empty = self.queue.items.is_empty();
-            let queued = self.queued(track);
-            self.queue.push(queued);
-            self.info(format!("queued {label}"));
-            if was_empty && self.status.is_idle() {
-                return self.play_index(0);
-            }
-            return Vec::new();
-        }
-        if self.focus != Focus::Browser {
-            return Vec::new();
-        }
-        let Some(Entry::Track { track, .. }) = self.pane().selected().cloned() else {
+        let Some(track) = self.selected_playable() else {
             return Vec::new();
         };
         let label = track.display_name();
         let was_empty = self.queue.items.is_empty();
-        let queued = self.queued(*track);
+        let queued = self.queued(track);
         self.queue.push(queued);
         self.info(format!("queued {label}"));
 
@@ -4651,11 +3975,14 @@ impl App {
         Vec::new()
     }
 
-    /// The track the queue verbs act on: the full-screen Discover panel's
-    /// row when that is in front, else the browser's highlighted track.
+    /// The track the queue verbs act on: the browser's highlighted track, or
+    /// in the full-screen view the Discover panel's. None on another of its
+    /// tabs, or while the panel has no rows yet: the browser is out of sight
+    /// there, and a verb must not reach past the view to whatever its
+    /// cursor was left on.
     fn selected_playable(&self) -> Option<Track> {
-        if let Some(track) = self.now_discover_selected() {
-            return Some(track);
+        if self.fullscreen {
+            return self.now_discover_selected();
         }
         if self.focus != Focus::Browser {
             return None;
@@ -4907,28 +4234,38 @@ impl App {
         })
     }
 
-    /// The loopback token the session's own requests carry, when its
-    /// address is a tunnel's bridge.
-    pub(crate) fn session_local_token(&self) -> Option<String> {
-        self.tunnel_at(&self.session.server).map(|(_, token)| token.to_string())
+    /// Whether the session's own reads go to a peer's own tunnel: a direct
+    /// session ([`App::session_is_direct`]), and one whose tunnel was let go
+    /// while its move to the parent's proxies is still out. A 401 from there
+    /// is a guest token's, which the parent renews: no sign-in belongs at
+    /// it, where a password would go to another operator's server (contract
+    /// clause 27).
+    pub(crate) fn session_on_peer_bridge(&self) -> bool {
+        self.peer_bridges.values().any(|url| crate::config::same_server(url, &self.session.server))
     }
 
-    /// What to call a server identity: the book's name, else the identity
-    /// as it should be shown.
+    /// The loopback token the session's own requests carry, when its
+    /// address is its tunnel's bridge. A port let go may be another tunnel's
+    /// before the session has moved off it: with that one's token, a guest's
+    /// was sent on to a server it is not for.
+    pub(crate) fn session_local_token(&self) -> Option<String> {
+        let (id, token) = self.tunnel_at(&self.session.server)?;
+        crate::config::same_server(id, self.session_transport()).then(|| token.to_string())
+    }
+
+    /// What to call a server identity: the book's name, else the name of the
+    /// session's own server that the book has under another number by now, else
+    /// the identity as it should be shown.
     pub(crate) fn server_name_of(&self, id: &str) -> String {
-        self.servers
-            .iter()
-            .find(|s| crate::config::same_server(&s.id, id))
-            .map(|s| s.name.clone())
-            .unwrap_or_else(|| crate::quickconnect::display_server(id))
+        let booked = self.servers.iter().find(|s| crate::config::same_server(&s.id, id)).map(|s| s.name.clone());
+        let own = || self.session_name.clone().filter(|_| crate::config::same_server(id, &self.session.server_id));
+        booked.or_else(own).unwrap_or_else(|| crate::quickconnect::display_server(id))
     }
 
     /// Whether a row is the session's own — same server, same peer or none.
     pub(crate) fn is_session_origin(&self, origin: &Origin) -> bool {
         let mine = self.origin();
-        !mine.server.is_empty()
-            && crate::config::same_server(&origin.server, &mine.server)
-            && origin.peer == mine.peer
+        !mine.server.is_empty() && origin.same_as(&mine)
     }
 
     /// How to reach a queued track's server right now (contract clause 30):
@@ -5443,6 +4780,11 @@ impl App {
     pub fn tick_at(&mut self, now: crate::clock::Instant) -> Vec<Effect> {
         let mut effects = self.reconcile_direct(now);
         effects.extend(self.reconcile_tunnels(now));
+        // Behind the tunnels: one just let go is what it moves away from.
+        effects.extend(self.move_when_due(now));
+        // Behind the three that bring a renewal: what none of them did is
+        // not coming.
+        self.end_waits_for_no_renewal();
         effects.extend(self.probe_stall(now));
         effects.extend(self.stats_flush_due(now));
         // The Discover room's copies, polled while one is live and shown
@@ -5573,7 +4915,10 @@ impl App {
     /// of its own when its parent offers direct access and a ticket is in
     /// hand; and its parent's tunnel, when the parent is one, until the
     /// peer is direct — and whenever the ticket is due, since the access
-    /// call rides the parent.
+    /// call rides the parent. The browsed peer's parent is needed for as
+    /// long as it is browsed: a move onto the peer's tunnel may fail, and
+    /// Keep a copy, Stats and Admin ask the parent whichever way it goes.
+    /// A queued peer's is for as long as Keep a copy stands for its songs.
     fn want_for_peer(&self, wanted: &mut std::collections::BTreeSet<String>, parent: &str, id: i64) {
         let pid = crate::config::peer_identity(parent, id);
         if self.direct_ready(&pid, parent) {
@@ -5581,7 +4926,8 @@ impl App {
         }
         if crate::quickconnect::is_tunnel_id(parent) {
             let peer_up = matches!(self.tunnels.get(&pid), Some(TunnelState::Up { .. }));
-            if !peer_up || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
+            let browsed = self.session.peer.is_some() && crate::config::same_server(&pid, &self.session.server_id);
+            if !peer_up || browsed || self.keep_stands_for(parent) || self.ticket_due(&pid, parent, std::time::SystemTime::now()) {
                 wanted.insert(parent.to_string());
             }
         }
@@ -5651,7 +4997,7 @@ impl App {
             }
             let Some(credential) = self.credential_for(id) else { continue };
             self.tunnels.insert(id.clone(), TunnelState::Dialling);
-            effects.push(Effect::Api(ApiCmd::TunnelOpen { id: id.clone(), credential }));
+            effects.push(Effect::Api(ApiCmd::TunnelOpen { id: id.clone(), credential: credential.into() }));
         }
         let idle: Vec<String> = self.tunnels.keys().filter(|id| !wanted.contains(*id)).cloned().collect();
         for id in idle {
@@ -5704,7 +5050,7 @@ impl App {
             && self.queue.current == Some(a.for_current)
             && self.queue.shuffle == a.shuffle
             && self.queue.repeat == a.repeat
-            && self.queue.items.get(a.index).is_some_and(|t| t.filepath == a.filepath)
+            && self.queue.items.get(a.index).is_some_and(|t| t.filepath == a.filepath && t.origin.same_as(&a.origin))
             && (self.queue.shuffle || self.queue.next_index(false) == Some(a.index))
             // A seam announcement is only lawful in the mode that made it:
             // gapless, no blend. The repeat snapshot above cannot catch a
@@ -5746,22 +5092,28 @@ impl App {
             return None;
         }
         let track = self.queue.items.get(index)?;
+        let url = self.queue_url(track)?;
         // The same file queued twice in a row: a blend into it would change
         // nothing status can show — no HandedOver would ever fire, the
         // cursor would stall, and the missed-blend path would play the copy
         // again (review finding: duplicates played three times). Refuse,
         // and the ordinary TrackEnded road walks the cursor forward. The
-        // seam is exempt: its cursor stays where it is.
-        if !self_seam
-            && self.now_playing.as_ref().is_some_and(|t| t.filepath == track.filepath)
-        {
+        // seam is exempt: its cursor stays where it is. And another server's
+        // song is another file at an address of its own, whatever its path —
+        // but for one server saved under two spellings, whose song has one.
+        let playing = self.queue.items.get(for_current);
+        let same_file = self.now_playing.as_ref().is_some_and(|t| t.filepath == track.filepath)
+            && playing.is_none_or(|playing| playing.origin.same_as(&track.origin));
+        let same_address = self.current_url.as_deref() == Some(url.as_str());
+        if !self_seam && (same_file || same_address) {
             return None;
         }
         Some(AnnouncedNext {
             for_current,
             index,
             filepath: track.filepath.clone(),
-            url: self.queue_url(track)?,
+            origin: track.origin.clone(),
+            url,
             hint: track.metadata.duration,
             shuffle: self.queue.shuffle,
             repeat: self.queue.repeat,
@@ -5931,18 +5283,36 @@ impl App {
         self.row_reach_checked(&item.origin)
     }
 
-    /// A row's reach for a read, or `None` for the session's own rows —
-    /// the session client serves those.
     /// A row's own server when it is not the session's (contract clause 30)
     /// — `None` means the session's client. A row whose server cannot be
     /// reached is refused rather than answered `None`: the worker would read
     /// that as the session's client and send the row's rating, playlist add
     /// or shape ask to the wrong server (the review's dialling-tunnel row).
+    ///
+    /// The session's client is its own server's only while that is connected.
+    /// Until the server picked has answered it is still the last one's: the
+    /// session's own rows are asked for by their address then.
     pub(crate) fn row_reach_checked(&self, origin: &Origin) -> Result<Option<Reach>, String> {
-        if self.is_session_origin(origin) {
+        if self.connected && self.is_session_origin(origin) {
             return Ok(None);
         }
-        self.reach(origin).map(Some)
+        self.reach_where_it_stands(origin).map(Some)
+    }
+
+    /// [`App::reach`] where the row's server stands now, and takes requests.
+    /// The port that a tunnel of the session's has left may be another's, and
+    /// so may an address the session is not connected at.
+    fn reach_where_it_stands(&self, origin: &Origin) -> Result<Reach, String> {
+        let offline = || t!("gui.srv.offline", server = self.server_name_of(&origin.server)).to_string();
+        let answers = self.connected && !crate::quickconnect::is_tunnel_id(&origin.server);
+        if self.is_session_origin(origin) && !answers && !self.session_is_direct() {
+            let stands = self.sign_in_address(&origin.server);
+            if !stands.is_some_and(|(at, _)| crate::config::same_server(&at, &self.session.server)) {
+                return Err(offline());
+            }
+        }
+        let reach = self.reach(origin)?;
+        if crate::api::server_url::takes_requests(&reach.base) { Ok(reach) } else { Err(offline()) }
     }
 
     /// Ask for one cover by the art file that names it, unless the cache
@@ -6024,14 +5394,7 @@ impl App {
             if !self.wants_art(file) {
                 continue;
             }
-            let reach = if self.is_session_origin(&item.origin) {
-                None
-            } else {
-                match self.reach(&item.origin) {
-                    Ok(reach) => Some(reach),
-                    Err(_) => continue,
-                }
-            };
+            let Ok(reach) = self.row_reach_checked(&item.origin) else { continue };
             asks.push((index, reach));
         }
         if asks.is_empty() {
@@ -6094,10 +5457,24 @@ impl App {
         self.art_on_view.queue = rows;
     }
 
-    /// The session generation (see the field): what a library or search ask
-    /// is stamped with, and what its reply must carry to be taken.
+    /// The session generation (see the field): what a folder's, a library's or
+    /// a search's ask is stamped with, and what its reply must carry to be
+    /// taken.
     pub(crate) fn session_gen(&self) -> u64 {
         self.session_gen
+    }
+
+    /// A folder's ask stamped with the session generation.
+    pub(crate) fn ask_folder(&self, path: String) -> Effect {
+        Effect::Api(ApiCmd::Browse { path, generation: self.session_gen })
+    }
+
+    /// A folder's listing, as the session's own server answers it now: the
+    /// first one was asked for as the session has it.
+    #[cfg(test)]
+    pub(crate) fn listed(&self, listing: DirListing) -> Event {
+        let asked = if self.opening { self.opening_path() } else { listing.path.clone() };
+        Event::Listing { asked, listing: Box::new(listing), generation: self.session_gen }
     }
 
     /// A library ask stamped with the session generation.
@@ -6136,11 +5513,21 @@ impl App {
         // A root list the session holds is seated from it: a fresh drill,
         // no request (performance audit #99).
         if fresh && let Some(data) = self.root_list(&node) {
+            self.take_loading_down();
             self.library.set(entries::entries_from_library(data));
             return Vec::new();
         }
         self.library.set(Vec::new());
         vec![self.ask_library(node, Tab::Library)]
+    }
+
+    /// The line that says that a list is loading, taken down where another is
+    /// seated from what is in hand: its answer is dropped now, and its failure
+    /// says nothing, so nothing else would. An error stays.
+    fn take_loading_down(&mut self) {
+        if self.library.loading && matches!(self.message, Some(Message { kind: MessageKind::Info, .. })) {
+            self.message = None;
+        }
     }
 
     /// The session's copy of a room's root list, when it has one — Artists
@@ -6267,6 +5654,7 @@ impl App {
         self.library.trail.clear();
         self.mood_undo = None;
         self.library_stack.enter(LibraryNode::Albums(self.albums_moods));
+        self.take_loading_down();
         self.library.set(entries::entries_from_library(LibraryData::Albums(albums)));
     }
 
@@ -6284,20 +5672,50 @@ impl App {
         if origin.peer.is_some() {
             return None;
         }
-        let reach = self.row_reach_checked(origin).ok()?;
-        if self.waveforms.contains_key(filepath) {
+        // Its server is asked by its address, the session's own too. What
+        // rides the session's client is asked of whichever server that is
+        // when the worker comes to it: the last one's until the one browsed
+        // has answered, and the answer was filed as this one's. While it has
+        // no address, nothing.
+        let reach = Some(self.reach_where_it_stands(origin).ok()?);
+        let song = SeedKey::new(origin, filepath);
+        if self.waveforms.contains_key(&song) {
             return None;
         }
         if self.waveforms.len() >= ART_CACHE_CAP {
             // The same rule as the covers': what is drawn stays.
-            let next = self.prefetch_row();
-            let App { waveforms, waveform_order, queue, now_playing, .. } = self;
-            let pinned = pinned_shapes(now_playing.as_ref(), next.and_then(|at| queue.items.get(at)));
-            while waveforms.len() >= ART_CACHE_CAP && evict_oldest(waveforms, waveform_order, &pinned).is_some() {}
+            let pinned = self.pinned_shapes();
+            let pinned: HashSet<&SeedKey> = pinned.iter().collect();
+            while self.waveforms.len() >= ART_CACHE_CAP
+                && evict_oldest(&mut self.waveforms, &mut self.waveform_order, &pinned).is_some()
+            {}
         }
-        self.waveforms.insert(filepath.to_string(), None);
-        self.waveform_order.push_back(filepath.to_string());
-        Some(Effect::Api(ApiCmd::Waveform { filepath: filepath.to_string(), reach }))
+        self.waveforms.insert(song.clone(), None);
+        self.waveform_order.push_back(song);
+        Some(Effect::Api(ApiCmd::Waveform { filepath: filepath.to_string(), origin: origin.clone(), reach }))
+    }
+
+    /// The shapes eviction must leave alone: the playing track's, drawn under
+    /// the playhead, and the one fetched ahead for what plays next. Not every
+    /// queue row's, which let a long session grow the cache one track at a
+    /// time past its cap (performance audit #91).
+    fn pinned_shapes(&self) -> Vec<SeedKey> {
+        let next = self.prefetch_row().and_then(|at| self.queue.items.get(at));
+        self.playing_song().into_iter().chain(next.map(|item| SeedKey::new(&item.origin, &item.filepath))).collect()
+    }
+
+    /// The playing track as its shape is filed: by its own server, and by the
+    /// session's where no row of the queue says which that is.
+    pub(crate) fn playing_song(&self) -> Option<SeedKey> {
+        let track = self.now_playing.as_ref()?;
+        let row = self.queue.current.and_then(|index| self.queue.items.get(index));
+        let origin = row.map_or_else(|| self.origin(), |item| item.origin.clone());
+        Some(SeedKey::new(&origin, &track.filepath))
+    }
+
+    /// The shape of what is playing, when there is one.
+    pub(crate) fn playing_shape(&self) -> Option<&[u8]> {
+        self.waveforms.get(&self.playing_song()?)?.as_deref()
     }
 
     /// Ask for the *next* track's shape while this one is still playing.
@@ -6315,23 +5733,35 @@ impl App {
     /// mean fetching the library one dispatch at a time. That is the whole
     /// reason the announcement is *held* rather than recomputed, and with
     /// no announcement to borrow there is nothing stable to ask for.
-    fn prefetch_waveform(&mut self) -> Option<Effect> {
+    fn prefetch_waveform(&mut self) -> Vec<Effect> {
         // Only while something is actually on. With nothing playing there is
         // no "next" to be ahead of — the row after a stopped cursor is just
         // the top of the queue, and asking for it turns every keystroke on a
         // stopped player into a request.
-        self.now_playing.as_ref()?;
-        let item = self.queue.items.get(self.prefetch_index()?)?;
-        // This runs after every event, so a shape whose last ask went
-        // unanswered waits out its rung here — it was re-asked on every
-        // pass of the loop, ten a second, for as long as a server stayed
-        // down (performance audit #89). The track's own start still asks.
-        if self.waveforms.contains_key(&item.filepath) || backing_off(&self.waveform_retry, &item.filepath) {
+        if self.now_playing.is_none() {
+            return Vec::new();
+        }
+        // The playing row's too, where its start's ask was lost: one that is
+        // still out goes with the address its server had
+        // ([`App::rename_server`]).
+        let rows = [self.queue.current, self.prefetch_index()];
+        rows.into_iter().flatten().filter_map(|row| self.missing_shape(row)).collect()
+    }
+
+    /// The ask for a row's shape, where it is neither in hand nor on its way.
+    ///
+    /// This runs after every event, so a shape whose last ask went
+    /// unanswered waits out its rung here — it was re-asked on every pass of
+    /// the loop, ten a second, for as long as a server stayed down
+    /// (performance audit #89). The track's own start still asks.
+    fn missing_shape(&mut self, row: usize) -> Option<Effect> {
+        let item = self.queue.items.get(row)?;
+        let song = SeedKey::new(&item.origin, &item.filepath);
+        if self.waveforms.contains_key(&song) || backing_off(&self.waveform_retry, &song) {
             return None;
         }
-        let next = item.filepath.clone();
-        let origin = item.origin.clone();
-        self.fetch_waveform(&next, &origin)
+        let (path, origin) = (item.filepath.clone(), item.origin.clone());
+        self.fetch_waveform(&path, &origin)
     }
 
     /// The row whose shape is worth having before it plays: the held
@@ -6438,46 +5868,63 @@ impl App {
         }
     }
 
-    fn seek_by(&mut self, delta: f64) -> Vec<Effect> {
-        if self.status.is_idle() {
-            return Vec::new();
-        }
-        // Build on the seek still in flight, not the position it is about
-        // to replace, for as long as it is in flight: a 2.5 s window used to
-        // run out under seeks still waiting on the network, and the next
-        // press jumped from wherever the first of them had landed.
-        let mut target = (self.aimed_position() + delta).max(0.0);
-        // The bar's end is as far as chaining may bank; where exactly a
-        // near-end landing stops is the engine's call (its transition
-        // runway clamp), not something to duplicate here.
-        if self.status.duration > 0.0 {
-            target = target.min(self.status.duration);
-        }
-        self.seek_goal = Some((target, false));
-        vec![Effect::Audio(AudioCmd::Seek(target))]
-    }
-
     /// Where playback is headed: the seek still in flight, else the last
     /// position heard.
     fn aimed_position(&self) -> f64 {
         self.seek_goal.map_or(self.status.position, |(goal, _)| goal)
     }
 
-    fn change_volume(&mut self, delta: f32) -> Vec<Effect> {
-        self.volume = (self.volume + delta).clamp(0.0, 1.0);
-        vec![Effect::Audio(AudioCmd::SetVolume(self.volume))]
-    }
-
     // ── Worker events ───────────────────────────────────────────────────────
 
-    pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
-        // A 401 names no ask, so a search out may be the one it answers: it
-        // is over, or it would be waited for with nothing to come.
-        if matches!(event, Event::Unauthorized) {
-            self.search_out = false;
+    /// A browse that failed will never repaint the pane, so its navigation
+    /// must not stand: the path goes back and takes the phantom column with
+    /// it (see `browse_undo`).
+    ///
+    /// The rows come back too, off that same column — the way in emptied
+    /// the pane so the wait could show a spinner, and without this a failed
+    /// browse would leave the user staring at "(empty directory)" for a
+    /// folder that is not empty and is not even the one they are standing
+    /// in. A filter typed meanwhile was typed against nothing, and goes. The
+    /// spinner is already out: whoever ends a wait does that first.
+    fn undo_browse(&mut self) {
+        let Some((path, held)) = self.browse_undo.take() else { return };
+        let asked = std::mem::replace(&mut self.path, path.clone());
+        let twice = self.browse_undone.as_ref().is_some_and(|last| last.asked == asked && last.at == path);
+        self.browse_undone = Some(Undone { asked, at: path, twice, used: false });
+        if let Some(step) = held.or_else(|| self.files.trail.pop()) {
+            self.files.filter.clear();
+            self.files.unfiltered = None;
+            self.files.entries = step.entries;
+            self.files.state.select(Some(step.chosen));
         }
-        if matches!(event, Event::Error(_) | Event::Unauthorized) {
-            self.clear_pending();
+    }
+
+    pub fn apply_event(&mut self, event: Event) -> Vec<Effect> {
+        match &event {
+            // A 401 names no ask, so a search out may be the one it answers:
+            // it is over, or it would be waited for with nothing to come.
+            Event::Unauthorized { token } if self.signed_out_by(token) => {
+                self.search_out = false;
+                self.dj_genres_refused();
+                self.look_failed();
+                self.clear_pending();
+            }
+            // A guest's is renewed, and what the rooms wait for is asked again;
+            // any other says nothing of that. What else went out with it ends.
+            Event::Unauthorized { token } => {
+                self.dj_genres_refused();
+                if self.now_discover.as_ref().is_some_and(|shown| shown.token == *token) {
+                    self.look_failed();
+                }
+                self.clear_refused(token);
+            }
+            // An answer of the server left says nothing of this one's ticket.
+            Event::Listing { generation, .. } | Event::Library { generation, .. } | Event::SearchResults { generation, .. }
+                if *generation == self.session_gen =>
+            {
+                self.room_asks.renewals = 0;
+            }
+            _ => {}
         }
         // The queue moving on by itself: what it plays or stops is the App's
         // own advance, which leaves a preview press alone (`note_pending`):
@@ -6689,12 +6136,14 @@ impl App {
             event @ (Event::Connected { .. }
             | Event::ServersDiscovered(_)
             | Event::NeedsLogin { .. }
-            | Event::Unauthorized) => {
+            | Event::ConnectFailed { .. }
+            | Event::Unauthorized { .. }) => {
                 // A connect is when owed plays can go out again
                 // (play-reporting contract, clause 8).
                 let connected = matches!(event, Event::Connected { .. });
                 let mut effects = self.consume_session(event);
-                if connected {
+                // Not for one overtaken, which seated nothing.
+                if connected && self.connected {
                     self.stats.retry_at = None;
                     self.stats.flush_wanted = true;
                     self.taste_reconnected();
@@ -6713,20 +6162,48 @@ impl App {
                 Vec::new()
             }
             Event::Scrobbled => Vec::new(),
-            Event::Listing(listing) => {
-                let path = listing.path.trim_matches('/');
-                // A reply for a folder we have since left. Taking it would put
-                // that folder's rows on screen and drag `path` back in after
-                // them, while the trail beside it still describes the way to
-                // where the user actually is — and nothing afterwards repairs
-                // that, because going back is answered from the trail rather
-                // than by asking again.
-                if !self.opening && path != self.path {
+            Event::Listing { asked, listing, generation } => {
+                // A folder of the server the session has since left, whatever
+                // this one has by that name.
+                if generation != self.session_gen {
                     return Vec::new();
+                }
+                let path = listing.path.trim_matches('/');
+                // One walked back from as another ask for it failed.
+                let late = self.browse_undone.take_if(|last| !last.used && last.asked == path && last.at == self.path);
+                if let Some(last) = late {
+                    // Further in, the folder it was opened from is a column.
+                    if path.starts_with(&last.at) {
+                        let left = self.files.lift();
+                        self.files.trail.extend(left);
+                    }
+                } else if path != self.path {
+                    // The first folder of a session has whatever name it comes
+                    // by. One asked for before that sign-in is not it.
+                    if !self.opening || asked.trim_matches('/') != self.opening_path().trim_matches('/') {
+                        // A reply for a folder we have since left. Taking it
+                        // would put that folder's rows on screen and drag `path`
+                        // back in after them, while the trail beside it still
+                        // describes the way to where the user actually is — and
+                        // nothing afterwards repairs that, because going back is
+                        // answered from the trail rather than by asking again. It
+                        // is there all the same, and Back does not go past it.
+                        self.browse_undone.take_if(|last| last.asked == path);
+                        return Vec::new();
+                    }
+                    // The first folder after a sign-in, and not the one Files is
+                    // in: the columns are the way to that one.
+                    self.files.trail.clear();
                 }
                 self.opening = false;
                 self.browse_undo = None;
+                self.browse_undone = None;
                 self.path = path.to_string();
+                // Nothing is further out than the top: the list of a server's
+                // one library is no column of it.
+                if self.at_browser_root() {
+                    self.files.trail.clear();
+                }
                 let root = self.browser_root().to_string();
                 self.files.set(entries_from_listing(&listing, &root));
                 Vec::new()
@@ -6813,65 +6290,33 @@ impl App {
                 self.message = None;
                 credit
             }
-            // The full-screen panel's own answer, told apart from the
-            // browser tab's by the destination it carried out with it.
-            Event::Discover { data, note, seed, dest: DiscoverDest::NowPlaying, .. } => {
+            // The full-screen panel's answer.
+            Event::Discover { tracks, note, seed, generation } => {
+                // The server the session has left knew another song by that
+                // path.
+                if generation != self.session_gen {
+                    return Vec::new();
+                }
                 // A reply about a seed the panel has since been re-aimed at
-                // something else describes a wait that is already over —
-                // and the two lists are asked for separately, so the shape
-                // of the answer says which of them it belongs to.
+                // something else describes a wait that is already over.
                 let Some(shown) = self.now_discover.as_mut().filter(|s| s.seed == seed) else {
                     return Vec::new();
                 };
-                // It only ever asks for tracks; anything else is a reply to
-                // a question this panel did not put.
-                let DiscoverData::Tracks(tracks) = data else { return Vec::new() };
                 shown.pending = false;
+                shown.failed = false;
                 shown.tracks = tracks;
                 shown.note = note;
                 self.now_scroll = 0;
-        self.now_offset = 0;
+                self.now_offset = 0;
                 Vec::new()
             }
-            Event::Discover { node, data, note, dest: DiscoverDest::Browser, seed } => {
-                // Drop a reply for a view the user has already left, the same
-                // rule the Library tab follows — and one for a seed the tab
-                // has since been re-pointed at, which the node alone cannot
-                // tell apart: "similar tracks" is the same node whatever it
-                // is similar *to*, so a slow first answer would land under
-                // the second seed's title and be read as being about it.
-                if !self.discover_stack.wants(&node) {
-                    return Vec::new();
-                }
-                if self.discover_seed.as_ref().is_some_and(|on| on.filepath != seed) {
-                    return Vec::new();
-                }
-                match data {
-                    // How close leads the row. These arrive in order, so a
-                    // number counting them would say nothing their position
-                    // does not — the cosine says how much of a neighbour
-                    // each one actually is, which is the question the whole
-                    // tab exists to answer.
-                    DiscoverData::Tracks(near) => {
-                        let mut entries = vec![Entry::Parent];
-                        entries.extend(near.into_iter().map(|near| {
-                            let percent = (near.similarity * 100.0).clamp(0.0, 100.0);
-                            let track = near.into_track();
-                            Entry::Track {
-                                label: format!("{percent:>3.0}%  {}", track.display_name()),
-                                track: Box::new(track),
-                            }
-                        }));
-                        self.discover.set(entries);
-                    }
-                    DiscoverData::Artists(artists) => {
-                        self.discover_artists = artists;
-                        self.discover.set(self.discover_artist_entries());
-                    }
-                }
-                match note {
-                    Some(note) => self.info(note),
-                    None => self.message = None,
+            // The look waited for ends its own wait and says why; one for a
+            // song since gone, or of a server since left, says nothing.
+            Event::DiscoverFailed { seed, generation, why } => {
+                let waited = |shown: &NowDiscover| shown.pending && shown.seed == seed;
+                if generation == self.session_gen && self.now_discover.as_ref().is_some_and(waited) {
+                    self.look_failed();
+                    self.error(why);
                 }
                 Vec::new()
             }
@@ -6879,15 +6324,17 @@ impl App {
             // bookkeeping happens in one place (audit #57).
             event @ (Event::AutoDjSample { .. }
             | Event::Journey { .. }
-            | Event::Genres(_)
-            | Event::GenresFailed(_)
+            | Event::Genres { .. }
+            | Event::GenresFailed { .. }
             | Event::DjGenres { .. }
             | Event::DjRecent { .. }
             | Event::AutoDjPick { .. }
             | Event::DjProbed { .. }) => self.consume_dj(event),
             // A random pick lands on the sonic end that asked for it, the
-            // same road a browsed or playing track takes.
-            Event::SonicRandom { side, track } => match track {
+            // same road a browsed or playing track takes. One of the server
+            // left is no song of this one's.
+            Event::SonicRandom { generation, .. } if generation != self.session_gen => Vec::new(),
+            Event::SonicRandom { side, track, .. } => match track {
                 Some(track) => self.capture_sonic_side(side, *track),
                 None => {
                     self.error("couldn't fetch a song from the server");
@@ -6931,7 +6378,7 @@ impl App {
             // browsed (keep-a-copy spec §3.2).
             Event::OwnPing { server, ping } => self.keep_own_pinged(server, ping),
             // The album page's credit, step 3 (keep-a-copy spec §4.1.3).
-            Event::AlbumCredit { seq, generation, rows } => self.album_credit_answered(seq, generation, rows),
+            Event::AlbumCredit { seq, generation, rows, refused } => self.album_credit_answered(seq, generation, rows, refused),
             Event::AlbumArt { file, art, settled, small } => {
                 // Keyed by the server's own filename, an answer is never
                 // stale: one that lands after the player has moved on just
@@ -6994,20 +6441,20 @@ impl App {
             // Same rule, and here it is the whole point: a shape asked for
             // ahead of the track lands while something else is still
             // playing, and is filed for when it starts.
-            Event::Waveform { filepath, bars, settled } => {
+            Event::Waveform { filepath, origin, bars, settled } => {
+                let song = SeedKey::new(&origin, &filepath);
                 // The slot was claimed when the question went out, so that
                 // nothing asks twice. An unanswered question has to give it
                 // back — otherwise one dropped connection is the last word
                 // on that track for the rest of the session.
                 if settled {
-                    self.waveform_retry.remove(&filepath);
-                    let next = self.prefetch_row();
-                    let (queue, now_playing) = (&self.queue, self.now_playing.as_ref());
-                    file_answer(&mut self.waveforms, &mut self.waveform_order, filepath, bars, || {
-                        pinned_shapes(now_playing, next.and_then(|at| queue.items.get(at)))
+                    self.waveform_retry.remove(&song);
+                    let pinned = self.pinned_shapes();
+                    file_answer(&mut self.waveforms, &mut self.waveform_order, song, bars, || {
+                        pinned.iter().collect::<HashSet<&SeedKey>>()
                     });
                 } else {
-                    give_back(&mut self.waveforms, &mut self.waveform_order, &mut self.waveform_retry, filepath);
+                    give_back(&mut self.waveforms, &mut self.waveform_order, &mut self.waveform_retry, song);
                 }
                 Vec::new()
             }
@@ -7027,7 +6474,9 @@ impl App {
                 self.consume_track_info(filepath, track.map(|t| *t));
                 keep
             }
-            Event::PlaylistNames { names } => {
+            // Another song's: the picker has asked for its own since.
+            Event::PlaylistNames { seq, .. } if seq != self.playlist_names_seq => Vec::new(),
+            Event::PlaylistNames { names, .. } => {
                 self.playlist_names = names.map_or(PlaylistNames::Failed, PlaylistNames::Listed);
                 Vec::new()
             }
@@ -7040,8 +6489,9 @@ impl App {
                 // the one anybody is waiting for — and only its first
                 // answer: the same words asked twice answer twice, and the
                 // second would put the user back at the menu out of the
-                // class he had opened. Not asked whether the search is out:
-                // one an older ask of its words called failed still lands.
+                // class just opened. Not asked which ask it is of, nor
+                // whether the search is out: an older ask's is as good, and
+                // one that comes after its words were called failed lands.
                 if self.searched() != Some(query.as_str()) || self.search_hits.is_some() {
                     return Vec::new();
                 }
@@ -7062,11 +6512,13 @@ impl App {
                 self.message = None;
                 Vec::new()
             }
-            // A failure of a search nobody waits for says nothing. The one
-            // waited for ends its own wait and says why, and leaves every
+            // A failure of a search nobody waits for says nothing, nor does
+            // an older ask's of the same words: the newest is on its way. The
+            // one waited for ends its own wait and says why, and leaves every
             // other ask still out as it was.
-            Event::SearchFailed { query, generation, why } => {
-                if generation == self.session_gen && self.search_out && self.searched() == Some(query.as_str()) {
+            Event::SearchFailed { query, seq, generation, why } => {
+                let newest = generation == self.session_gen && seq == self.search_seq;
+                if newest && self.search_out && self.searched() == Some(query.as_str()) {
                     self.search_out = false;
                     self.search.loading = false;
                     self.error(why);
@@ -7083,19 +6535,43 @@ impl App {
             Event::Reachable { server, reachable } => self.probe_answered(&server, reachable),
             Event::DirectAccess { parent, id, answer } => self.consume_direct(&parent, id, answer),
             Event::Retargeted { identity, server, token } => {
-                if crate::config::same_server(&identity, &self.session.server_id) {
+                let counts = self.move_answered();
+                self.path_came_up();
+                // Not while a Connect is out: the move was asked before the
+                // session was left and taken up again, and the Connect says
+                // where it goes now. Nor once that has said so.
+                if counts && self.connected && crate::config::same_server(&identity, &self.session.server_id) {
                     self.session.server = server;
                     self.session.token = token;
+                    self.move_retry = None;
+                    self.note_the_seat();
+                    return self.access_renewed();
                 }
-                self.path_came_up();
                 Vec::new()
             }
-            Event::RetargetFailed { identity, why } => {
+            Event::RetargetFailed { identity, why, refused } => {
+                let counts = self.move_answered();
+                let what = self.server_name_of(&identity);
+                // A 401's own words are the command line's. What a room is told
+                // that waited, and what the bar says without one.
+                let (says, line) = match &refused {
+                    Some(_) => (t!("conn.not_renewed", server = what), t!("conn.move_refused", server = what)),
+                    None => (format!("{what}: {why}").into(), t!("conn.move_failed", server = what, why = why)),
+                };
+                if let Some(guest) = refused {
+                    self.refuse_ticket(&identity, &guest, false);
+                }
                 // The session keeps the transport it had; say why the move
-                // did not happen.
-                if crate::config::same_server(&identity, &self.session.server_id) {
-                    let what = self.server_name_of(&identity);
-                    self.info(format!("{what}: {why} — staying on the current path"));
+                // did not happen, the first time. A room that waited for it is
+                // told the reason alone: where it stays is what refused it.
+                // So is one that stands where nothing answers any more.
+                if counts && crate::config::same_server(&identity, &self.session.server_id) {
+                    let first = self.move_failed();
+                    let told = !self.renewal_coming() && self.end_lapsed_waits(&says);
+                    if first && !told {
+                        let line = if self.at_a_port_let_go() { says } else { line };
+                        self.info(line.to_string());
+                    }
                 }
                 Vec::new()
             }
@@ -7111,52 +6587,21 @@ impl App {
                 }
                 None => Vec::new(),
             },
+            // Whether a pasted code is still wanted the shell knows, which
+            // hands on what is in it (`Event::undialled`).
+            Event::Dialled { .. } => Vec::new(),
+            Event::Failed { ask, why } => {
+                self.ask_failed(*ask, why);
+                Vec::new()
+            }
+            // It names no ask, and ends no wait: what fails says so itself
+            // (`Event::Failed`, `Event::ConnectFailed`).
             Event::Error(e) => {
-                self.connecting = false;
-                self.connect.submitting = false;
-                // The browse this error answers will never repaint the pane,
-                // so its navigation must not stand: put the path back and
-                // take the phantom column with it (see `browse_undo`).
-                //
-                // The rows come back too, off that same column — the way in
-                // emptied the pane so the wait could show a spinner, and
-                // without this a failed browse would leave the user staring
-                // at "(empty directory)" for a folder that is not empty and
-                // is not even the one they are standing in.
-                if let Some((path, pushed)) = self.browse_undo.take() {
-                    self.path = path;
-                    // The spinner is already out: `clear_pending` runs ahead
-                    // of every error, for exactly this reason.
-                    if pushed && let Some(step) = self.files.trail.pop() {
-                        self.files.entries = step.entries;
-                        self.files.state.select(Some(step.chosen));
-                    }
-                }
-                // A mood re-ask this error answers will never land: the
-                // node goes back to the rows' own filter, so the strip names
-                // what they carry and Done asks again.
-                self.put_back_moods();
                 self.error(e);
                 Vec::new()
             }
         }
     }
-}
-
-
-// The keymap lives in `super::keymap` (audit #55); these imports keep
-// the app's tests reading exactly as they did through `use super::*`.
-use crate::tui::keymap::Keymap;
-#[cfg(test)]
-use crate::tui::keymap::{Key, ctrl, key};
-
-/// Map a key press using the *default* bindings.
-///
-/// Test-only: the player reads `app.keymap`, which may have been rebound.
-#[cfg(test)]
-pub fn map_key(key: KeyEvent, mode: InputMode) -> Option<Action> {
-    static DEFAULTS: std::sync::OnceLock<Keymap> = std::sync::OnceLock::new();
-    DEFAULTS.get_or_init(Keymap::default).action(key, mode)
 }
 
 
@@ -7290,7 +6735,7 @@ mod peer_recs_wiring {
                 _ => None,
             })
             .expect("the visit polls the shelf");
-        // Another pane's wait, which an `Event::Error` would end.
+        // Another pane's wait.
         app.files.loading = true;
         land(&mut app, generation, PeerRecsEvent::Peers { poll, answer: Ok(Box::new(fixtures::peers("peers_admin"))) });
         assert!(app.peer_recs_strip().drawn, "the room took its strip");
@@ -7305,10 +6750,9 @@ mod peer_recs_wiring {
             .expect("R1");
         land(&mut app, generation, PeerRecsEvent::Taste { seq, answer: Err(RecsFailure::Failed) });
         assert_eq!(app.peer_recs_pane(), peer_recs::rules::RecsPane::TryAgain);
-        assert!(app.files.loading, "the room's failure is not an error");
-        // Whereas an error is everyone's.
-        app.apply_event(Event::Error("boom".into()));
-        assert!(!app.files.loading);
+        assert!(app.files.loading, "the room's failure is not the folder's");
+        let said = app.message.as_ref().map(|message| message.kind);
+        assert_ne!(said, Some(MessageKind::Error), "it says so in the room: {:?}", app.message);
     }
 }
 
