@@ -24,6 +24,9 @@
 //! - `autoDjOwed`: true while the Auto DJ index the root names was kept for
 //!   files it wasn't made for, so the next run makes it again
 //!   ([`State::autodj_owed`]); absent: not owed;
+//! - `target`: `"folder"` in the state file of a folder on one of this
+//!   computer's drives, whose files a computer reads ([`State::folder`]);
+//!   absent: a player's card. A sync of one kind never runs on the other;
 //!
 //! and the sync's settings ([`Settings`]), written once a sync has stored
 //! them: `sources` (each server the card is filled from, by its URL's key
@@ -65,10 +68,13 @@ use crate::api::urls::{TransferBitrate, TransferCodec};
 pub(crate) const FORMAT: &str = "mstream-card-state";
 
 /// The members schema 1 reads and writes; every other member is kept.
-const KNOWN: [&str; 14] = [
+const KNOWN: [&str; 15] = [
     "format", "version", "seq", "cardId", "label", "volumeSerial", "volumeUuid", "created", "plays",
-    "giftPlays", "set", "wavesNone", "wavesNoFfmpeg", "autoDjOwed",
+    "giftPlays", "set", "wavesNone", "wavesNoFfmpeg", "autoDjOwed", "target",
 ];
+
+/// `target`'s word for a folder.
+const FOLDER: &str = "folder";
 
 /// The settings' members ([`Settings`]).
 const SETTINGS: [&str; 7] =
@@ -123,6 +129,11 @@ pub(crate) struct State {
     /// it again, even one that reads nothing new. Cleared once one is made,
     /// or the server says it has none to give.
     pub(crate) autodj_owed: bool,
+    /// Not a player's card: a folder on one of this computer's drives, its
+    /// files as the server has them for a computer to read. Said once, by
+    /// the set-up that made it, and kept by every write after: a card's sync
+    /// stops at it, and a folder's at a state file without it.
+    pub(crate) folder: bool,
     pub(crate) settings: Settings,
     /// Every member this software doesn't know, by name.
     pub(crate) keep: BTreeMap<String, Value>,
@@ -148,9 +159,11 @@ impl State {
         let set_value = object.get("set").filter(|v| !v.is_null());
         let set = set_value.and_then(Set::read);
         let set_unread = set_value.is_some() && set.is_none();
-        let known = |name: &str| {
-            (KNOWN.contains(&name) && !(name == "set" && set_unread)) || SETTINGS.contains(&name)
-        };
+        // A `target` this software doesn't know the word of (a newer
+        // player's kind) is kept as it is, and stops a run ([`State::other`]).
+        let folder = text("target") == Some(FOLDER);
+        let unread = |name: &str| (name == "set" && set_unread) || (name == "target" && !folder);
+        let known = |name: &str| (KNOWN.contains(&name) && !unread(name)) || SETTINGS.contains(&name);
         let keep = object.iter().filter(|(name, _)| !known(name));
         Some(State {
             card_id: text("cardId").and_then(from_hex).unwrap_or(0),
@@ -170,9 +183,17 @@ impl State {
                 .and_then(|n| u32::try_from(n).ok())
                 .unwrap_or(0),
             autodj_owed: object.get("autoDjOwed").and_then(Value::as_bool).unwrap_or(false),
+            folder,
             settings: Settings::read(object),
             keep: keep.map(|(name, value)| (name.clone(), value.clone())).collect(),
         })
+    }
+
+    /// The file names a kind of target this software doesn't know (`target`
+    /// with another word than a folder's): a newer player's, which this one
+    /// must not sync by a card's rules or a folder's.
+    pub(crate) fn other(&self) -> bool {
+        self.keep.contains_key("target")
     }
 
     /// The serial it names of `now`'s kind: the one to compare `now` with.
@@ -228,6 +249,9 @@ impl State {
         }
         if self.autodj_owed {
             members.push(("autoDjOwed", true.into()));
+        }
+        if self.folder {
+            members.push(("target", FOLDER.into()));
         }
         members.extend(self.settings.members());
         members.extend(self.keep.iter().map(|(name, value)| (name.as_str(), value.clone())));
@@ -662,6 +686,22 @@ impl Settings {
     /// Section 6's defaults, to be stored.
     pub(crate) fn defaults() -> Settings {
         Settings { stored: true, ..Settings::default() }
+    }
+
+    /// A folder's own, to be stored: each library in a folder of its name,
+    /// so one added later never mixes with the first; nothing removed that
+    /// the server drops, as a copy kept for safety shouldn't lose a file to
+    /// a mistake made on the server; and none of a player's own (no
+    /// thumbnails, no Auto DJ index). The conversion stays section 6's
+    /// "only what the player can't play", which for a computer is nothing.
+    pub(crate) fn folder() -> Settings {
+        Settings {
+            layout: Layout::Vpath,
+            covers: false,
+            auto_dj: false,
+            removal: Removal::Never,
+            ..Settings::defaults()
+        }
     }
 
     /// The settings a state file's object holds; the defaults for each
@@ -1119,6 +1159,33 @@ mod tests {
         assert!(read(br#"{"format": "mstream-card-state", "version": 1}"#).is_none(), "no seq: invalid");
         let hexes = ["0x00", "0Xff", "12", "0x", "0x1FFFFFFFFFFFFFFFF", "0x-1"].map(from_hex);
         assert_eq!(hexes, [Some(0), Some(255), None, None, None, None]);
+    }
+
+    #[test]
+    fn a_folders_state_says_what_it_is_and_holds_a_folders_own_settings() {
+        // No serial: a folder is held to no volume.
+        let mut state = State::new(0x5EED_C0DE_0A1B_2C3D, "Library", None, 1_791_900_000);
+        (state.folder, state.settings) = (true, Settings::folder());
+        let text = String::from_utf8(state.text(1)).unwrap();
+        assert!(text.contains("\"target\": \"folder\""), "{text}");
+        assert!(!text.contains("volumeSerial") && !text.contains("volumeUuid"), "{text}");
+        let back = read(text.as_bytes()).expect("valid");
+        assert_eq!(back, State { seq: 1, ..state.clone() });
+        let s = &back.settings;
+        assert!(back.folder && s.stored && back.keep.is_empty());
+        let own = (Layout::Vpath, Removal::Never, false, false);
+        assert_eq!((s.layout, s.removal, s.covers, s.auto_dj), own);
+        // Only what its reader can't play: nothing, for a computer.
+        assert_eq!(s.conversion, Conversion::default());
+        // A card's state says nothing of it.
+        let card = State::new(1, "Car", None, 7);
+        let text = String::from_utf8(card.text(1)).unwrap();
+        assert!(!read(text.as_bytes()).unwrap().folder && !text.contains("target"));
+        // A newer player's kind is neither: read as unknown, and kept.
+        let other = br#"{"format": "mstream-card-state", "version": 1, "seq": 2, "target": "share"}"#;
+        let other = read(other).expect("valid");
+        assert!(!other.folder && other.other() && !card.other() && !back.other());
+        assert!(String::from_utf8(other.text(3)).unwrap().contains("\"target\": \"share\""));
     }
 
     #[test]

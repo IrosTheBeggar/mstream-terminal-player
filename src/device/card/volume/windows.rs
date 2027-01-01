@@ -276,6 +276,15 @@ pub(crate) fn serial(root: &std::path::Path) -> std::io::Result<Option<Serial>> 
     Ok(sys::serial(root)?.map(Serial::Fat))
 }
 
+/// The size and free space of the volume `path` is on, whatever kind of
+/// volume (GetDiskFreeSpaceExW takes any folder of it): a folder's
+/// ([`super::folder::space_at`]). Its cluster only where `path` is a root
+/// GetDiskFreeSpaceW answers for: 0 otherwise, which a fit reads as unknown.
+#[cfg(windows)]
+pub(crate) fn space_at(path: &std::path::Path) -> Option<Space> {
+    sys::space_of(path)
+}
+
 /// The card's wall-clock time of a file Windows dates `utc` (Unix seconds):
 /// FileTimeToLocalFileTime, which converts with the bias in force now, as
 /// the FAT driver did (2.3.4). Elsewhere, unchanged.
@@ -589,6 +598,16 @@ mod sys {
         } != 0;
         let cluster = if ok { per_cluster * per_sector } else { 0 };
         Some(Space { size: total, free, cluster, clusters: if ok { clusters as u64 } else { 0 } })
+    }
+
+    /// [`space`] of any folder: its path with a `\` at its end, as a UNC
+    /// name needs one.
+    pub(super) fn space_of(path: &std::path::Path) -> Option<Space> {
+        let mut text = path.to_string_lossy().into_owned();
+        if !text.ends_with(['\\', '/']) {
+            text.push('\\');
+        }
+        space(&wide(&text))
     }
 
     /// A file's there (or locked, as a page file in use is).

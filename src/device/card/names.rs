@@ -22,6 +22,16 @@
 //! server's folders were named there (a cut, a ` (2)`, the listener's own
 //! renaming), so a new file joins its album's folder whatever that is
 //! called. Pure code: nothing here touches a card.
+//!
+//! **In a folder a computer reads** (`DeviceTxt::computer`) the player's own
+//! limits fall away: every extension is kept as the server has it (step 3),
+//! folders are joined only past 24 levels (step 4: the software's own
+//! listing goes 32 deep), any number of libraries may have a root,
+//! and a folder's entries are counted only on a FAT drive. What stays is
+//! what the ledger and the names themselves need: the safe names of step 2,
+//! which every file system here takes, the path within 255 bytes (step 5;
+//! a record holds no longer one) and a file under 4 GiB (its record's size
+//! is 32 bits).
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
@@ -37,6 +47,11 @@ use super::contract::prim::fnv1a64;
 
 /// The folder levels the device walks below `/music` (its `kMaxDepth`).
 pub(crate) const MAX_DEPTH: usize = 8;
+/// The levels a folder a computer reads keeps before the rest are joined:
+/// no player's walk bounds them, but the software's own listing of `/music`
+/// goes 32 deep, and a file below that would read as gone at every run. No
+/// library is this deep in the 248 bytes a path has.
+pub(crate) const MAX_DEPTH_COMPUTER: usize = 24;
 /// FAT's longest name, in UTF-16 code units.
 pub(crate) const MAX_NAME_UNITS: usize = 255;
 /// The library roots the device keeps from LIBR (its `cardroot::kMaxRoots`):
@@ -472,7 +487,8 @@ impl Namer {
             Layout::Default => (false, Vec::new()),
             Layout::Vpath(libraries) => (true, libraries),
         };
-        if libraries.len() > MAX_ROOTS {
+        // The player's cap, not the root file's: LIBR lists as many as given.
+        if !device.computer && libraries.len() > MAX_ROOTS {
             return Err(LayoutError("more libraries than the device keeps roots (16)"));
         }
         // Of two libraries whose folders would be called alike, the lower
@@ -586,7 +602,9 @@ impl Namer {
         let rest: Vec<&str> = components.collect();
         let (file, folders) = rest.split_last()?;
         let mut folders: Vec<String> = folders.iter().map(|c| clean_name(c)).collect();
-        let levels = MAX_DEPTH - usize::from(self.vpath_layout);
+        // The player's walk, or a computer's, a root counting as one level.
+        let depth = if self.device.computer { MAX_DEPTH_COMPUTER } else { MAX_DEPTH };
+        let levels = depth - usize::from(self.vpath_layout);
         if folders.len() > levels {
             let deep = folders.split_off(levels - 1).join(JOIN);
             folders.push(deep);
@@ -713,7 +731,9 @@ impl Namer {
             }
             break;
         }
-        if self.folders[at].dir_entries + dir_entries(&parts[0].name()) > MAX_DIR_ENTRIES {
+        // FAT's own count: every card's folders, and a folder's on a FAT drive.
+        let full = self.folders[at].dir_entries + dir_entries(&parts[0].name()) > MAX_DIR_ENTRIES;
+        if full && self.device.fat {
             return Err(Refused::FolderFull);
         }
         self.grown.insert(at);
@@ -740,8 +760,12 @@ impl Namer {
             None => (file, None),
         };
         let ogg = ext.is_some_and(|e| e.eq_ignore_ascii_case("ogg") || e.eq_ignore_ascii_case("oga"));
+        let as_it_is = || Ok((stem.to_owned(), ext.map_or(String::new(), |e| format!(".{e}"))));
         let ext = match bytes {
-            Bytes::NotAudio => return Ok((stem.to_owned(), ext.map_or(String::new(), |e| format!(".{e}")))),
+            Bytes::NotAudio => return as_it_is(),
+            // A computer's copy of the server's own bytes keeps the server's
+            // name for them, whatever its extension, or with none.
+            Bytes::Original { .. } if self.device.computer => return as_it_is(),
             Bytes::Original { ogg_opus: true } if ogg => "opus",
             Bytes::Original { .. } => ext.ok_or(Refused::Unlisted)?,
             Bytes::Converted(container) => container_extension(container).ok_or(Refused::Unlisted)?,
@@ -755,9 +779,11 @@ impl Namer {
     /// The report: 2.8.4's big folders among those the naming added to, and
     /// every file refused so far.
     pub(crate) fn report(&self) -> Report {
+        // The player searches a folder linearly; a computer doesn't.
+        let big = |f: &&Folder| f.count > BIG_FOLDER && !self.device.computer;
         let grown = self.grown.iter().map(|&f| &self.folders[f]);
         let mut big_folders: Vec<(String, usize)> =
-            grown.filter(|f| f.count > BIG_FOLDER).map(|f| (f.path.clone(), f.count)).collect();
+            grown.filter(big).map(|f| (f.path.clone(), f.count)).collect();
         big_folders.sort();
         Report { big_folders, skipped: self.skipped.clone() }
     }
@@ -797,6 +823,61 @@ mod tests {
 
     fn one(n: &mut Namer, w: Wanted<'_>) -> Result<String, Refused> {
         n.place(&[w]).remove(0)
+    }
+
+    #[test]
+    fn a_folder_a_computer_reads_keeps_names_extensions_and_depth_as_the_server_has_them() {
+        let computer = DeviceTxt::computer(false);
+        let libraries = vec![(0, "Rock".to_string())];
+        let mut n = Namer::new(Layout::Vpath(libraries.clone()), &computer).unwrap();
+        // Formats no player lists, and a name with no extension at all.
+        for (id, rel) in [(1, "A/B/01.m4a"), (2, "A/B/02.wma"), (3, "A/B/03.ogg"), (4, "A/B/README")] {
+            let server_path = format!("Rock/{rel}");
+            assert_eq!(one(&mut n, track(0, id, &server_path)), ok(&format!("Rock/{rel}")), "{rel}");
+        }
+        // An Opus stream in an `.ogg` keeps the server's name for it.
+        let ogg = Wanted { bytes: Bytes::Original { ogg_opus: true }, ..track(0, 5, "Rock/A/B/05.ogg") };
+        assert_eq!(one(&mut n, ogg), ok("Rock/A/B/05.ogg"));
+        // Twelve folders deep: a player's card joins them past the 8th
+        // level, a computer's copy keeps them.
+        let deep = "Rock/1/2/3/4/5/6/7/8/9/10/11/12/x.flac";
+        assert_eq!(one(&mut n, track(0, 6, deep)), ok(deep));
+        let mut card = Namer::new(Layout::Vpath(libraries), &device()).unwrap();
+        let joined = "Rock/1/2/3/4/5/6/7 - 8 - 9 - 10 - 11 - 12/x.flac";
+        assert_eq!(one(&mut card, track(0, 6, deep)), ok(joined));
+        // Past the software's own listing they are joined all the same.
+        let levels: Vec<String> = (1..=30).map(|i| i.to_string()).collect();
+        let deeper = format!("Rock/{}/x.flac", levels.join("/"));
+        let placed = one(&mut n, track(0, 7, &deeper)).unwrap();
+        assert_eq!(placed.split('/').count(), MAX_DEPTH_COMPUTER + 1, "{placed}");
+        // What the names and the ledger need stays: safe names, and 4 GiB.
+        assert_eq!(one(&mut n, track(0, 8, "Rock/AC:DC/What?.mp3")), ok("Rock/AC_DC/What_.mp3"));
+        let huge = Wanted { size: 1 << 32, ..track(0, 9, "Rock/A/B/huge.flac") };
+        assert_eq!(one(&mut n, huge), Err(Refused::TooBig));
+        assert!(n.report().big_folders.is_empty());
+    }
+
+    #[test]
+    fn a_computer_keeps_a_root_for_any_number_of_libraries_and_counts_entries_only_on_fat() {
+        let libraries: Vec<(u16, String)> =
+            (0..MAX_ROOTS + 4).map(|i| (0, format!("Library {i:02}"))).collect();
+        let on_a_card = Namer::new(Layout::Vpath(libraries.clone()), &device());
+        assert!(on_a_card.is_err(), "the player's sixteen");
+        let mut n = Namer::new(Layout::Vpath(libraries.clone()), &DeviceTxt::computer(false)).unwrap();
+        assert_eq!(one(&mut n, track(0, 1, "Library 19/A/x.mp3")), ok("Library 19/A/x.mp3"));
+        assert_eq!(n.roots().len(), MAX_ROOTS + 4);
+
+        // A folder that FAT would call full takes more on any other drive.
+        let full = |computer: &DeviceTxt| {
+            let mut n = Namer::new(Layout::Default, computer).unwrap();
+            // Short names: two directory entries each, and the folder's own two.
+            for i in 0..(MAX_DIR_ENTRIES - 2) / 2 {
+                n.seed(&format!("Flat/{i:05}.mp3"), false);
+            }
+            one(&mut n, track(0, 1, "Rock/Flat/one more.mp3"))
+        };
+        assert_eq!(full(&DeviceTxt::computer(true)), Err(Refused::FolderFull));
+        assert_eq!(full(&DeviceTxt::computer(false)), ok("Flat/one more.mp3"));
     }
 
     fn ok(path: &str) -> Result<String, Refused> {

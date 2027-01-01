@@ -68,6 +68,14 @@
 //! The listener's way in is the Card view and `device card <drive> sync`,
 //! which wait for their UX contract; until then the hidden `device
 //! card-sync` runs it ([`command`]).
+//!
+//! **A folder on one of this computer's drives** ([`Folder`]) is synced by
+//! the same run, for a computer to read: every file as the server has it and
+//! dated as the server's is, none converted, no index of a player's and no
+//! thumbnail made, and nothing removed unless its settings say so. Its state
+//! file says it is one ([`State::folder`]), and a run never takes a folder
+//! for a card or a card for a folder ([`mixed_up`]). The hidden `device
+//! folder-sync` runs it ([`folder_command`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -114,6 +122,7 @@ use super::state::{
     hex as id_hex,
 };
 use super::tags::{self, Restore};
+use super::volume::folder::Folder;
 use super::volume::{self, CardFs, CardWrite, Mounted, Private, STATE_VERSION, Space};
 use crate::api::transfer::{Embeddings, MANIFEST_PAGE_MAX, Manifest, ManifestEntry, Metadata};
 use crate::api::types::{LayeredInfo, TranscodeInfo};
@@ -442,6 +451,41 @@ fn knobs_of(s: &Settings) -> Knobs {
     Knobs { removal: s.removal, vpath: s.layout.vpath(), ..Knobs::default() }
 }
 
+/// "the card", or "the folder": what a refusal names.
+fn the(folder: bool) -> &'static str {
+    if folder { "the folder" } else { "the card" }
+}
+
+/// What sets up a card, or a folder, in a refusal's words.
+fn set_up_with(folder: bool) -> &'static str {
+    if folder { "run `device folder-setup` on it" } else { "run `device card-setup` on it" }
+}
+
+/// Why a run stops at a state file of another kind (a folder's, a card's
+/// by saying nothing, or one this software doesn't know) than what the run
+/// was given (`folder`), or None when they agree. A card synced as a folder
+/// would get files its player can't play; a folder synced as a card would
+/// have its files converted and renamed for a player that isn't there.
+pub(crate) fn mixed_up(state: &State, folder: bool) -> Option<&'static str> {
+    if state.other() {
+        return Some(
+            "its state file names a kind of target this player doesn't know (a newer player's): \
+             nothing is written to it",
+        );
+    }
+    match (state.folder, folder) {
+        (true, false) => Some(
+            "this is a folder's copy of a library, not a player's card: `device folder-sync` syncs \
+             it, and a card's sync would convert and rename its files for a player",
+        ),
+        (false, true) => Some(
+            "a player's card keeps its files here: `device card` syncs it, and a folder's sync \
+             would give it files its player can't play",
+        ),
+        _ => None,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run(
     card: &dyn CardWrite,
@@ -463,11 +507,21 @@ fn run(
     }
 
     // 2. The card's settings, then the session.
+    let folder = card.target().folder();
     let Some(mut state) = read_state(card)? else {
-        let why = "the card isn't set up for the transfer: run `device card-setup` on it first";
-        return Err((None, Halt::Refused(why.into())));
+        let (it, with) = (the(folder), set_up_with(folder));
+        let why = format!("{it} isn't set up for the transfer: {with} first");
+        return Err((None, Halt::Refused(why)));
     };
+    if let Some(why) = mixed_up(&state, folder) {
+        return Err((None, Halt::Refused(why.into())));
+    }
     let was = state.clone();
+    // A folder whose settings no run or set-up stored yet takes a folder's
+    // own, never a card's (a mirror that removes, thumbnails, an index).
+    if folder && !state.settings.stored {
+        state.settings = Settings::folder();
+    }
     ask.change.apply(&mut state.settings);
     state.settings.stored = true;
     let picked = &ask.picked;
@@ -682,24 +736,29 @@ fn prepare(
 ) -> Result<Prepared, Halted> {
     let refused = |why: String| (None, Halt::Refused(why));
     let pending = session.pending();
+    let device: DeviceTxt = session.device().clone();
+    let folder = device.computer;
     let Some(root) = session.root() else {
-        return Err(refused("the card has no commit: run `device card-setup` on it first".into()));
+        return Err(refused(format!("{} has no commit: {} first", the(folder), set_up_with(folder))));
     };
     let (card_id, generation, commit_id) =
         (root.manifest.header.card_id, root.manifest.header.generation, root.manifest.commit_id);
     let (waves_none, dj_owed) = (state.waves_none, state.autodj_owed);
     if state.card_id != card_id {
-        let why = "the card's state file is another identity's: run `device card-setup` on it first";
-        return Err(refused(why.into()));
+        let (it, with) = (the(folder), set_up_with(folder));
+        let why = format!("{it}'s state file is another identity's: {with} first");
+        return Err(refused(why));
     }
     let (serial, _, _) = session.identity();
     let copied = state::copied(state, card_id, serial.as_ref());
     if copied.or(cards.diverged(card_id, generation, commit_id)).is_some() {
-        let why = "the card is a copy of another: give it an identity of its own \
-                   (`device card-setup --new-identity`) first";
-        return Err(refused(why.into()));
+        let command = if folder { "device folder-setup" } else { "device card-setup" };
+        let why = format!(
+            "{} is a copy of another: give it an identity of its own (`{command} --new-identity`) first",
+            the(folder)
+        );
+        return Err(refused(why));
     }
-    let device: DeviceTxt = session.device().clone();
     if !device.present {
         let why = "the card has no device.txt yet: synced for the player's first defaults \
                    (MP3 and FLAC, no Auto DJ) until it boots in a player";
@@ -889,14 +948,19 @@ fn prepare(
             // not the other cards' (B7).
             let cut = span.as_mut().and_then(|s| s.cut(&listing.entries, &held));
             let ours = cut.as_deref().unwrap_or(&listing.entries);
+            // A computer's plain copy decides nothing by a file's codec, rate
+            // or channels: every file is kept as it is, so no `.ogg` is
+            // opened and no file's full metadata asked for.
+            let plain_copy = folder && conversion.convert == Convert::Unplayable;
+            let sniffing = if plain_copy { Vec::new() } else { oggs_to_sniff(ours, &kept, same_plan) };
             let (mut ogg, mut unread) = (HashMap::new(), HashSet::new());
-            for e in oggs_to_sniff(ours, &kept, same_plan) {
+            for e in sniffing {
                 match sniff(|| client.read_range(&e.filepath, 0, OGG_HEAD).map(|r| r.bytes)) {
                     Some(opus) => drop(ogg.insert(e.filepath.clone(), opus)),
                     None => drop(unread.insert(e.filepath.clone())),
                 }
             }
-            let need = needing_metadata(ours, &kept, same_plan);
+            let need = if plain_copy { Vec::new() } else { needing_metadata(ours, &kept, same_plan) };
             let metadata = match need.is_empty() {
                 true => HashMap::new(),
                 false => client.metadata_batch(&need).map_err(server_halt)?,
@@ -1008,7 +1072,7 @@ fn prepare(
     }
     let mut plan = sets::plan(session, &wanted, &ask.answers, &mut fetcher, span.as_ref())?;
     let need = wave_fit(&device, session.root(), &wanted, ask.no_waves, waves_none);
-    let (mut fit, mut waves) = fit_of(space, &plan.footprint(), dj, need);
+    let (mut fit, mut waves) = fit_of(space, &plan.footprint(), dj, need, &device);
     if let (Some(run), Some(selection)) = (span.as_mut(), &whole_selection)
         && short(&fit)
         && run.decide(ask.decide, notes)
@@ -1017,7 +1081,7 @@ fn prepare(
         run.take(&mut wanted, &libraries, &held, space).map_err(refused)?;
         plan = sets::plan(session, &wanted, &ask.answers, &mut fetcher, Some(&*run))?;
         let need = wave_fit(&device, session.root(), &wanted, ask.no_waves, waves_none);
-        (fit, waves) = fit_of(space, &plan.footprint(), dj, need);
+        (fit, waves) = fit_of(space, &plan.footprint(), dj, need, &device);
     }
     if let Some(span) = span.as_ref() {
         span.unused(ask.decide, notes);
@@ -1088,6 +1152,8 @@ fn prepare(
     shelves.insert(0, Covers::new(client.clone(), images));
     let shelves: Rc<Vec<RefCell<Covers>>> =
         Rc::new(shelves.into_iter().map(RefCell::new).collect());
+    // A player's own: its thumbnails, and a converted file's cover put back.
+    let covers_on = settings.covers && !folder;
     let roots = plan.roots().to_vec();
     let card_paths: HashMap<Key, String> = plan
         .fetched_paths()
@@ -1102,7 +1168,7 @@ fn prepare(
         extras: extras.clone(),
         card_paths: card_paths.clone(),
         roots: roots.clone(),
-        covers_on: settings.covers,
+        covers_on,
     };
     let lengths = |o: usize| -> HashMap<String, u64> {
         let length = |&i: &usize| {
@@ -1151,13 +1217,14 @@ fn prepare(
         origin_of,
         shelves,
         extras,
-        covers_on: settings.covers,
+        covers_on,
         max_channels: device.max_channels,
         roots,
         old_art: settings.art.clone(),
         art: BTreeMap::new(),
         dj,
-        dj_off: match (settings.auto_dj, settings.for_someone_else, device.writes_mpdj()) {
+        // A folder has no player to say it of: no index, and no note.
+        dj_off: match (settings.auto_dj && !folder, settings.for_someone_else, device.writes_mpdj()) {
             (true, true, _) => Some("the card is made for someone else"),
             (true, false, false) => Some("the card's player doesn't read MPDJ v2"),
             _ => None,
@@ -1169,7 +1236,7 @@ fn prepare(
         dj_owing: None,
         refresh: listed == Listed::Whole || some_peer_read(&summary.peers),
         waves: waves != WaveFit::Off,
-        waves_off: match (ask.no_waves, device.writes_mpwf()) {
+        waves_off: match (ask.no_waves || folder, device.writes_mpwf()) {
             (true, _) => None,
             (false, false) => Some("the card's player doesn't read one"),
             (false, true) => Some("the card has no room for it"),
@@ -1177,7 +1244,8 @@ fn prepare(
         waves_lack: None,
         moods: moods::Rule {
             someone_else: settings.for_someone_else,
-            left_out: ask.no_moods,
+            // A player's filter reads them; a computer's copy asks for none.
+            left_out: ask.no_moods || folder,
             served: info.features.mood_scores.is_some_and(|n| n >= 1),
         },
         stop: ask.stop.clone(),
@@ -1237,8 +1305,14 @@ fn wave_fit(
 /// else to do and no room for the file goes without it ([`WaveFit::Off`]): its
 /// music is in step, and a plain line on the player is no reason to say it
 /// doesn't fit.
-fn fit_of(space: Option<Space>, fp: &Footprint, dj: bool, waves: WaveFit) -> (Option<Fit>, WaveFit) {
-    let fit = |waves| space.map(|s| plan::fit(&s, fp, dj, waves));
+fn fit_of(
+    space: Option<Space>,
+    fp: &Footprint,
+    dj: bool,
+    waves: WaveFit,
+    reader: &DeviceTxt,
+) -> (Option<Fit>, WaveFit) {
+    let fit = |waves| space.map(|s| plan::fit(&s, fp, dj, waves, reader));
     match fit(waves) {
         Some(f) if !f.fits() && waves == WaveFit::Missing && fp.writes.is_empty() => {
             (fit(WaveFit::Off), WaveFit::Off)
@@ -2196,6 +2270,48 @@ fn on(
         let _ = writeln!(err, "mstream-player: {volume} is refused: {}", codes.join(", "));
         return 2;
     };
+    run_on(&card, found.volume.space, cards, ask, saved, out, err)
+}
+
+/// `device folder-sync <folder>`, undocumented: syncs the folder at
+/// `folder`, on any drive of this computer, which a `device folder-setup`
+/// made one the transfer syncs, from the server of the terminal's saved
+/// session: the library as the server has it, for a computer to read (the
+/// module's note). It prints what [`command`] prints and ends as it does;
+/// exit 2 too for a folder that can't be one (not there, or the root of a
+/// FAT volume: [`Folder::open`]).
+pub(crate) fn folder_command(folder: &str, ask: &Ask, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let found = match volume::find() {
+        Ok(found) => found,
+        Err(e) => {
+            let _ = writeln!(err, "mstream-player: the volumes can't be listed: {e}");
+            return 2;
+        }
+    };
+    let card = match Folder::open_in(&found, Path::new(folder)) {
+        Ok(card) => card,
+        Err(why) => {
+            let _ = writeln!(err, "mstream-player: {why}");
+            return 2;
+        }
+    };
+    // The cards in the readers, off which a peer's ffmpeg is looked for.
+    let cards = found.iter().filter(|f| f.accepted()).map(|f| f.volume.path.clone()).collect();
+    let mut saved = || Client::resolve(None, None).map_err(|e| e.to_string());
+    run_on(&card, card.space(), cards, ask, &mut saved, out, err)
+}
+
+/// The run of [`command`] and [`folder_command`], on what either opened:
+/// `space` its volume's, `cards` the accepted cards' roots.
+fn run_on(
+    card: &dyn CardWrite,
+    space: Option<Space>,
+    cards: Vec<std::path::PathBuf>,
+    ask: &Ask,
+    saved: &mut dyn FnMut() -> Result<Client, String>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     let client = match saved() {
         Ok(client) => client,
         Err(e) => {
@@ -2223,10 +2339,10 @@ fn on(
                 let _ = writeln!(err, "{line}");
             }
         };
-        let (space, client) = (found.volume.space, Arc::new(client));
+        let client = Arc::new(client);
         let plays: Rc<dyn history::Store> = Rc::new(history::ConfigStore);
         let envs = &mut Env::system;
-        sync(&card, space, client, reached, ask, &mut cards, plays, &fed, envs, &mut say)
+        sync(card, space, client, reached, ask, &mut cards, plays, &fed, envs, &mut say)
     };
     let printed = serde_json::to_string_pretty(&synced_json(&synced, ask.dry_run));
     let _ = writeln!(out, "{}", printed.unwrap_or_default());

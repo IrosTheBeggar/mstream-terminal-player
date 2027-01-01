@@ -26,6 +26,13 @@
 //! The listener's way in is the Card view and `device card <drive> setup`,
 //! which wait for their UX contract; until then the hidden `device
 //! card-setup` runs it ([`command`]).
+//!
+//! **A folder on one of this computer's drives** ([`Folder`]) is set up by
+//! the same three steps, inside it: its state file says it is a folder's
+//! ([`State::folder`]) and holds a folder's own settings from the start
+//! ([`Settings::folder`]), and a set-up never makes a folder of a card's
+//! files or a card of a folder's ([`sync::mixed_up`](super::sync::mixed_up)).
+//! The hidden `device folder-setup` runs it ([`folder_command`]).
 
 #[cfg(test)]
 mod tests;
@@ -42,7 +49,9 @@ use super::engine::{
     Stop, WantedCard, WantedFile, serial_read,
 };
 use super::history::{self, History};
-use super::state::{self, Copied, State, hex};
+use super::state::{self, Copied, Settings, State, hex};
+use super::sync::mixed_up;
+use super::volume::folder::Folder;
 use super::volume::{self, CardWrite, Found, Mounted, Refusal, Serial};
 
 /// What the listener asks of a set-up.
@@ -146,6 +155,12 @@ pub(crate) fn set_up_as(
     let (card_id, generation, commit_id) = root.unwrap_or_default();
     picked.picked(serial.as_ref(), card_id, commit_id)?;
     let old = State::of(&seen.state);
+    // What lies here is the other kind's: its state file says so, or a card's
+    // does by saying nothing. Nothing is written to it.
+    let folder = card.target().folder();
+    if let Some(why) = old.as_ref().and_then(|s| mixed_up(s, folder)) {
+        return Err(Stop::Refused(why.into()));
+    }
     let own = old.as_ref().filter(|s| root.is_some() && s.card_id == card_id);
     let mut copied: Vec<Copied> = Vec::new();
     copied.extend(own.and_then(|s| state::copied(s, card_id, serial.as_ref())));
@@ -228,6 +243,14 @@ pub(crate) fn set_up_as(
         };
         if state.label.is_empty() || state::label_fault(&state.label).is_some() {
             state.label = label.to_string();
+        }
+        // A folder says what it is from its first state file, and takes a
+        // folder's own settings unless it has some stored already.
+        if folder {
+            state.folder = true;
+            if !state.settings.stored {
+                state.settings = Settings::folder();
+            }
         }
         state.saw(serial.as_ref());
         let bytes = state.text(volume::next_seq(session.state().seq));
@@ -382,17 +405,76 @@ fn on(
     // The volume's own label, when none is given.
     let label = label.map_or_else(|| found.volume.label.trim().to_string(), str::to_string);
     let ask = Ask { label, new_identity };
+    run_on(&card, &ask, dry_run, cards, envs, out, err)
+}
+
+/// `device folder-setup <folder> [--dry-run]`, undocumented: makes the
+/// folder at `folder`, on any drive of this computer, one the transfer
+/// syncs for a computer to read (the module's note), and prints what
+/// [`command`] prints. The folder itself is made when it isn't there and
+/// the folder it is in is; a dry run makes nothing, and so needs it there.
+/// Its label is its own name when none is given. Exit 0; 1 when the set-up
+/// stopped; 2 when it can't be a folder the transfer syncs (the root of a
+/// FAT volume, a file, a place that can't be made: [`Folder::open`]).
+pub(crate) fn folder_command(
+    folder: &str,
+    label: Option<&str>,
+    new_identity: bool,
+    dry_run: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let path = std::path::Path::new(folder);
+    if !dry_run
+        && !path.exists()
+        && let Err(e) = Folder::make(path)
+    {
+        let _ = writeln!(err, "mstream-player: {folder} can't be made: {e}");
+        return 2;
+    }
+    let card = match Folder::open(path) {
+        Ok(card) => card,
+        Err(why) => {
+            let _ = writeln!(err, "mstream-player: {why}");
+            return 2;
+        }
+    };
+    let own_name = || card.path().file_name().map(|n| n.to_string_lossy().trim().to_string());
+    let label = label.map_or_else(|| own_name().unwrap_or_default(), str::to_string);
+    let ask = Ask { label, new_identity };
+    let before = Cards::load();
+    let mut cards = before.clone();
+    let code = run_on(&card, &ask, dry_run, &mut cards, &mut Env::system, out, err);
+    if code == 0
+        && !dry_run
+        && let Err(e) = Cards::update(&mut |now| cards.rebase(&before, now))
+    {
+        let _ = writeln!(err, "mstream-player: {e}");
+    }
+    code
+}
+
+/// The set-up of [`command`] and [`folder_command`], on what either opened.
+fn run_on(
+    card: &dyn CardWrite,
+    ask: &Ask,
+    dry_run: bool,
+    cards: &mut Cards,
+    envs: &mut dyn FnMut() -> Env,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     // A dry run's writes stay in memory, where its second session reads
     // them back as the card would.
-    let dry = DryCard::new(&card);
-    let target: &dyn CardWrite = if dry_run { &dry } else { &card };
+    let dry = DryCard::new(card);
+    let target: &dyn CardWrite = if dry_run { &dry } else { card };
     let mut copy = cards.clone();
     let cards = if dry_run { &mut copy } else { cards };
     // What the engine says beside the three steps (a stale run.lock taken
     // over, another card's plan deleted) is said too: in the JSON, or before
     // the stop.
     let mut said = Vec::new();
-    match set_up(target, &ask, envs, cards, &mut |e| said.push(event_json(&e))) {
+    match set_up(target, ask, envs, cards, &mut |e| said.push(event_json(&e))) {
         Ok(done) => {
             let mut json = done_json(&done);
             json["dryRun"] = dry_run.into();
