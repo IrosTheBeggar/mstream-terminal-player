@@ -359,11 +359,13 @@ to every room and the list about to play stay where they are.
       tagged in, and has the symbols it was tagged with (☯, ★). Their
       letters stand centred on the capitals beside them. The semibold is
       the UI face's own, a file beside it or, on a Mac, whose one file has
-      every weight, that file at the semibold's weight (2026-12-22). On a
-      Linux that has Noto Sans but not its semibold it is DejaVu's bold,
-      where that is installed; where a system has no semibold at all, the
-      regular stands for it, its words as plain as the rest. The semibold
-      sets kana, hanzi and hangul in each of those faces' bolds, where the
+      every weight, that file at the semibold's weight (2026-12-22). A
+      Linux's UI face is Noto Sans, or else DejaVu Sans, wherever Debian,
+      Ubuntu, Fedora, Arch and Alpine keep it, and the semibold is of the
+      same family: its bold where the packages leave the semibold out
+      (2027-01-01). Where a system has no semibold at all, the regular
+      stands for it, its words as plain as the rest. The semibold sets
+      kana, hanzi and hangul in each of those faces' bolds, where the
       system keeps one and its semibold is a heavier file than its UI
       face's, each just ahead of its own regular (2026-12-10). A bold
       stands on the semibold's capitals as its regular does on the UI
@@ -2683,3 +2685,12 @@ the other contracts are the chrome plan's.
   row, and the lit word of the strip stood a pixel and a half higher than at
   rest. So none of them is asked there, and a title with Latin words in it
   is semibold in those alone as its row lights.
+- **2027-01-01 — A Linux's headings are in the face of the rest** (clause 11).
+  The window looked for Noto Sans and for DejaVu Sans in two folders each,
+  and for the semibold apart from the regular. Debian, Ubuntu and Arch leave
+  Noto Sans's semibold out of the package that has its regular: a heading,
+  the row under the pointer and the song that plays were in DejaVu's bold
+  there, or as plain as the rest. On Fedora neither family was found, and
+  every word was in egui's own face, which has no semibold. The window looks
+  now where each of them keeps its fonts, and takes the semibold, or else the
+  bold, of the family it found.

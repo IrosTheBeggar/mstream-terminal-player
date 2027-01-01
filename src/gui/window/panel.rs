@@ -1353,7 +1353,7 @@ fn definitions_with(lang: &str, (regular, strong): (Vec<PathBuf>, Vec<PathBuf>))
     let mut proportional: Vec<String> = Vec::new();
     let mut bold: Vec<String> = Vec::new();
     if let Some(face) = regular.into_iter().find_map(|path| readable(&path, 0)) {
-        fonts.font_data.insert("system-ui".into(), Arc::new(face));
+        fonts.font_data.insert("system-ui".into(), Arc::new(at_regular(face)));
         proportional.push("system-ui".into());
     }
     if let Some(face) = strong.into_iter().find_map(|path| readable(&path, 0)) {
@@ -1749,20 +1749,41 @@ fn system_ui_faces() -> (Vec<PathBuf>, Vec<PathBuf>) {
         let helvetica = PathBuf::from("/System/Library/Fonts/Helvetica.ttc");
         (vec![sf.clone(), helvetica.clone()], vec![sf, helvetica])
     } else {
-        let regular = [
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans.ttf",
-        ];
-        let strong = [
-            "/usr/share/fonts/truetype/noto/NotoSans-SemiBold.ttf",
-            "/usr/share/fonts/noto/NotoSans-SemiBold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf",
-        ];
-        (regular.iter().map(PathBuf::from).collect(), strong.iter().map(PathBuf::from).collect())
+        linux_ui_faces(|path| path.is_file())
     }
+}
+
+/// What may be a Linux's UI face, best first: the folder its packages keep
+/// the family in, under `/usr/share/fonts`, the regular, and the heavier files
+/// of the family, the nearest to semibold first. Noto Sans, as Debian and
+/// Ubuntu, Arch and Alpine, and Fedora (a file a weight, or one for all) have
+/// it, and in `truetype` itself, where openSUSE's packages put their faces;
+/// then DejaVu Sans, as Debian and Ubuntu, older systems, Arch, Fedora and
+/// openSUSE have it.
+const LINUX_UI_FACES: [(&str, &str, &[&str]); 10] = [
+    ("truetype/noto", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("noto", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("google-noto", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("google-noto-vf", "NotoSans[wght].ttf", &["NotoSans[wght].ttf"]),
+    ("truetype", "NotoSans-Regular.ttf", &["NotoSans-SemiBold.ttf", "NotoSans-Bold.ttf"]),
+    ("truetype/dejavu", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("dejavu", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("TTF", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("dejavu-sans-fonts", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+    ("truetype", "DejaVuSans.ttf", &["DejaVuSans-Bold.ttf"]),
+];
+
+/// The first of [`LINUX_UI_FACES`] whose regular is `there`, with the heavier
+/// files of that family alone: Debian and Arch leave Noto Sans's semibold out
+/// of the package that has its regular, and a heading was in DejaVu's bold
+/// beside it, or as plain as the rest.
+fn linux_ui_faces(there: impl Fn(&Path) -> bool) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let mut families = LINUX_UI_FACES.iter().map(|(folder, regular, heavier)| {
+        let folder = Path::new("/usr/share/fonts").join(folder);
+        (folder.join(regular), heavier.iter().map(|file| folder.join(file)).collect())
+    });
+    let found = families.find(|(regular, _)| there(regular));
+    found.map(|(regular, heavier)| (vec![regular], heavier)).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -2386,6 +2407,39 @@ pub(crate) mod tests {
         let named = |fonts: FontDefinitions| -> Vec<String> { fonts.font_data.into_keys().collect() };
         assert_eq!(installed(fonts), named(definitions("en")), "a page's and the chrome's");
         assert_eq!(installed(fonts_every_script), named(definitions("ja")), "the wizard's");
+    }
+
+    /// A Linux's headings are in the family of the rest, whichever it has and
+    /// wherever its packages put it. What each has here is what their lists of
+    /// files said at the end of 2026, but for openSUSE's, whose folder is known
+    /// and not its files.
+    #[test]
+    fn a_linuxs_semibold_is_of_its_ui_faces_family() {
+        let debian = ["truetype/noto/NotoSans-Regular.ttf", "truetype/noto/NotoSans-Bold.ttf", "truetype/dejavu/DejaVuSans.ttf", "truetype/dejavu/DejaVuSans-Bold.ttf"];
+        let extra = [&["truetype/noto/NotoSans-SemiBold.ttf"][..], &debian].concat();
+        let fedora = ["google-noto-vf/NotoSans[wght].ttf", "dejavu-sans-fonts/DejaVuSans.ttf", "dejavu-sans-fonts/DejaVuSans-Bold.ttf"];
+        let files = ["google-noto/NotoSans-Regular.ttf", "google-noto/NotoSans-SemiBold.ttf", "google-noto/NotoSans-Bold.ttf"];
+        let arch = ["noto/NotoSans-Regular.ttf", "noto/NotoSans-Bold.ttf", "TTF/DejaVuSans.ttf", "TTF/DejaVuSans-Bold.ttf"];
+        let suse = ["truetype/NotoSans-Regular.ttf", "truetype/NotoSans-Bold.ttf", "truetype/DejaVuSans.ttf", "truetype/DejaVuSans-Bold.ttf"];
+        let at = |file: &str| Path::new("/usr/share/fonts").join(file);
+        for (what, has, want) in [
+            ("Debian", &debian[..], Some((debian[0], debian[1]))),
+            ("Debian with fonts-noto-extra", &extra, Some((debian[0], extra[0]))),
+            ("Debian without Noto Sans", &debian[2..], Some((debian[2], debian[3]))),
+            ("Fedora", &fedora, Some((fedora[0], fedora[0]))),
+            ("Fedora with a file a weight", &files, Some((files[0], files[1]))),
+            ("Fedora without Noto Sans", &fedora[1..], Some((fedora[1], fedora[2]))),
+            ("Arch", &arch, Some((arch[0], arch[1]))),
+            ("Arch without Noto Sans", &arch[2..], Some((arch[2], arch[3]))),
+            ("openSUSE", &suse, Some((suse[0], suse[1]))),
+            ("openSUSE without Noto Sans", &suse[2..], Some((suse[2], suse[3]))),
+            ("another", &["truetype/liberation/LiberationSans-Regular.ttf"], None),
+        ] {
+            let there = |path: &Path| has.iter().any(|file| at(file) == path);
+            let (regular, heavier) = linux_ui_faces(there);
+            let first = |paths: Vec<PathBuf>| paths.into_iter().find(|path| there(path));
+            assert_eq!(first(regular).zip(first(heavier)), want.map(|(regular, heavier)| (at(regular), at(heavier))), "{what}");
+        }
     }
 
     /// The semibold sets kana, hanzi and hangul in the CJK faces' bolds
