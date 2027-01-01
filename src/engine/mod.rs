@@ -6815,7 +6815,7 @@ mod tests {
     fn speed_past_a_gapless_seam(name: &str, first_rate: usize, second_rate: usize) -> f64 {
         let (engine, stage) = staged("Speakers");
         let first = staged_track_at(&format!("{name}-first"), first_rate, 1);
-        let second = staged_track_at(&format!("{name}-second"), second_rate, 10);
+        let second = staged_track_at(&format!("{name}-second"), second_rate, 15);
         engine.set_gapless(true);
         engine.queue_add_many(vec![first.clone(), second.clone()]);
         let mut appended = false;
@@ -6826,18 +6826,34 @@ mod tests {
         });
         assert!(appended, "the second track came by an append, not by a start of its own");
 
-        // A stream the engine replaced under the measurement counts from
-        // nothing again, and one kept from running asked for nothing: either
-        // way it is measured again, further into the track.
+        // Where the track stands, and what the device had asked for by then:
+        // both of one moment, for a busy machine can hold this thread between
+        // the two looks while the device goes on asking.
+        let stands = || loop {
+            let asked = stage.frames_asked();
+            let at = engine.status().position;
+            if stage.frames_asked() == asked {
+                break (at, asked);
+            }
+        };
+        // Over a second and a half of the device's own sound, however long
+        // that takes. A stream the engine replaced meanwhile counts from
+        // nothing again, and a decoder held up for longer than it is ahead
+        // leaves the device silence to play, where the track stands still:
+        // either way it is measured again, further into the track.
         let speed = loop {
             let streams = stage.opened();
-            let (from, asked_from) = (engine.status().position, stage.frames_asked());
-            tick_for(&engine, Duration::from_millis(1200));
-            let (to, asked_to) = (engine.status().position, stage.frames_asked());
-            if stage.opened() == streams && asked_to > asked_from {
+            let (from, asked_from) = stands();
+            let mut dry = false;
+            tick_until(&engine, |engine, _| {
+                dry |= engine.buffering();
+                stage.opened() != streams || stage.frames_asked() >= asked_from + 66_150
+            });
+            let (to, asked_to) = stands();
+            if stage.opened() == streams && !dry {
                 break (to - from) / ((asked_to - asked_from) as f64 / 44_100.0);
             }
-            assert!(to < 7.0, "no stream lasted a measurement: {to:.1}s into the track");
+            assert!(to < 12.0, "no measurement was left alone: {to:.1}s into the track");
         };
 
         engine.stop();
