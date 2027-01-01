@@ -661,7 +661,9 @@ pub(crate) const PREPARE_THREAD: &str = "mstream-prepare";
 /// crosses queued sources sample-tight, which is the entire feature; the
 /// price is that an append cannot be taken back, so it happens as late as
 /// [`APPEND_LEAD`] allows and the bookkeeping waits for the boundary in
-/// [`State::promote_appended`].
+/// [`State::promote_appended`]. The source need not be of the playing one's
+/// rate or channels: the bus converts each sound in a sink from its own
+/// ([`bus`]), which it did not always (mStream#1193).
 fn append_gapless(s: &mut State) {
     let NextTrack::Ready { prepared, index } = std::mem::replace(&mut s.next, NextTrack::Idle)
     else {
@@ -3443,7 +3445,11 @@ mod tests {
     /// that with the suite's other servers making theirs beside it — half
     /// of what the test build's open waits for an answer.
     pub(super) fn wav_bytes(seconds: usize) -> Vec<u8> {
-        let rate = 44_100usize;
+        wav_bytes_at(44_100, seconds)
+    }
+
+    /// The same, at `rate` frames a second.
+    fn wav_bytes_at(rate: usize, seconds: usize) -> Vec<u8> {
         let frames = rate * seconds;
         let mut data = Vec::with_capacity(44 + frames * 4);
         data.extend_from_slice(b"RIFF");
@@ -6790,6 +6796,88 @@ mod tests {
         assert!(went > 0.7 && went < 1.05, "{went:.2}s of track to a second on the new device");
         engine.stop();
         let _ = std::fs::remove_file(&track);
+    }
+
+    /// A WAV of `seconds` at `rate` to play on a stage, at a path of this
+    /// test's own.
+    fn staged_track_at(name: &str, rate: usize, seconds: usize) -> String {
+        let path =
+            std::env::temp_dir().join(format!("mstream-stage-{}-{name}.wav", std::process::id()));
+        std::fs::write(&path, wav_bytes_at(rate, seconds)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    /// How fast the second of two tracks plays once gapless has appended it
+    /// behind the first: seconds of the track for each second of sound the
+    /// device asked for. A stage's device is 44.1 kHz stereo. Counted in
+    /// the device's own frames and not by the clock, so a machine too busy
+    /// to keep a stage's pace slows both alike.
+    fn speed_past_a_gapless_seam(name: &str, first_rate: usize, second_rate: usize) -> f64 {
+        let (engine, stage) = staged("Speakers");
+        let first = staged_track_at(&format!("{name}-first"), first_rate, 1);
+        let second = staged_track_at(&format!("{name}-second"), second_rate, 15);
+        engine.set_gapless(true);
+        engine.queue_add_many(vec![first.clone(), second.clone()]);
+        let mut appended = false;
+        tick_until(&engine, |engine, _| {
+            appended |= engine.appended_waiting();
+            let status = engine.status();
+            status.queue_index == 1 && status.position > 0.2
+        });
+        assert!(appended, "the second track came by an append, not by a start of its own");
+
+        // Where the track stands, and what the device had asked for by then:
+        // both of one moment, for a busy machine can hold this thread between
+        // the two looks while the device goes on asking.
+        let stands = || loop {
+            let asked = stage.frames_asked();
+            let at = engine.status().position;
+            if stage.frames_asked() == asked {
+                break (at, asked);
+            }
+        };
+        // Over a second and a half of the device's own sound, however long
+        // that takes. A stream the engine replaced meanwhile counts from
+        // nothing again, and a decoder held up for longer than it is ahead
+        // leaves the device silence to play, where the track stands still:
+        // either way it is measured again, further into the track.
+        let speed = loop {
+            let streams = stage.opened();
+            let (from, asked_from) = stands();
+            let mut dry = false;
+            tick_until(&engine, |engine, _| {
+                dry |= engine.buffering();
+                stage.opened() != streams || stage.frames_asked() >= asked_from + 66_150
+            });
+            let (to, asked_to) = stands();
+            if stage.opened() == streams && !dry {
+                break (to - from) / ((asked_to - asked_from) as f64 / 44_100.0);
+            }
+            assert!(to < 12.0, "no measurement was left alone: {to:.1}s into the track");
+        };
+
+        engine.stop();
+        let _ = std::fs::remove_file(&first);
+        let _ = std::fs::remove_file(&second);
+        speed
+    }
+
+    #[test]
+    fn a_48_khz_track_appended_behind_a_44_1_khz_one_plays_at_its_own_speed() {
+        // mStream#1193, as reported: gapless on, a 44.1 kHz track and then
+        // a 48 kHz one. The append puts the second in the sink the first is
+        // playing in, and it was converted as the first was: 44,100 of its
+        // frames to the second, where 48,000 of them are a second of it —
+        // 0.92 of its speed, and a semitone and a half flat.
+        let speed = speed_past_a_gapless_seam("slow", 44_100, 48_000);
+        assert!((speed - 1.0).abs() < 0.045, "{speed:.3} of its speed");
+    }
+
+    #[test]
+    fn a_44_1_khz_track_appended_behind_a_48_khz_one_plays_at_its_own_speed() {
+        // The other way round it played at 1.09 of its speed, and sharp.
+        let speed = speed_past_a_gapless_seam("fast", 48_000, 44_100);
+        assert!((speed - 1.0).abs() < 0.045, "{speed:.3} of its speed");
     }
 
     #[test]
